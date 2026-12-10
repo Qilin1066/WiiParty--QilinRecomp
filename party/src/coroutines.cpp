@@ -34,6 +34,8 @@
 
 #include <cstdlib>
 #include <cstring>
+#include <exception>
+#include <utility>
 #include <memory>
 #include <unordered_map>
 #include <vector>
@@ -143,6 +145,11 @@ struct State {
     std::unique_ptr<rt::Fiber> helper;
     rt::Fiber* put_back = nullptr;
     std::shared_ptr<rt::Fiber::Snapshot> put_back_as;
+    // The guest thread's own host stack (the first longjmp is made there), and what a process
+    // passes back to it: OSExitThread or a cancel (threads.cpp's exceptions) unwind the thread
+    // from where it began, which no fiber's stack holds (fiber.cpp: nothing may leave a fiber).
+    rt::Fiber* root = nullptr;
+    std::exception_ptr unwinding;
 };
 thread_local State t_state;
 // PARTY_TRACE_JMP=1: every setjmp and longjmp in the log (from the start of a minigame on, it's many).
@@ -152,7 +159,13 @@ void run_started(void* arg) {
     auto* s = static_cast<Started*>(arg);
     Cpu& c = *s->cpu;
     const uint32_t entry = c.lr;
-    rt::call(c, entry);
+    try {
+        rt::call(c, entry);
+    } catch (...) {  // the thread ends (or is cancelled) in a process: it unwinds on its own stack
+        if (!t_state.root) rt::fatal(&c, "a process ended its thread, and the thread's own stack is unknown");
+        t_state.unwinding = std::current_exception();
+        t_state.root->switch_to();  // (never back: nothing resumes this fiber)
+    }
     rt::fatal(&c, "a process started by longjmp at %08X returned (its jmp_buf %08X)", entry, s->jb);
 }
 
@@ -239,6 +252,7 @@ void setjmp(Cpu& c) {
 void longjmp(Cpu& c) {
     const uint32_t jb = c.r[3], value = c.r[4] ? c.r[4] : 1;
     rt::Fiber& here = rt::Fiber::current();
+    if (!t_state.root) t_state.root = &here;  // (fibers exist only after a first longjmp: this is the thread's stack)
     const uint32_t serial = rt::peek32(jb + kSerial);
     const auto known = t_state.points.find(serial);
     // A changed LR or stack pointer: the game made a new process of the jmp_buf.
@@ -302,6 +316,7 @@ void longjmp(Cpu& c) {
     restore(c, jb);
     c.r[3] = value;
     there->switch_to();
+    if (t_state.unwinding) std::rethrow_exception(std::exchange(t_state.unwinding, nullptr));  // (see State::root)
     // Back here when something longjmps to this fiber's point, which set the Cpu to it.
     if (&rt::Fiber::current() != &here) rt::fatal(&c, "longjmp: came back on another fiber");
     collect();
