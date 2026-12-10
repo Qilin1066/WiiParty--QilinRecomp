@@ -51,6 +51,7 @@
 80197AE0	80197C28	replace	revolution/os: the debug UART (QueueLength, InitializeUART), under OSReport
 80138880	80138900	lift	revolution/os: OSReport (its output through vprintf to WriteUARTN)
 801739A0	80174470	replace	RVL/NWC24 (WiiConnect24 (IOS): answers as a console with WiiConnect24 off)
+801C8A1C	801C8C30	replace	Runtime: __setjmp and longjmp (processes' switches, on fibers: coroutines.cpp)
 801435E0	8014369C	lift	revolution/os: __init_user, __init_cpp and exit (the EABI's constructors and destructors)
 801DB6A0	801DB708	replace	MetroTRK: __TRK_write_console, called by MSL's __write_console
 801DB638	801DB6A0	replace	MetroTRK: __read_console (stdin's read procedure)

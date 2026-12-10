@@ -173,6 +173,10 @@ EXCEPTIONS = [
     # The last of WiiConnect24's code sits where the plan's library boundary puts ARC's start.
     ("NWC24_801739A0", "NWC24_80174090", "replace",
      "RVL/NWC24 (WiiConnect24 (IOS): answers as a console with WiiConnect24 off)", ("party",)),
+    # Wii Party's engine switches its processes' stacks with setjmp and longjmp: native, on fibers
+    # (party/src/coroutines.cpp).
+    ("__setjmp", "longjmp", "replace", "Runtime: __setjmp and longjmp (processes' switches, on fibers: coroutines.cpp)",
+     ("party",)),
     ("__init_user", "exit", "lift", "revolution/os: __init_user, __init_cpp and exit (the EABI's constructors and destructors)"),
     # MSL's console output goes to the debugger too, after the UART: that one MetroTRK function is
     # reached in normal running, so it's replaced (by nothing); stdin's read procedure likewise.

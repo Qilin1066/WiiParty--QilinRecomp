@@ -162,7 +162,8 @@ qilin_tool(qilin)
 target_compile_definitions(qilin PRIVATE QILIN_VERSION="${PROJECT_VERSION}")
 
 # ---- Runtime (what players run: no std::format) ----
-add_library(qilin_rt STATIC runtime/src/memory.cpp runtime/src/system.cpp runtime/src/report.cpp runtime/src/file.cpp)
+add_library(qilin_rt STATIC runtime/src/memory.cpp runtime/src/system.cpp runtime/src/report.cpp runtime/src/file.cpp
+            runtime/src/fiber.cpp)
 target_include_directories(qilin_rt PUBLIC runtime/include)
 target_link_libraries(qilin_rt PUBLIC qilin_paths PRIVATE qilin_warnings)
 
@@ -566,7 +567,8 @@ set(party_runtime_sources party/src/save_history.cpp party/src/mii_db.cpp party/
     party/src/threads.cpp party/src/sc.cpp party/src/gpu.cpp party/src/video.cpp party/src/wpad.cpp party/src/nand.cpp party/src/hw.cpp party/src/dsp.cpp
     party/src/ax.cpp party/src/recorder.cpp party/src/hud.cpp party/src/enhance.cpp party/src/interp.cpp party/src/mtxtag.cpp party/src/texture.cpp
     party/src/renderer.cpp party/src/settings.cpp party/src/restart.cpp party/src/profile.cpp party/src/menu.cpp party/src/mii_editor.cpp party/src/priority.cpp
-    party/src/motion.cpp party/src/controls.cpp party/src/rom_font.cpp party/src/exec.cpp party/src/modules.cpp party/src/sdk_party.cpp)
+    party/src/motion.cpp party/src/controls.cpp party/src/rom_font.cpp party/src/exec.cpp party/src/modules.cpp party/src/sdk_party.cpp
+    party/src/coroutines.cpp)
 # The games' descriptions (game.hpp): data only, in the runtime and in the tests.
 set(party_game_descriptions party/games/SUPE01.cpp)
 # The games: program name, the name of its description in party::games, its

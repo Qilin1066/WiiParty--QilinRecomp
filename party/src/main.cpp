@@ -35,6 +35,7 @@
 #include <vector>
 
 #include "boot.hpp"
+#include "coroutines.hpp"
 #include "modules.hpp"
 #include "sdk_party.hpp"
 #include "audio.hpp"
@@ -496,6 +497,7 @@ int main(int argc, char** argv) {
     rt::provide(party::exec_replacements());
     rt::provide(party::module_replacements());
     rt::provide(party::sdk_party_replacements());
+    rt::provide(party::coroutine_replacements());
     rt::provide(party::mtxtag::replacements());  // the tagged matrix loader: pictures between frames (interp.hpp)
     rt::provide(party::game().main_program().hooks);  // the game's own (game.hpp)
     party::init_hardware();

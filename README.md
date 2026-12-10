@@ -15,9 +15,9 @@ It is one of the QilinRecomp Wii projects and started from the runtime of the fa
 | Recompiler: Broadway decoder, function discovery, lifter, differential test | ✅ the family's Wii tools |
 | `main.dol`: library plan (`data/SUPE01/plan.tsv`), SDK symbols | ✅ lifted whole (7,459 functions); 200 of the SDK functions the runtime replaces are found |
 | Relocatable modules (`files/rel/*.rel.lz`: the scenes, the menus, ~100 minigames) | ✅ all 115 lift (206,097 functions, no stubs), each at a place of its own; linked natively by OSLink ([docs/modules.md](docs/modules.md)) |
-| Boot to the title screen and menus | 🔧 in progress |
+| Boot to the title screen and menus | ✅ the safety screen and the title screen (with Miis), headless and drawn; 🔧 past the title screen: in progress |
 | Minigames, party modes | ❌ not yet |
-| Miis (the family's collection as the console's Mii database) | 🔧 the runtime has it; not checked with Wii Party yet |
+| Miis (the family's collection as the console's Mii database) | ✅ the title screen shows the starter Miis; 🔧 the rest of the game not checked yet |
 | Sound, input (pointer, motion, up to four players) | 🔧 the runtime has them; not checked with Wii Party yet |
 | Player downloads, launcher | ❌ still the base's; to adapt |
 | CI | 🔧 the base's workflows, warnings as errors; the game-specific jobs to adapt |
