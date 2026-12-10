@@ -36,7 +36,8 @@ GAMES = {
                   names={0x80137420: "OSAllocFromMEM2ArenaLo", 0x80138880: "OSReport", 0x80197AE0: "QueueLength",
                          0x80197BE0: "InitializeUART", 0x801739A0: "NWC24_801739A0", 0x80174090: "NWC24_80174090",
                          0x801790C0: "WBCSetupCalibration", 0x80179110: "WBCGetTGCWeight",
-                         0x801C8A1C: "__setjmp", 0x801C8B20: "longjmp"}),
+                         0x801C8A1C: "__setjmp", 0x801C8B20: "longjmp",
+                         0x80170E30: "NWC24iRegister", 0x80170E70: "ENC_80170E70", 0x80173880: "ENC_80173880"}),
 }
 for key, g in GAMES.items():
     g["key"] = key

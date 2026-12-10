@@ -50,7 +50,9 @@
 801370F0	80137454	lift	revolution/os: OSAlloc (heaps) and OSArena (arena bounds), no hardware access
 80197AE0	80197C28	replace	revolution/os: the debug UART (QueueLength, InitializeUART), under OSReport
 80138880	80138900	lift	revolution/os: OSReport (its output through vprintf to WriteUARTN)
-801739A0	80174470	replace	RVL/NWC24 (WiiConnect24 (IOS): answers as a console with WiiConnect24 off)
+80170E30	80170E68	lift	RVL/ENC: NWC24iRegister (registers the library's version with OSRegisterVersion)
+80170E70	8017399C	lift	RVL/ENC (text encoding conversion: pure code)
+801739A0	80174470	lift	RVL/ENC (text encoding conversion: pure code)
 801C8A1C	801C8C30	replace	Runtime: __setjmp and longjmp (processes' switches, on fibers: coroutines.cpp)
 801435E0	8014369C	lift	revolution/os: __init_user, __init_cpp and exit (the EABI's constructors and destructors)
 801DB6A0	801DB708	replace	MetroTRK: __TRK_write_console, called by MSL's __write_console

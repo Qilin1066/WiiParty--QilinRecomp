@@ -170,9 +170,16 @@ EXCEPTIONS = [
      ("party",)),
     # Wii Party's OSReport is called by the game itself: lifted, its output reaches WriteUARTN (native).
     ("OSReport", "OSReport", "lift", "revolution/os: OSReport (its output through vprintf to WriteUARTN)", ("party",)),
-    # The last of WiiConnect24's code sits where the plan's library boundary puts ARC's start.
-    ("NWC24_801739A0", "NWC24_80174090", "replace",
-     "RVL/NWC24 (WiiConnect24 (IOS): answers as a console with WiiConnect24 off)", ("party",)),
+    # What the evidence calls NWC24 here (80170E30-80174470, NWC24iRegister on) is the text
+    # encoding converter (revolution/enc: contexts, charsets by name, conversions through tables
+    # of converters), which mr011 and mr083 call. It reaches no IOS: only OSRegisterVersion,
+    # memset, strncmp and the register save helpers. Lifted, it converts as on a console.
+    # (In pieces no wider than the rows they override: the narrowest range decides. The last one
+    # sits where the plan's library boundary puts ARC's start.)
+    ("NWC24iRegister", "NWC24iRegister", "lift",
+     "RVL/ENC: NWC24iRegister (registers the library's version with OSRegisterVersion)", ("party",)),
+    ("ENC_80170E70", "ENC_80173880", "lift", "RVL/ENC (text encoding conversion: pure code)", ("party",)),
+    ("NWC24_801739A0", "NWC24_80174090", "lift", "RVL/ENC (text encoding conversion: pure code)", ("party",)),
     # Wii Party's engine switches its processes' stacks with setjmp and longjmp: native, on fibers
     # (party/src/coroutines.cpp).
     ("__setjmp", "longjmp", "replace", "Runtime: __setjmp and longjmp (processes' switches, on fibers: coroutines.cpp)",
