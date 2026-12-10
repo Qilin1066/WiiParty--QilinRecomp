@@ -13,6 +13,20 @@
 
 using qilin::rt::Fiber;
 
+// ThreadSanitizer keeps its own record of each fiber's calls, beside the stack: a fiber put back
+// returns from calls it no longer records, and it fails. Under it only the switches are tested.
+#if defined(__SANITIZE_THREAD__)
+constexpr bool kRewinds = false;
+#elif defined(__has_feature)
+#if __has_feature(thread_sanitizer)
+constexpr bool kRewinds = false;
+#else
+constexpr bool kRewinds = true;
+#endif
+#else
+constexpr bool kRewinds = true;
+#endif
+
 namespace {
 
 struct Run {
@@ -82,6 +96,7 @@ void scenario(Fiber& host, int depth) {
         first.push_back(run.value);
     }
     expect(first[4] < 0, "the worker's total", first[4], -1);
+    if (!kRewinds) return;
 
     // Again from the start, saving after the second yield.
     Run run2 = run;

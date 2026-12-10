@@ -125,6 +125,13 @@ constexpr unsigned kFrameWords = 176 / 8;
 #error "fibers: no context switch for this architecture (64-bit x86 and ARM only)"
 #endif
 
+#if defined(QILIN_ASAN)
+// A fiber put back (restore) resumes frames whose locals ASan's use-after-return check keeps off
+// the stack, on its fake stack, freed and reused since: only the real stack is saved. The check
+// is off wherever fibers are (ASAN_OPTIONS can still set it, and anything else).
+extern "C" const char* __asan_default_options() { return "detect_stack_use_after_return=0"; }
+#endif
+
 namespace qilin::rt {
 
 namespace {

@@ -690,8 +690,10 @@ int cmd_lift_rel(const Args& a) {
         }
     };
     {
-        std::vector<std::jthread> pool;
+        // (std::thread, joined here: the Intel Macs' Apple Clang has no std::jthread.)
+        std::vector<std::thread> pool;
         for (unsigned t = std::max(1u, std::thread::hardware_concurrency()); t-- > 0;) pool.emplace_back(worker);
+        for (std::thread& t : pool) t.join();
     }
     if (failed) std::rethrow_exception(failed);
     std::string decls, list;
