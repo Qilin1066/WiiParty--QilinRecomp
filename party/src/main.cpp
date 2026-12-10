@@ -232,6 +232,37 @@ static void start_watchdog() {
 }
 
 // The F3 readout's details (each second) and the timing log (each 5 s).
+// PARTY_WAV's file: 16-bit stereo at the game's rate, its sizes written as it grows (a killed run
+// leaves a playable file).
+class WavWriter {
+public:
+    explicit WavWriter(const char* path) : out_(path, std::ios::binary | std::ios::trunc) {}
+    void write(const int16_t* lr, size_t frames, unsigned rate) {
+        if (!out_) return;
+        if (!rate_) rate_ = rate, header();
+        for (size_t i = 0; i < frames * 2; ++i) put16(static_cast<uint16_t>(lr[i]));
+        bytes_ += static_cast<uint32_t>(frames * 4);
+        if ((blocks_++ & 63) == 0) sizes();
+    }
+    ~WavWriter() { if (out_ && rate_) sizes(); }
+
+private:
+    void put16(uint16_t v) { const char b[2] = {char(v & 0xFF), char(v >> 8)}; out_.write(b, 2); }
+    void put32(uint32_t v) { put16(uint16_t(v & 0xFFFF)); put16(uint16_t(v >> 16)); }
+    void header() {
+        out_.write("RIFF", 4), put32(36), out_.write("WAVEfmt ", 8), put32(16), put16(1), put16(2);
+        put32(rate_), put32(rate_ * 4), put16(4), put16(16), out_.write("data", 4), put32(0);
+    }
+    void sizes() {
+        const auto end = out_.tellp();
+        out_.seekp(4), put32(36 + bytes_), out_.seekp(40), put32(bytes_), out_.seekp(end);
+        out_.flush();
+    }
+    std::ofstream out_;
+    unsigned rate_ = 0;
+    uint32_t bytes_ = 0, blocks_ = 0;
+};
+
 static void report_timing(qilin::host::Display* display, party::Menu* menu, qilin::host::AudioOut* audio) {
     namespace rt = qilin::rt;
     using clock = std::chrono::steady_clock;
@@ -657,6 +688,15 @@ int main(int argc, char** argv) {
             static_cast<qilin::host::AudioOut*>(out)->push(lr, frames, rate);
         }, audio.get());
     }
+    // PARTY_WAV=<file>: with no sound device (headless or offscreen), the game's sound to a WAV file, to check it.
+    std::unique_ptr<WavWriter> wav;
+    if (!audio)
+        if (const char* path = std::getenv("PARTY_WAV")) {
+            wav = std::make_unique<WavWriter>(path);
+            party::set_audio_sink([](const int16_t* lr, size_t frames, unsigned rate, void* out) {
+                static_cast<WavWriter*>(out)->write(lr, frames, rate);
+            }, wav.get());
+        }
     party::run_on_host_thread([](void*) { party::start_game(); }, nullptr);
 
     // The players' controls (controls.hpp), with each key's name looked up once (again when the menu changes them).
