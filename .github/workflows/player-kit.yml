@@ -3,7 +3,7 @@ name: Windows download
 # Builds the Windows download (tools/player-kit/package.sh), the three games
 # in one, as Toy Commander's: on every push, as an artifact to check; on a
 # version tag (vX.Y.Z), attached to that tag's GitHub Release as
-# WiiSports-WiiPlay--QilinRecomp-X.Y.Z-windows-x64.zip. No game data is used
+# WiiParty--QilinRecomp-X.Y.Z-windows-x64.zip. No game data is used
 # or included: players lift each game's main.dol from their own extracted
 # disc with the bundled tools.
 on:
@@ -31,8 +31,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
-      PACKAGE: WiiSports-WiiPlay--QilinRecomp
-      TITLE: Wii Sports and Wii Play
+      PACKAGE: WiiParty--QilinRecomp
+      TITLE: Wii Party
     steps:
       - uses: actions/checkout@v5
         with:
@@ -74,16 +74,17 @@ jobs:
                    LICENSES/llvm-mingw/LLVM-LICENSE.TXT LICENSES/SDL3/LICENSE.txt; do
             [ -f "$top/$f" ] || { echo "missing: $f" >&2; exit 1; }
           done
-          for g in wiisports wiiplay wiisportsresort; do
+          for g in wiiparty; do
             for f in "kit/lib/lib$g.a" "kit/games/$g.txt"; do [ -f "$top/$f" ] || { echo "missing: $f" >&2; exit 1; }; done
             tr -d '\r' < "$top/kit/games/$g.txt" | grep -qx "exe=$g.exe"
           done
-          for id in RSPE01 RHAE01 RZTE01; do [ -f "$top/kit/plans/$id.tsv" ] || { echo "missing: kit/plans/$id.tsv" >&2; exit 1; }; done
+          for id in SUPE01; do [ -f "$top/kit/plans/$id.tsv" ] || { echo "missing: kit/plans/$id.tsv" >&2; exit 1; }; done
           tr -d '\r' < "$top/kit/VERSION" | grep -qx "$VERSION"
           tr -d '\r' < "$top/kit/game.txt" > "$RUNNER_TEMP/game.txt"
-          grep -qx "game=wiisports-wiiplay" "$RUNNER_TEMP/game.txt"
+          grep -qx "game=wiiparty" "$RUNNER_TEMP/game.txt"
           grep -qx "title=$TITLE" "$RUNNER_TEMP/game.txt"
-          grep -qx "games=wiisports; wiiplay; wiisportsresort" "$RUNNER_TEMP/game.txt"
+          grep -qx "games=wiiparty" "$RUNNER_TEMP/game.txt"
+          tr -d '\r' < "$top/kit/games/wiiparty.txt" | grep -q "^step.2={qilin} lift-rel .* --module all -o {gen}/rel "
           grep -qx "release_asset_prefix=$PACKAGE-" "$RUNNER_TEMP/game.txt"
           grep -qx 'release_tag_prefix=v' "$RUNNER_TEMP/game.txt"
           grep -qx 'input=folder' "$RUNNER_TEMP/game.txt"
@@ -111,7 +112,7 @@ jobs:
             if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
               gh release upload "$GITHUB_REF_NAME" "$zip" --clobber
             else
-              gh release create "$GITHUB_REF_NAME" "$zip" --title "Wii Sports, Wii Play and Wii Sports Resort QilinRecomp $VERSION" \
+              gh release create "$GITHUB_REF_NAME" "$zip" --title "Wii Party QilinRecomp $VERSION" \
                 --notes "$(tools/player-kit/release-notes.sh "$VERSION")"
             fi
           }

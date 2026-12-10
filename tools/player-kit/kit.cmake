@@ -3,8 +3,8 @@
 # player kit section, then called once:
 #
 #   include(tools/player-kit/kit.cmake)
-#   qilin_player_kit(NAME wii GAMES wiisports wiiplay wiisportsresort IDS RSPE01 RHAE01 RZTE01
-#                    GAME_LIBRARIES party_game_wiisports party_game_wiiplay party_game_wiisportsresort
+#   qilin_player_kit(NAME wii GAMES wiiparty IDS SUPE01
+#                    GAME_LIBRARIES party_game_wiiparty
 #                    LIBRARIES party_runtime qilin_rt qilin_dol qilin_host qilin_imgui qilin_volk SDL3-static)
 #
 # The games share everything but a small library each (its selector,
@@ -91,7 +91,7 @@ function(qilin_player_kit)
         endif()
         string(JOIN " " kit_system_text ${kit_system_libraries})
         # Read by the launcher (tools/player-kit/launcher/build.cpp): `name = value`
-        # lines, $kit the kit's folder, $game the game's name (wiisports...).
+        # lines, $kit the kit's folder, $game the game's name (wiiparty).
         file(WRITE "${kit_dir}/build-flags.txt"
             "# Written by CMake for the player kit (QILIN_PLAYER_KIT): the three games.\n"
             "cxxflags = -O2 -DNDEBUG -std=c++23 -w ${lifted_text} -I$kit/include\n"

@@ -71,18 +71,18 @@ plutil -lint "$out/xcode/Info.plist"
 # text starts with the last tag's).
 short=$(printf '%s\n' "$version" | sed -n 's/^\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\).*/\1/p')
 [ -n "$short" ] || short=0.0.0
-game_details wiisports
+game_details wiiparty
 cat > "$out/xcode/Game.xcconfig" <<EOF
-// The defaults (tools/player-kit/package-ios-kit.sh), Wii Sports': xcodebuild's
+// The defaults (tools/player-kit/package-ios-kit.sh), Wii Party's: xcodebuild's
 // command line sets each game's QILIN_GAME, QILIN_DISPLAY_NAME and
 // PRODUCT_NAME (game.txt's ios_settings), and PRODUCT_BUNDLE_IDENTIFIER,
 // DEVELOPMENT_TEAM, QILIN_LIFTED_LIB, QILIN_KIT_LIB and QILIN_IOS_KIT
 // (README-ios.txt).
 #include "QilinGame.xcconfig"
 
-QILIN_GAME = wiisports
+QILIN_GAME = wiiparty
 QILIN_DISPLAY_NAME = $GAME_TITLE
-PRODUCT_NAME = wiisports
+PRODUCT_NAME = wiiparty
 PRODUCT_BUNDLE_IDENTIFIER = io.github.qilin1066.\$(QILIN_GAME)-qilinrecomp
 MARKETING_VERSION = $short
 CURRENT_PROJECT_VERSION = $short

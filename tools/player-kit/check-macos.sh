@@ -60,13 +60,13 @@ plutil -lint "$contents/Info.plist" >/dev/null
 [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$contents/Info.plist")" = "Play $TITLE" ] || fail "CFBundleExecutable"
 grep -qx "game=$DOWNLOAD" "$kit/game.txt" || fail "game.txt: game"
 grep -qx "title=$TITLE" "$kit/game.txt" || fail "game.txt: title"
-grep -qx "games=wiisports; wiiplay; wiisportsresort" "$kit/game.txt" || fail "game.txt: games"
+grep -qx "games=wiiparty" "$kit/game.txt" || fail "game.txt: games"
 grep -qx "input=folder" "$kit/game.txt" || fail "game.txt: input"
 grep -qx "compiler=/usr/bin/clang++" "$kit/game.txt" || fail "game.txt: compiler"
 if grep -q '^compiler_args' "$kit/game.txt"; then fail "game.txt has compiler_args"; fi
 
 # Universal: Apple silicon and Intel.
-for f in "$contents/MacOS/Play $TITLE" "$kit/qilin" "$kit/lib/libwii_kit.a" "$kit/lib/libwiisports.a" "$contents/Frameworks/libMoltenVK.dylib"; do
+for f in "$contents/MacOS/Play $TITLE" "$kit/qilin" "$kit/lib/libwii_kit.a" "$kit/lib/libwiiparty.a" "$contents/Frameworks/libMoltenVK.dylib"; do
     archs=$(lipo -archs "$f")
     echo "$(basename "$f"): $archs"
     case " $archs " in *" arm64 "*) ;; *) fail "$f has no arm64";; esac

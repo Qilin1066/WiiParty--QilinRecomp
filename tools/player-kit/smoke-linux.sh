@@ -100,7 +100,7 @@ cd "$scratch"
 # shellcheck disable=SC2086
 "$zig" c++ $cxxflags $native -c hello.cpp -o hello.o
 # shellcheck disable=SC2086
-"$zig" c++ $ldflags -o hello hello.o $(printf '%s' "$libs" | sed 's|\$game|wiisports|g')
+"$zig" c++ $ldflags -o hello hello.o $(printf '%s' "$libs" | sed 's|\$game|wiiparty|g')
 [ "$(./hello)" = "hello 48 odd" ] || fail "the compiled program said: $(./hello)"
 echo "compile, link and run: ok"
 

@@ -4,7 +4,7 @@ name: Linux downloads
 # games in each, as Toy Commander's: x86-64 and ARM64 (the Raspberry Pi's),
 # each on its own processor. On every push, as artifacts to check; on a
 # version tag (vX.Y.Z), attached to that tag's GitHub Release as
-# WiiSports-WiiPlay--QilinRecomp-X.Y.Z-linux-x86_64.tar.gz and -linux-arm64.tar.gz.
+# WiiParty--QilinRecomp-X.Y.Z-linux-x86_64.tar.gz and -linux-arm64.tar.gz.
 # Built on Ubuntu 22.04, whose glibc (2.35) is the oldest the downloads run
 # on. No game data is used or included: players lift main.dol from their
 # own extracted disc with the bundled tools.
@@ -40,7 +40,7 @@ jobs:
     runs-on: ${{ matrix.target.runner }}
     timeout-minutes: 90
     env:
-      PACKAGE: WiiSports-WiiPlay--QilinRecomp
+      PACKAGE: WiiParty--QilinRecomp
       ZIG_GLOBAL_CACHE_DIR: ${{ github.workspace }}/../zig-cache
       ZIG_LOCAL_CACHE_DIR: ${{ github.workspace }}/../zig-cache
     steps:
@@ -109,7 +109,7 @@ jobs:
             if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
               gh release upload "$GITHUB_REF_NAME" "$TARBALL" --clobber
             else
-              gh release create "$GITHUB_REF_NAME" "$TARBALL" --title "Wii Sports, Wii Play and Wii Sports Resort QilinRecomp $VERSION" \
+              gh release create "$GITHUB_REF_NAME" "$TARBALL" --title "Wii Party QilinRecomp $VERSION" \
                 --notes "$(tools/player-kit/release-notes.sh "$VERSION")"
             fi
           }

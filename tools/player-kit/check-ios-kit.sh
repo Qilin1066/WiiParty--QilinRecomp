@@ -28,7 +28,7 @@ trap cleanup EXIT
 
 # The layout.
 layout() {  # <kit>
-    for f in lib/libwii_ios_kit.a lib/libwiisports_ios.a lib/libwiiplay_ios.a lib/libwiisportsresort_ios.a \
+    for f in lib/libwii_ios_kit.a lib/libwiiparty_ios.a \
              include/qilin/rt/system.hpp build-flags.txt README-ios.txt VERSION \
              xcode/QilinGame.xcodeproj/project.pbxproj xcode/QilinGame.xcodeproj/xcshareddata/xcschemes/QilinGame.xcscheme \
              xcode/Info.plist xcode/Game.xcconfig xcode/QilinGame.xcconfig xcode/app.c \

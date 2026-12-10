@@ -2,7 +2,7 @@ name: macOS download
 
 # Builds the macOS download (tools/player-kit/package-macos.sh), as Toy
 # Commander's: one universal disk image for the three games,
-# WiiSports-WiiPlay--QilinRecomp-X.Y.Z-macos.dmg, for Apple silicon and
+# WiiParty--QilinRecomp-X.Y.Z-macos.dmg, for Apple silicon and
 # Intel Macs, whose app carries the iOS kit for "Play on iPad" with each game
 # (tools/player-kit/package-ios-kit.sh; checked by check-ios-kit.sh: each
 # game's app linked from it for a device, and for the Simulator, run there in
@@ -21,8 +21,8 @@ permissions:
   contents: write   # to create the release and attach the download
 
 env:
-  PACKAGE: WiiSports-WiiPlay--QilinRecomp
-  TITLE: Wii Sports and Wii Play
+  PACKAGE: WiiParty--QilinRecomp
+  TITLE: Wii Party
   # MoltenVK (Apache-2.0, KhronosGroup): its macOS release, pinned and checked.
   MOLTENVK_VERSION: v1.4.2
   MOLTENVK_SHA256: f95765a6229cb7b915990a2890ce12ebe36a730b021545d3d52ae69ce4c4024e
@@ -193,7 +193,7 @@ jobs:
             if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
               gh release upload "$GITHUB_REF_NAME" "$dmg" --clobber
             else
-              gh release create "$GITHUB_REF_NAME" "$dmg" --title "Wii Sports, Wii Play and Wii Sports Resort QilinRecomp $VERSION" \
+              gh release create "$GITHUB_REF_NAME" "$dmg" --title "Wii Party QilinRecomp $VERSION" \
                 --notes "$(tools/player-kit/release-notes.sh "$VERSION")"
             fi
           }

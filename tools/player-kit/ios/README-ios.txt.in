@@ -2,7 +2,7 @@
 ================================================================================
 
 What the Mac app's "Play on iPad" builds each game's iPad (or iPhone) app
-from: one kit for Wii Sports, Wii Play and Wii Sports Resort. $kit below is
+from: the kit for Wii Party. $kit below is
 this folder (Contents/Resources/ios-kit). The app's own copy is read-only
 (sealed with the app): build in a folder of your own.
 
@@ -13,8 +13,8 @@ lib/libwii_ios_kit.a     Everything but the lifted code and the game's
                          (iphoneos SDK): the games' runtime, the host layer,
                          SDL3, Dear ImGui, volk and MoltenVK (its release's
                          static library, App Store build: no private API).
-lib/lib<game>_ios.a      Each game's own part (<game> is wiisports, wiiplay
-                         or wiisportsresort): which game the app is.
+lib/lib<game>_ios.a      The game's own part (<game> is wiiparty): which
+                         game the app is.
 include/                 The runtime's headers, which the lifted code
                          includes (as the desktop kit's include/).
 build-flags.txt          `name = value` lines, $kit this folder, $game the
@@ -27,7 +27,7 @@ build-flags.txt          `name = value` lines, $kit this folder, $game the
                          arm64 iPad and iPhone with iOS 16 or newer.
 xcode/                   The app's Xcode project: QilinGame.xcodeproj
                          (scheme QilinGame), Info.plist, Game.xcconfig (the
-                         defaults, Wii Sports'), QilinGame.xcconfig (the
+                         defaults, Wii Party's), QilinGame.xcconfig (the
                          build settings), app.c, Assets.xcassets (the icon).
 VERSION                  The release this kit is from.
 

@@ -1,15 +1,13 @@
 @TITLE@ QilinRecomp for Windows (64-bit)
 ========================================================
 
-Wii Sports (Nintendo, Wii, 2006), Wii Play (2007) and Wii Sports Resort
-(2009), recompiled to run natively: each game's own program translated into
-C++ and compiled for your PC, drawn with Vulkan. One download for the
-three: it lists them, and builds each game you have the disc for.
+Wii Party (Nintendo, Wii, 2010), recompiled to run natively: the game's own
+program, the board games and all of its minigames, translated into C++ and
+compiled for your PC, drawn with Vulkan.
 
-No game data is included. You need your own copy of each game you want to
-play, the USA release, revision 1, as a disc image (.wbfs, .iso or .rvz)
-or extracted into a folder with Dolphin: Wii Sports (disc RSPE01), Wii
-Play (RHAE01), Wii Sports Resort (RZTE01).
+No game data is included. You need your own copy of the game, the USA
+release (disc SUPE01, revision 0), as a disc image (.wbfs, .iso or .rvz) or
+extracted into a folder with Dolphin.
 
 
 Your games
@@ -27,25 +25,24 @@ Or extract the disc yourself: in Dolphin, right-click the game in the list,
 choose Properties, open the Filesystem tab, right-click the disc at the top
 and choose Extract Entire Disc, and pick an empty folder. The folder you
 need is the one holding "sys" and "files": if Dolphin made a DATA folder
-inside the one you picked, it is that DATA folder. One folder for each
-game.
+inside the one you picked, it is that DATA folder.
 
 
 Playing
 -------
-1. Unzip the download anywhere. Building a game needs about 2 GB free.
-2. Open the folder and double-click "Play @TITLE@.exe". The window lists
-   the three games.
-3. Click a game's "Choose your disc" and pick its disc image (or "Choose
-   an extracted disc's folder"), or drag any of them onto the window: it finds which game it is and sets
-   that one up. It tells you straight away if it isn't one of the three, or
-   is another region or revision, and what is needed.
-4. Wait for that game's first build: a few minutes (up to 15 on a slower
-   PC). One game builds at a time; another one you set up meanwhile waits
-   its turn. Your game files never leave your PC.
+1. Unzip the download anywhere. Building the game needs about 3 GB free.
+2. Open the folder and double-click "Play @TITLE@.exe". The window shows
+   the game.
+3. Click "Choose your disc" and pick the disc image (or "Choose an
+   extracted disc's folder"), or drag it onto the window: it checks the
+   disc and sets the game up. It tells you straight away if it isn't Wii
+   Party, or is another region or revision, and what is needed.
+4. Wait for the game's first build: it compiles all of the game's code,
+   about 10 minutes on a fast 8-core PC and half an hour or more on a
+   slower one. Your game files never leave your PC.
 5. Click the game's Play. The window hides while the game runs. "Add a
-   desktop shortcut" beside a game puts that game on your desktop: it starts
-   the game straight away.
+   desktop shortcut" beside a game puts that game on your desktop: it
+   starts the game straight away.
 
 After that, Play @TITLE@.exe remembers each game's folder (even in a new
 download folder). After an update it builds the games you've set up again
@@ -56,9 +53,8 @@ first, recompiling only what changed.
 again.
 
 Each game's output is in work\<game>\run.log and run-errors.log, and its
-build's in work\<game>\build.log (<game> is wiisports, wiiplay or
-wiisportsresort); the game also keeps <game>.log beside its settings
-(below). Send them when reporting a problem.
+build's in work\<game>\build.log (<game> is wiiparty); the game also keeps
+<game>.log beside its settings (below). Send them when reporting a problem.
 
 If Windows says "Windows protected your PC": More info, then Run anyway.
 (The download isn't signed.) Or before unpacking, right-click the zip,
@@ -74,22 +70,20 @@ The Wii Remote's pointer and motion (swing, tilt, shake) are mapped to what
 you have: the mouse, the keyboard and a controller's sticks, buttons and
 (where it has them) motion sensors, or a real Wii Remote. The settings
 menu's Controls page lists every input, and you rebind one by pressing it.
-Wii Sports' Boxing is played with the Nunchuk as well: its stick is one
-more input to set. Several of Wii Play's nine games are played with the
-pointer alone, so a mouse is enough there. Wii Sports Resort reads the
-remote's orientation through Wii MotionPlus: the Controls page says where
-it comes from (a controller's gyroscope, a real remote, or the mouse and
-sticks).
+Wii Party's minigames use the pointer (aiming, choosing), the buttons, and
+motion: shaking, swinging and tilting the remote, sometimes holding it
+sideways. Up to four players: the settings menu gives each one a controller
+or a real Wii Remote.
 
 Back + Start together, or F1 or Esc: the settings menu (the game pauses):
-controls (set by pressing them), more players, the
-picture (size, SMAA, FSR 1, a CRT look, internal resolution, filtering), full screen,
-the game's language and widescreen. Alt+Enter or F11: full screen. F3: the
-frame rate. F9: captures the next pictures for a bug report, with the log and
-the settings, in one file in captures (in the folder below). Send it.
+controls (set by pressing them), more players, the picture (size, SMAA, FSR
+1, a CRT look, internal resolution, filtering), full screen, the game's
+language and widescreen. Alt+Enter or F11: full screen. F3: the frame rate.
+F9: captures the next pictures for a bug report, with the log and the
+settings, in one file in captures (in the folder below). Send it.
 
 Each game's settings, saves and log are kept in %LOCALAPPDATA%\qilin\<game>
-(wiisports, wiiplay, wiisportsresort), with the folder you chose for it and
+(wiiparty), with the folder you chose for it and
 its build's cache of compiled files (build-cache).
 
 
@@ -112,7 +106,8 @@ work\<game>\        made when building a game: the game (<game>.exe), built
                     and the logs
 LICENSES\           the licences of everything included
 
-Source, changes and issues: https://github.com/Qilin1066/WiiSports-WiiPlay--QilinRecomp
+Source, changes and issues:
+https://github.com/Qilin1066/WiiParty--QilinRecomp
 
 
 Updates and recovery
