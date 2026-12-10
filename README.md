@@ -1,0 +1,190 @@
+# WiiSports-WiiPlay--QilinRecomp
+
+A static recompilation of three Wii games, in one project:
+
+- **Wii Sports** (Nintendo, 2006), disc `RSPE01`
+- **Wii Play** (Nintendo, 2007), disc `RHAE01`
+- **Wii Sports Resort** (Nintendo, 2009), disc `RZTE01`, which needs **Wii MotionPlus**
+
+Each is turned into portable C++23 with a Vulkan 1.3 renderer, for 64-bit Windows, Linux and macOS on x86-64 or ARM64, and for the iPad through the Mac download. The three games are built on the same in-house engine (RP, on EGG and the Revolution SDK), so they share one runtime (`rp/`) and come out as three executables: `wiisports`, `wiiplay` and `wiisportsresort`. Any GPU with a Vulkan 1.3 driver is in scope, down to the Raspberry Pi 4 and 5 at the games' native resolution (Mesa 24.3+). Macs run it through MoltenVK.
+
+> **No game data is included, and none ever will be.** You need your own copy of each game you want to play: the USA release, **revision 1**, as a disc image (`.wbfs`, `.iso`, `.rvz`) or extracted from your disc. The tools read `main.dol` and the disc's files from a path you give them; the launcher has your own Dolphin unpack a disc image, and nothing here decrypts a disc itself.
+
+## Status
+
+Wii Sports plays Bowling, Wii Play plays Find Mii, and Wii Sports Resort reaches interactive Swordplay Duel practice with simulated MotionPlus. The player downloads below describe the planned release.
+
+| Part | State |
+|---|---|
+| Recompiler: Broadway decoder, function discovery, lifter and its differential test | ✅ the family's Wii tools, shared by the three games |
+| GX front end and Vulkan renderer, OS, DVD, NAND, VI, AX/DSP sound, input, settings menu | ✅ in the runtime, from the family's Wii recompilations |
+| Wii Sports (`RSPE01`) | Boots and loads sports. The runtime simulates swings, throws, bowling, and Wii Remote and Nunchuk motion for Boxing. |
+| Wii Play (`RHAE01`) | Boots and loads minigames. The runtime provides pointer, twist, sideways steering, Fishing, and Billiards input. |
+| Wii Sports Resort (`RZTE01`) | Boots through the skydive and plays Swordplay Duel practice with simulated MotionPlus. |
+| Input: pointer, twist, motion (real from motion-sensing pads, or made from buttons, sticks and the mouse), Nunchuk, MotionPlus, four players | ✅ in the runtime; 🔧 tuning to each sport |
+| Miis: one collection for the three games with eight starter Miis, a Mii maker in the menu, import and export | ✅ |
+| Player downloads: launcher, Windows, Linux (x86-64, ARM64), macOS, iPad | ✅ packaging: one download per system, the three games in it |
+| CI | ✅ Linux x64 (GCC 14, Clang 19), Linux ARM64, macOS ARM64 and x64, Windows x64, warnings as errors |
+
+## Features
+
+What the runtime offers, for every game in the project:
+
+**Picture**
+
+- **Ultrawide:** the game's own 16:9 and beyond it, 21:9, 32:9 or the screen's own, with the HUD at the edges, in the middle or stretched, and moved in from the screen's edges by up to a quarter each way if you like.
+- **Higher resolution:** the game drawn at 1x to 8x the Wii's native size, or at whatever fills the screen line for line.
+- **Anti-aliasing and upscaling:** multisample anti-aliasing (MSAA, 2x, 4x or 8x: polygons' and alpha-tested cut-outs' edges smoothed), SMAA, and AMD FSR 1 upscaling with adjustable sharpening.
+- **Sharper textures and colour:** anisotropic filtering up to 16x, and 24-bit colour in place of the console's 18-bit dither.
+- **Texture packs:** replacement textures as PNG files at any size, with a dump of the game's own to start from.
+- **Picture size and look:** whole multiples for the sharpest picture, fit or fill, and an optional CRT look.
+
+**Performance**
+
+- **High frame rates:** your display's own refresh (120, 144 Hz and above) or unlimited, with pictures drawn between the game's frames; the game's timing stays its own 60 steps a second.
+- **Low-end hardware:** a Raspberry Pi 4 or 5 is the reference, at the console's own picture size.
+
+**Play**
+
+- **Controls:** the Wii Remote's pointer and motion (and the Nunchuk, and for Wii Sports Resort the MotionPlus gyroscope) from a mouse, a keyboard and any gamepad, including its motion sensors where it has them, or a real Wii Remote. Virtual inputs are rebound by pressing them in the settings menu.
+- **Players:** two or more, as the game allows, each on a controller of their own.
+- **Sound device:** the output chosen in the menu.
+- **Save protection:** up to five earlier copies of each changed save, restored from the menu.
+- **Settings menu:** in the game (F1 or Esc), pausing it, for every option above.
+- **Platforms:** Windows, Linux on x86-64 and ARM64, macOS on Apple silicon and Intel, and iPad through the Mac download.
+
+## Playing
+
+On a gamepad, the right stick turns the virtual Wii Remote and supplies its MotionPlus gyro. The left stick controls the Nunchuk. The Recentre binding resets the remote's direction and can be assigned to a controller button in F1. The Nunchuk checkbox plugs or unplugs the virtual attachment when the menu closes.
+
+For a real Wii Remote on desktop, connect it through the operating system's Bluetooth settings, then press a button to join. F1 shows the controller and whether MotionPlus is detected. Pointing uses a powered sensor bar. Wii Sports Resort requires MotionPlus or a Wii Remote Plus. The remote's own buttons, infrared dots, motion and physical Nunchuk feed the game directly, and rumble goes back to the remote.
+
+### The downloads
+
+Each release will have one download per system, all three games in it, `WiiSports-WiiPlay--QilinRecomp-<version>-<system>`, on the [releases page](https://github.com/Qilin1066/WiiSports-WiiPlay--QilinRecomp/releases):
+
+| System | Download | Then |
+|---|---|---|
+| Windows 10 or 11, 64-bit | `...-windows-x64.zip` | unzip it, double-click **`Play Wii Sports and Wii Play.exe`** |
+| Linux on x86-64 (glibc 2.35 or later) | `...-linux-x86_64.tar.gz` | unpack it, double-click **`Play Wii Sports and Wii Play`** |
+| Linux on ARM64: Raspberry Pi 4 or 5 (64-bit Raspberry Pi OS, Trixie or later) | `...-linux-arm64.tar.gz` | unpack it, double-click **`Play Wii Sports and Wii Play`** |
+| macOS 14.5 or newer, Apple silicon or Intel | `...-macos.dmg` | drag **Wii Sports and Wii Play** onto Applications and open it (the first time: System Settings, Privacy & Security, *Open Anyway*) |
+| iPad, iOS 16 or newer, with a controller | through the Mac download | build a game on the Mac, then **Play on iPad** beside it (needs Xcode and your Apple ID; a free one works): each game is an app of its own on the iPad |
+
+The launcher lists the three games, each with its state (not set up, building, ready), and builds only the ones you have. Click a game's **Choose your disc** and pick its disc image (`.wbfs`, `.iso`, `.rvz`): the launcher has your own Dolphin unpack it (`DolphinTool extract`) into its data folder, finding Dolphin where it is installed or asking you once to drop `Dolphin.exe` (or `Dolphin.app`) onto the window. Or extract the disc yourself in Dolphin (right-click the game, *Properties*, the *Filesystem* tab, right-click the disc, *Extract Entire Disc*) and choose that folder, the one holding `sys` and `files` (or the `DATA` folder inside it). Either can also be dropped onto the window: it finds which game it is and sets that one up, and says at once if it is none of the three, or another region or revision, and what is needed. Each game is then built from its folder with the compiler the download carries (LLVM-MinGW on Windows, zig on Linux; on a Mac, Apple's command line tools, which the launcher offers to install), which takes a few minutes on a PC and longer on a Raspberry Pi; one builds at a time. After that, a game's **Play** starts it at once, and a game's shortcut (Windows desktop, Linux menu) starts it straight away. **Remove** frees a game's build and keeps its saves and settings. The launcher remembers each game's folder, checks GitHub for updates when asked, and after an update rebuilds only the games set up, and only what changed. Each download's `README.txt` has the details.
+
+The downloads hold everything prebuilt except the games' own code, which is made on your computer from your copy and never distributed: the runtime the three share once (`kit/lib/libwii_kit.a`), each game's own small part, plan and description (`kit/games/<game>.txt`). `tools/player-kit/` builds them (`package.sh`, `package-linux.sh`, `package-macos.sh`, with `games.sh` naming the three games), and `tools/player-kit/launcher/` is the launcher, the same files as in the other QilinRecomp projects (Toy Commander's copy is the master: `ADOPTING.md` there, which describes a download with several games).
+
+### Controls
+
+The Wii Remote's pointer and motion are mapped to what you have: the mouse and keyboard, a gamepad's sticks, buttons and motion sensors, or a real Wii Remote. The settings menu's Controls page lists every input and rebinds each by pressing it; the tables of the default inputs for each game will be listed here.
+
+### Settings
+
+F1 or Esc (on a controller, Back and Start together) opens the settings menu over the paused game; closing it saves.
+
+- **Controls:** every input of the Wii Remote and Nunchuk, rebound by pressing it; controller assignments per player; stick and trigger thresholds, pointer dead zone, rumble strength, volume and background muting, and the sound device (from the next start).
+- **Display:** full screen (also F11 or Alt+Enter) and which display; picture size, smooth or sharp, SMAA, AMD FSR 1 with its sharpness, plain or a CRT look; vsync; internal resolution, anisotropic filtering, MSAA anti-aliasing (off, 2x, 4x or 8x), true colour; the graphics device; texture packs. F3 shows the frame rate, F9 captures the next frames for a bug report.
+- **Game:** the Wii settings the game reads (language, widescreen or 4:3, mono or stereo). Previous saves lists up to five earlier copies of each changed save file ([recovery details](docs/reliability-and-recovery.md)).
+
+The settings (`<game>.ini`, editable by hand), the saves (`nand/`), the pipeline cache and the log live in `qilin/<game>` in your per-user application data (Windows: `%LOCALAPPDATA%\qilin\<game>`), with `<game>` one of `wiisports`, `wiiplay`, `wiisportsresort`. Send a capture (F9) or `<game>.log` with any bug report.
+
+### Texture packs
+
+Replacement textures, as PNG files, drawn in place of the game's own at any size. To make a pack, set `texture_dump = true` in `<game>.ini` (or tick **Dump textures** on the menu's Display page), play the parts you want to change, copy the files you want from `textures/dump` to `textures/load` in the data folder, edit them keeping their names, and start the game. A file's name is the texture's identity, `<hash>_<format>_<width>x<height>.png`, the same scheme as Billy Hatcher QilinRecomp's. **Reload texture pack** on the Display page reads the folder again while the game runs.
+
+## Building
+
+The whole project (recompiler, runtime and generated code) is C++23. You need CMake 3.25 or newer and one of:
+
+| Compiler | Minimum | Notes |
+|---|---|---|
+| GCC | 14 | Debian 13 / Raspberry Pi OS (Trixie) and Ubuntu 24.04 (`g++-14`) have it |
+| Clang | 19 | Older Clang can't use libstdc++'s `std::expected` |
+| Apple Clang | Xcode 16 | |
+| MSVC | Visual Studio 2022 17.10 | |
+
+CMake stops with a message if the compiler is older or the target is 32-bit. It fetches the rest at pinned versions and builds it in: SDL3, the Vulkan headers, volk, Dear ImGui, and the few source files of SMAA and AMD FSR 1 that the picture's passes are built from (pinned in `host/shaders/post/third_party.txt`). Running needs a Vulkan 1.3 driver.
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel
+ctest --test-dir build --output-on-failure
+```
+
+That builds the recompiler, the runtime and the tests, which need no game files. To build a game, extract its disc first (Dolphin: *Extract Entire Disc*) and give CMake the `main.dol`; each game has its own option, and they can be combined:
+
+```sh
+cmake -S . -B build-game -DCMAKE_BUILD_TYPE=Release \
+      -DQILIN_SPORTS_DOL="<Wii Sports disc>/sys/main.dol" \
+      -DQILIN_PLAY_DOL="<Wii Play disc>/sys/main.dol" \
+      -DQILIN_RESORT_DOL="<Wii Sports Resort disc>/sys/main.dol"
+cmake --build build-game --parallel --target wiisports   # or wiiplay, wiisportsresort
+build-game/wiisports "<Wii Sports disc>"
+```
+
+`-DQILIN_SANITIZE=address,undefined` builds with the sanitizers (GCC, Clang). CI builds and tests on every platform in the Status table (graphics tests under Xvfb and Mesa on Linux), runs the scheduler, save and audio tests under ASan/UBSan and the decoder sweep, and checks the committed SPIR-V shaders against their sources.
+
+**Raspberry Pi 4** (4 GB or more, 64-bit Raspberry Pi OS based on Debian 13 "Trixie"):
+
+```sh
+sudo apt install git cmake g++-14 libx11-dev libxext-dev libwayland-dev libxkbcommon-dev libegl-dev \
+                 libasound2-dev libpulse-dev libudev-dev libdbus-1-dev
+git clone https://github.com/Qilin1066/WiiSports-WiiPlay--QilinRecomp && cd WiiSports-WiiPlay--QilinRecomp
+```
+
+then build as above. Use the `low-end` or `original` preset (both draw the console's own picture), keep vsync on, and play full screen (F11). `tools/check/arm64_build.sh` cross-builds everything for the Pi's Cortex-A72.
+
+## Using the recompiler
+
+Extract `main.dol` from your disc first (`docs/dol-analysis.md` says how).
+
+```sh
+build/qilin info     path/to/main.dol [--json info.json]   # SHA-256, supported build, entry point, sections, BSS
+build/qilin insns    path/to/main.dol [-o listing.txt]     # every word of the code, decoded
+build/qilin cfg      path/to/main.dol [--json cfg.json]    # function discovery and control flow, summary
+build/qilin coverage path/to/main.dol [--list]             # every word: code, padding, dead or unknown (exit 3 if any unknown)
+build/qilin suspects path/to/main.dol                      # functions with problems, and rejected starts, for review
+build/qilin lift     path/to/main.dol -o generated         # every function as C++ (or a stub saying why not); keep out of git
+build/qilin --version
+```
+
+`python3 tools/analysis/identify_libraries.py` and `hardware_access.py` list the libraries in a `main.dol` and every hardware access, `tools/check/verify_decoder.py` compares the decoder with GNU objdump over the game's code (or `--sweep` over the encoding space, which CI runs). Their output is derived from the games: don't commit it.
+
+## Layout
+
+| Path | What |
+|---|---|
+| `recomp/src/` | Recompiler: `dol` loader, `sha256`, `decoder` (Broadway), `cfg` (function discovery and control flow), `lift` (the lifter), `main` (the `qilin` CLI) |
+| `recomp/tests/` | Unit tests on synthetic inputs; `difftest/`: the lifter's differential test |
+| `runtime/` | The guest CPU state, the 4 GB guest address space, system and error reporting for lifted code |
+| `host/` | The platform layer: window, Vulkan, audio, paths, shaders |
+| `rp/` | The runtime the three games share: boot, OS, DVD, VI, NAND, WPAD, GX front end and renderer, sound, settings and the menu |
+| `data/<disc ID>/` | `plan.tsv`: the lift / replace / drop plan for each library range, per game |
+| `tools/check/` | Decoder, picture and timing checks; the ARM64 cross-build |
+| `tools/analysis/` | Library identification, hardware access, replacement checks, profiling and FIFO-log tools |
+| `tools/player-kit/` | The Windows, Linux and macOS downloads, and the iOS kit the Mac download carries: packaging, checks, README templates; `launcher/` is the players' launcher |
+| `third_party/rhf/` | The Rhythm Heaven Fever decomp's symbols and splits (CC0), for the libraries the games share with it |
+| `docs/` | Roadmap and design targets, prior art, naming, analysis and status notes |
+
+## Versions and changes
+
+Releases are tagged `vX.Y.Z` on GitHub, one release for the three games, and every release is recorded in [`CHANGELOG.md`](CHANGELOG.md). The version lives in one place, `project(... VERSION ...)` in `CMakeLists.txt`, and `qilin --version` prints it. A minor bump (0.**x**) marks a milestone and a patch bump (0.x.**y**) a fix. 1.0.0 will be the first build that plays all three games.
+
+## Licence
+
+All rights reserved. No license is granted for this project's own code or documentation. Previously released versions remain subject to the licenses under which they were distributed. `third_party/ogws/`, `third_party/rhae/` and `third_party/rhf/` (symbols and splits from the Wii Sports, Wii Play and Rhythm Heaven Fever decompilations) keep their own licence, CC0 1.0 (the `LICENSE` in each). The glyphs of the system font the runtime makes for the games (`rp/src/rom_font.cpp`, standing in for the console's boot ROM font) are Daniel Hepper's font8x8, public domain. The dependencies CMake fetches keep theirs: SDL3 (zlib), the Vulkan headers (Apache-2.0 or MIT), volk (MIT), Dear ImGui (MIT), SMAA (MIT) and AMD FidelityFX FSR 1 (MIT); each download carries them under `LICENSES/`, with its compiler's (llvm-mingw, zig) and, on macOS, MoltenVK's.
+
+Wii Sports, Wii Play and Wii Sports Resort, their code and data, belong to Nintendo and are not covered by anything here: you need your own copy, and nothing built from it may be shared.
+
+This is an unofficial fan project, not affiliated with or endorsed by Nintendo. Nintendo, Wii, Wii Sports, Wii Play, Wii Sports Resort and Wii MotionPlus are trademarks of Nintendo; they are used here only to name the games this project works with. The repository and its downloads carry no Nintendo artwork, logos, code or data.
+
+## Design targets
+
+- **Efficiency and reliability come first.** Every choice is judged by whether it makes the games cheaper to run on low-end hardware, with a Raspberry Pi 4-class board as the reference, and whether it fails loudly instead of misbehaving quietly.
+- **Static recompilation, PowerPC to C++, compiled ahead of time.** No interpreter and no JIT. Hand-written C++ can override any lifted function.
+- **Vulkan 1.3 only**, with a small baseline feature set, so one render path runs everywhere. GX is translated at API level.
+- **One runtime for three games:** what the games share (the RP engine, EGG, the SDK) is written once in `rp/`; what differs is data (`data/<disc ID>/`) and small per-game parts.
+- **Ground truth is Dolphin** running the original game.
+
+See [`docs/`](docs/) for the roadmap and the analysis notes.

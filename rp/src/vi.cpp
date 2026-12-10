@@ -1,0 +1,296 @@
+// The video interface's replacements: the retrace, as a timed interrupt from
+// the host clock, and the frame buffer the game hands over each frame, which
+// the renderer will present (roadmap step 4).
+//
+// The console is a USA one at 60 Hz (NTSC) with a component cable and
+// progressive scan on (sc.hpp), so the games choose their 480p modes.
+#include <algorithm>
+#include <chrono>
+#include <atomic>
+
+#include "boot.hpp"
+#include "recorder.hpp"
+#include "texture.hpp"
+#include "audio.hpp"
+#include "speaker.hpp"
+#include "gpu.hpp"
+#include "video.hpp"
+#include "os.hpp"
+#include "threads.hpp"
+#include "sdk.hpp"
+
+namespace rp {
+namespace rt = qilin::rt;
+using rt::Cpu;
+
+namespace {
+
+constexpr uint64_t kRetraceTicks = kTimerHz / 60;  // 60 Hz until the main thread matches it to the display
+// The retrace period in time-base ticks: set by the main thread, read by the game's.
+std::atomic<uint64_t> g_period{kRetraceTicks};
+constexpr uint32_t kVI_NTSC = 0;
+constexpr uint32_t kRetraceQueue = 0x00000100u;  // threads in VIWaitForRetrace (a key of our own)
+
+uint32_t g_pre_cb = 0, g_post_cb = 0;
+uint32_t g_retraces = 0;       // VIGetRetraceCount
+uint64_t g_next_retrace = 0;   // time base of the next retrace
+// What the game has set, what VIFlush has passed on for the next retrace, and what is on the
+// screen: as the SDK's shadow registers, which VIFlush copies and the retrace interrupt applies.
+struct Picture {
+    uint32_t fb = 0;                 // the frame buffer (VISetNextFrameBuffer)
+    bool black = true;               // VISetBlack
+    uint32_t width = 0, height = 0;  // the frame buffer's size (VIConfigure)
+};
+Picture g_set, g_flushed, g_shown;
+bool g_flush_pending = false;
+uint32_t g_frames = 0;  // frame buffers handed over
+std::atomic<uint32_t> g_frames_seen{0};  // the same, for other threads
+uint32_t g_mode = 0;           // the GXRenderModeObj last configured
+
+// How on time the retraces are (the host's timers and the guest's load decide):
+// for the five-second report, and the frame-time overlay.
+struct Lateness {
+    uint64_t retraces = 0, late_1ms = 0, late_4ms = 0, resyncs = 0;
+    uint64_t worst_us = 0, total_us = 0;
+};
+Lateness g_late;
+
+// Every five seconds: what the GPU's front end has seen.
+void report() {
+    static Stats last;
+    static uint32_t last_frames = 0;
+    const Stats& s = gpu_stats();
+    rt::log("%u retraces: %u frame buffers shown, %llu draws, %llu vertices, %llu display lists, %llu XFB and %llu texture copies, %llu KB of commands (last 5 s)",
+            g_retraces, g_frames - last_frames, static_cast<unsigned long long>(s.draws - last.draws),
+            static_cast<unsigned long long>(s.vertices - last.vertices), static_cast<unsigned long long>(s.display_lists - last.display_lists),
+            static_cast<unsigned long long>(s.xfb_copies - last.xfb_copies), static_cast<unsigned long long>(s.texture_copies - last.texture_copies),
+            static_cast<unsigned long long>((s.fifo_bytes - last.fifo_bytes) / 1024));
+    last = s;
+    last_frames = g_frames;
+    static AudioStats a_last;
+    const AudioStats& a = audio_stats();
+    rt::log("  sound: %llu DMA buffers, %llu command lists, %llu voice-frames, %llu mails in and %llu out",
+            static_cast<unsigned long long>(a.dma_periods - a_last.dma_periods), static_cast<unsigned long long>(a.command_lists - a_last.command_lists),
+            static_cast<unsigned long long>(a.voices - a_last.voices), static_cast<unsigned long long>(a.mails_in - a_last.mails_in),
+            static_cast<unsigned long long>(a.mails_out - a_last.mails_out));
+    a_last = a;
+    for (int r = 0; r < 2; ++r) {
+        uint64_t blocks, loud;
+        g_speakers[r].take_counts(blocks, loud);
+        if (loud) rt::log("  the Wii Remote %d's speaker: %llu blocks of sound, %llu of them not silent", r + 1, static_cast<unsigned long long>(blocks),
+                          static_cast<unsigned long long>(loud));
+    }
+    if (g_late.retraces) {
+        rt::log("  retraces on time: average %.2f ms late, worst %.2f ms; %llu over 1 ms late, %llu over 4 ms; %llu a frame behind (restarted)",
+                double(g_late.total_us) / 1000.0 / double(g_late.retraces), double(g_late.worst_us) / 1000.0,
+                static_cast<unsigned long long>(g_late.late_1ms), static_cast<unsigned long long>(g_late.late_4ms),
+                static_cast<unsigned long long>(g_late.resyncs));
+        g_late = {};
+    }
+    // The game's own work a retrace: all the time its threads weren't idle. Near a
+    // retrace's 16.7 ms, the game can't keep up and retraces come late.
+    {
+        static auto t_last = std::chrono::steady_clock::now();
+        static uint64_t idle_last = 0, fifo_last = 0, polls_last = 0, sets_last = 0, spin_last = 0;
+        static uint32_t retraces_last = 0;
+        const auto t = std::chrono::steady_clock::now();
+        const uint64_t idle = idle_time_ns(), fifo = fifo_wait_ns(), polls = poll_point_count(), sets = poll_clock_count(), spin = idle_spin_ns();
+        const double n = double(std::max<uint32_t>(1, g_retraces - retraces_last));
+        const double wall = std::chrono::duration<double, std::milli>(t - t_last).count();
+        const double busy = std::max(0.0, wall - double(idle - idle_last) / 1e6);
+        rt::log("  the game's threads: %.2f ms of work a retrace (%.0f%% of one), of which waiting for the GPU thread %.2f ms; "
+                "%.1f safe points taken inside loops a retrace, the poll clock raising the flag %.1f times; idle, %.2f ms yielding "
+                "before deadlines a retrace",
+                busy / n, busy / wall * 100.0, double(fifo - fifo_last) / 1e6 / n, double(polls - polls_last) / n, double(sets - sets_last) / n,
+                double(spin - spin_last) / 1e6 / n);
+        t_last = t, idle_last = idle, fifo_last = fifo, polls_last = polls, sets_last = sets, spin_last = spin, retraces_last = g_retraces;
+    }
+    // Drawing: per frame, the guest thread's recording and the main thread's drawing.
+    struct Drawing {
+        uint64_t frames, record, wait, lookups, hash, decoded, bytes, decode, rendered, render, gpu, made, gpu_ns, gpu_timed;
+        uint64_t hashed, faults;  // texture bytes hashed; writes to watched texture pages caught (each a texture to hash again)
+    };
+    const gx::RecorderStats& g = gx::recorder_stats();
+    const auto rd = [](const std::atomic<uint64_t>& v) { return v.load(std::memory_order_relaxed); };
+    const Drawing now{rd(g.frames),   rd(g.record_ns), rd(g.wait_ns), rd(g.texture_lookups), rd(g.hash_ns),
+                      rd(g.textures_decoded), rd(g.texture_bytes), rd(g.decode_ns), rd(g.rendered), rd(g.render_ns), rd(g.gpu_wait_ns), rd(g.images_made),
+                      rd(g.gpu_ns), rd(g.gpu_timed), rd(g.hashed_bytes), gx::texture_watch_faults()};
+    static Drawing d_last{};
+    if (now.frames != d_last.frames) {
+        const double frames = double(now.frames - d_last.frames), rendered = double(std::max<uint64_t>(1, now.rendered - d_last.rendered));
+        const auto ms = [&](uint64_t later, uint64_t earlier, double n) { return double(later - earlier) / 1e6 / n; };
+        rt::log("  drawing, per frame: recording %.2f ms (checking %.0f textures %.2f ms, %llu KB hashed, %.1f writes to watched "
+                "texture pages caught; decoding %.1f %.2f ms), "
+                "waiting for the main thread %.2f ms; the main thread drawing %.2f ms, of which waiting for the GPU %.2f ms; "
+                "%llu KB of textures decoded; %llu textures on the GPU, %llu spare, %llu images made",
+                ms(now.record, d_last.record, frames), double(now.lookups - d_last.lookups) / frames, ms(now.hash, d_last.hash, frames),
+                static_cast<unsigned long long>((now.hashed - d_last.hashed) / 1024 / (now.frames - d_last.frames)),
+                double(now.faults - d_last.faults) / frames, double(now.decoded - d_last.decoded) / frames, ms(now.decode, d_last.decode, frames), ms(now.wait, d_last.wait, frames),
+                ms(now.render, d_last.render, rendered), ms(now.gpu, d_last.gpu, rendered), static_cast<unsigned long long>((now.bytes - d_last.bytes) / 1024),
+                static_cast<unsigned long long>(rd(g.gpu_textures)), static_cast<unsigned long long>(rd(g.gpu_spares)),
+                static_cast<unsigned long long>(now.made - d_last.made));
+        if (now.gpu_timed != d_last.gpu_timed)
+            rt::log("  the GPU's own time per frame: %.2f ms",
+                    ms(now.gpu_ns, d_last.gpu_ns, double(now.gpu_timed - d_last.gpu_timed)));
+        static gx::PackStats p_last{};
+        if (const gx::PackStats p = gx::texture_pack_stats(); p.hashed != p_last.hashed || p.dumped != p_last.dumped) {
+            const auto n = [](uint64_t later, uint64_t earlier) { return static_cast<unsigned long long>(later - earlier); };
+            rt::log("  texture packs: %llu replacements; %.1f textures hashed a frame, %.3f ms a frame; %llu drawn replaced, %llu dumped "
+                    "(%llu there already, %llu skipped as changing, %llu dropped)",
+                    static_cast<unsigned long long>(p.files), double(p.hashed - p_last.hashed) / frames, ms(p.hash_ns, p_last.hash_ns, frames),
+                    n(p.replaced, p_last.replaced), n(p.dumped, p_last.dumped), n(p.kept, p_last.kept), n(p.skipped, p_last.skipped),
+                    n(p.dropped, p_last.dropped));
+            p_last = p;
+        }
+    }
+    d_last = now;
+}
+
+// Post the retrace once the host clock reaches it. One at a time: after a
+// stall of more than a frame the schedule starts again from now instead of
+// posting the missed ones back to back, which would run several game frames
+// at once and then stall (one hitch becoming a stagger). The game then runs
+// a little behind the wall clock; its frames stay evenly spaced.
+void poll_retrace() {
+    if (g_next_retrace == 0) return;  // before VIInit
+    const uint64_t now = time_base();
+    const uint64_t period = g_period.load(std::memory_order_relaxed);
+    if (now >= g_next_retrace) {
+        const uint64_t late = now - g_next_retrace;
+        const uint64_t late_us = late * 1000000 / kTimerHz;
+        ++g_late.retraces, g_late.total_us += late_us;
+        g_late.worst_us = std::max(g_late.worst_us, late_us);
+        if (late_us >= 1000) ++g_late.late_1ms;
+        if (late_us >= 4000) ++g_late.late_4ms;
+        if (late >= period) {  // a whole frame behind: start again from now
+            ++g_late.resyncs;
+            g_next_retrace = now + period;
+        } else {
+            g_next_retrace += period;
+        }
+        post_interrupt([](Cpu& c) {
+            park_if_requested();  // the settings menu's pause: here, between frames
+            ++g_retraces;
+            if (g_retraces % 300 == 0) report();
+            if (g_pre_cb) guest_callback(c, g_pre_cb, g_retraces, 0);
+            if (g_flush_pending) g_shown = g_flushed, g_flush_pending = false;  // VIFlush'd settings take effect at the retrace
+            show_frame(g_shown.black ? 0 : g_shown.fb, g_shown.width, g_shown.height);
+            if (g_post_cb) guest_callback(c, g_post_cb, g_retraces, 0);
+            wake_all(c, kRetraceQueue);
+        });
+    }
+}
+
+void VIInit(Cpu&) {
+    if (g_next_retrace) return;
+    g_next_retrace = time_base() + g_period.load(std::memory_order_relaxed);
+    add_timer_source(poll_retrace, [] { return g_next_retrace; }, true);  // it paces the frames
+}
+
+void VISetPreRetraceCallback(Cpu& c) {
+    const uint32_t was = g_pre_cb;
+    g_pre_cb = c.r[3];
+    c.r[3] = was;
+}
+void VISetPostRetraceCallback(Cpu& c) {
+    const uint32_t was = g_post_cb;
+    g_post_cb = c.r[3];
+    c.r[3] = was;
+}
+
+// Until the retrace count changes: the thread sleeps, others run, and the
+// retrace interrupt wakes it.
+void VIWaitForRetrace(Cpu& c) {
+    const uint32_t start = g_retraces;
+    while (g_retraces == start) wait_on(c, kRetraceQueue);
+}
+
+// The render mode's frame buffer size: fbWidth at +4, xfbHeight at +8.
+void VIConfigure(Cpu& c) {
+    g_mode = c.r[3];
+    g_set.width = rt::peek16(g_mode + 4);
+    g_set.height = rt::peek16(g_mode + 8);
+}
+// The SDK's VIFlush copies the shadow registers for the next retrace and sets its flush flag;
+// the retrace interrupt applies them, after the pre-retrace callback, and clears it. Until a
+// flush, VISetNextFrameBuffer, VISetBlack and VIConfigure change nothing on the screen.
+void VIFlush(Cpu&) {
+    g_flushed = g_set;
+    g_flush_pending = true;
+}
+void VISetNextFrameBuffer(Cpu& c) {
+    g_set.fb = c.r[3];
+    ++g_frames;
+    g_frames_seen.store(g_frames, std::memory_order_relaxed);
+}
+void VISetBlack(Cpu& c) { g_set.black = c.r[3] != 0; }
+void VIGetRetraceCount(Cpu& c) { c.r[3] = g_retraces; }
+void VIGetTvFormat(Cpu& c) { c.r[3] = kVI_NTSC; }
+void VIGetDTVStatus(Cpu& c) { c.r[3] = 1; }  // a component cable: progressive scan offered
+// The scan of the mode last configured (its viTVmode's low bits: 0 interlaced,
+// 1 non-interlaced, 2 progressive), as the hardware's registers say; before
+// any, progressive.
+void VIGetScanMode(Cpu& c) {
+    const uint32_t mode = g_mode ? rt::peek32(g_mode) & 3 : 2;
+    c.r[3] = mode == 3 ? 2 : mode;
+}
+void VIGetCurrentFrameBuffer(Cpu& c) { c.r[3] = g_shown.fb; }
+void VISetTrapFilter(Cpu&) {}  // the analog output's filter: nothing to do for a picture shown on a PC
+
+// Screen-burn dimming: the Wii dims the picture after minutes without input.
+// Not here (a PC monitor isn't a plasma TV), so these only answer.
+void VIResetDimmingCount(Cpu& c) { c.r[3] = 1; }
+void VIEnableDimming(Cpu&) {}
+// Wii Sports Resort's: the retraces left before the picture dims (0 once it
+// has; the game turns its sound down then). Never: a long way off.
+void VI_RetracesUntilDimming(Cpu& c) { c.r[3] = 0x7FFFFFFFu; }
+
+const Hle kReplacements[] = {
+    {"VIResetDimmingCount", VIResetDimmingCount},
+    {"VIEnableDimming", VIEnableDimming},
+    {"VIInit", VIInit},
+    {"VISetPreRetraceCallback", VISetPreRetraceCallback},
+    {"VISetPostRetraceCallback", VISetPostRetraceCallback},
+    {"VIWaitForRetrace", VIWaitForRetrace},
+    {"VIConfigure", VIConfigure},
+    {"VIFlush", VIFlush},
+    {"VISetNextFrameBuffer", VISetNextFrameBuffer},
+    {"VIGetCurrentFrameBuffer", VIGetCurrentFrameBuffer},
+    {"VISetBlack", VISetBlack},
+    {"VIGetRetraceCount", VIGetRetraceCount},
+    {"VIGetTvFormat", VIGetTvFormat},
+    {"VIGetScanMode", VIGetScanMode},
+    {"VIGetDTVStatus", VIGetDTVStatus},
+    {"VISetTrapFilter", VISetTrapFilter},
+    {"VI_RetracesUntilDimming", VI_RetracesUntilDimming},
+};
+
+}  // namespace
+
+std::span<const rt::Provided> vi_replacements() {
+    static const auto list = resolve(kReplacements);
+    return list;
+}
+
+uint32_t frame_count() { return g_frames_seen.load(std::memory_order_relaxed); }
+
+namespace {
+std::atomic<double> g_base_period{double(kRetraceTicks)};  // the rate's period, before set_retrace_speed
+std::atomic<double> g_speed{1.0};
+void apply_period() {
+    g_period.store(uint64_t(g_base_period.load(std::memory_order_relaxed) / g_speed.load(std::memory_order_relaxed) + 0.5),
+                   std::memory_order_relaxed);
+}
+}  // namespace
+
+void set_retrace_rate(uint32_t num, uint32_t den) {
+    if (num == 0 || den == 0) num = 60, den = 1;
+    g_base_period.store(double(kTimerHz) * double(den) / double(num), std::memory_order_relaxed);
+    apply_period();
+}
+void set_retrace_speed(double speed) {
+    g_speed.store(std::clamp(speed, 0.99, 1.01), std::memory_order_relaxed);
+    apply_period();
+}
+
+}  // namespace rp
