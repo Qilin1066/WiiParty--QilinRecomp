@@ -21,12 +21,15 @@
 // jmp_buf keeps the SDK's layout (the game writes its LR and stack pointer,
 // and copies jmp_bufs whole).
 //
-// Not yet: resuming a point twice. mg405 (Flap Hurdles) copies a process's
-// jmp_buf and guest stack at a yield (a checkpoint), lets it run on to its end,
-// and later copies them back and resumes it there again; the host stack of
-// that moment is gone, so the longjmp ends in "call to 85C7080C, which isn't
-// the start of a function". That needs a fiber's host stack kept with each
-// such point (fibers of our own on Windows too, whose system fibers can't).
+// A process can be resumed at the same point more than once: mg405 (Flap
+// Hurdles) copies a process's jmp_buf and guest stack at a yield (a
+// checkpoint), lets it run on to its end, and later copies them back and
+// resumes it there again. So each time a process is resumed from a point, the
+// host stack of its fiber is saved with the point first (Fiber::save), and a
+// longjmp to a point its fiber has run on from puts that back (Fiber::restore)
+// before switching to it; when the process rewinds itself, a helper fiber
+// does it. Saved stacks are let go once the point's serial is nowhere in
+// guest memory (looked for when they add up to more than kSavedBudget).
 #include "coroutines.hpp"
 
 #include <cstdlib>
@@ -38,6 +41,7 @@
 #include "qilin/rt/cpu.hpp"
 #include "qilin/rt/fiber.hpp"
 #include "qilin/rt/system.hpp"
+#include "modules.hpp"
 
 namespace party {
 namespace rt = qilin::rt;
@@ -111,12 +115,16 @@ void restore(Cpu& c, uint32_t jb) {
 // the same jmp_buf and stack, then copying the old ones back and resuming it (85C70C60), which
 // address alone can't tell from the process that last used the jmp_buf.
 constexpr uint32_t kSerial = 0x10;
+constexpr uint32_t kSerialMark = 0x51000000u;  // a serial's top byte, which the collector looks for
+constexpr size_t kSavedBudget = 64u << 20;     // saved stacks' bytes before looking which are still wanted
 
-// A setjmp's state: the fiber that made it, and the LR and stack pointer it saved. A fiber has
-// one at most, its last: once it runs on from there, its host stack no longer matches the older.
+// A setjmp's state: the fiber that made it, the LR and stack pointer it saved, and once the fiber
+// has been resumed from there, its host stack as it was (else the point is only good while the
+// fiber is still suspended at it).
 struct Point {
     rt::Fiber* fiber;
     uint32_t lr, sp;
+    std::shared_ptr<rt::Fiber::Snapshot> saved;
 };
 // A fiber started by a longjmp: runs the function its jmp_buf's LR names on the stack its r1 names.
 struct Started {
@@ -127,9 +135,14 @@ struct Started {
 
 struct State {
     uint32_t serial = 0;
-    std::unordered_map<uint32_t, Point> points;            // by serial
-    std::unordered_map<rt::Fiber*, uint32_t> latest;       // each fiber's point
+    std::unordered_map<uint32_t, Point> points;       // by serial
+    std::unordered_map<rt::Fiber*, uint32_t> at;      // the point each suspended fiber is at, if any
     std::vector<std::unique_ptr<Started>> started;
+    size_t saved_bytes = 0;
+    // The helper that puts back the fiber running now (a process rewinding itself).
+    std::unique_ptr<rt::Fiber> helper;
+    rt::Fiber* put_back = nullptr;
+    std::shared_ptr<rt::Fiber::Snapshot> put_back_as;
 };
 thread_local State t_state;
 // PARTY_TRACE_JMP=1: every setjmp and longjmp in the log (from the start of a minigame on, it's many).
@@ -143,12 +156,64 @@ void run_started(void* arg) {
     rt::fatal(&c, "a process started by longjmp at %08X returned (its jmp_buf %08X)", entry, s->jb);
 }
 
-// Frees the started fibers that nothing can resume: suspended with no point (done with, in a
-// final longjmp). Runs on the fiber just resumed, so never frees the one running.
+void run_helper(void*) {
+    for (;;) {
+        rt::Fiber* f = t_state.put_back;
+        if (!f || !f->restore(*t_state.put_back_as)) rt::fatal(nullptr, "longjmp: cannot put a process back");
+        t_state.put_back = nullptr;
+        t_state.put_back_as.reset();
+        f->switch_to();
+    }
+}
+
+void drop(std::unordered_map<uint32_t, Point>::iterator p) {
+    if (p->second.saved) t_state.saved_bytes -= p->second.saved->bytes.size();
+    t_state.points.erase(p);
+}
+
+// Lets go of the saved stacks whose serial is nowhere in guest memory any more (no jmp_buf, nor a
+// copy of one, holds it), then of the started fibers nothing can resume.
+void collect_saved() {
+    std::unordered_map<uint32_t, bool> wanted;
+    for (const auto& [serial, p] : t_state.points)
+        if (p.saved) wanted.emplace(serial, false);
+    const auto scan = [&](uint32_t from, uint32_t to) {
+        const uint8_t* m = rt::guest_ptr(from);
+        for (uint32_t i = 0; i + 4 <= to - from; i += 4)
+            if (m[i] == (kSerialMark >> 24)) {
+                const uint32_t v = (uint32_t{m[i]} << 24) | (uint32_t{m[i + 1]} << 16) | (uint32_t{m[i + 2]} << 8) | m[i + 3];
+                if (auto w = wanted.find(v); w != wanted.end()) w->second = true;
+            }
+    };
+    scan(0x80000000u, 0x81800000u);               // MEM1
+    scan(0x82000000u, party::module_space_end());  // the modules' data
+    scan(0x90000000u, 0x94000000u);               // MEM2
+    size_t dropped = 0;
+    for (const auto& [serial, found] : wanted)
+        if (!found) {
+            const auto p = t_state.points.find(serial);
+            if (t_state.at.contains(p->second.fiber) && t_state.at[p->second.fiber] == serial) {
+                // (still suspended there: only the copy goes)
+                t_state.saved_bytes -= p->second.saved->bytes.size();
+                p->second.saved.reset();
+            } else {
+                drop(p);
+            }
+            ++dropped;
+        }
+    if (kTrace) rt::log("longjmp: %zu saved stacks let go, %zu kept (%zu KB)", dropped, wanted.size() - dropped, t_state.saved_bytes >> 10);
+}
+
+// Frees the started fibers that nothing can resume (suspended at no point, with no saved stack:
+// done with, in a final longjmp). Runs on the fiber just resumed, so never frees the one running.
 void collect() {
+    if (t_state.saved_bytes > kSavedBudget) collect_saved();
     rt::Fiber* here = &rt::Fiber::current();
+    std::unordered_map<rt::Fiber*, bool> needed;
+    for (const auto& [serial, p] : t_state.points) needed[p.fiber] = true;
     std::erase_if(t_state.started, [&](const std::unique_ptr<Started>& s) {
-        return s->fiber.get() != here && !t_state.latest.contains(s->fiber.get());
+        rt::Fiber* f = s->fiber.get();
+        return f != here && !needed.contains(f) && t_state.put_back != f;
     });
 }
 
@@ -157,11 +222,15 @@ void setjmp(Cpu& c) {
     const uint32_t jb = c.r[3];
     rt::Fiber* here = &rt::Fiber::current();
     save(c, jb);
-    const uint32_t serial = 0x51000000u | (++t_state.serial & 0x00FFFFFFu);
+    const uint32_t serial = kSerialMark | (++t_state.serial & 0x00FFFFFFu);
     rt::poke32(jb + kSerial, serial);
-    if (const auto old = t_state.latest.find(here); old != t_state.latest.end()) t_state.points.erase(old->second);
-    t_state.points[serial] = {here, c.lr, c.r[1]};
-    t_state.latest[here] = serial;
+    // An earlier setjmp of this fiber's, not suspended at: good only with a saved stack.
+    if (const auto old = t_state.at.find(here); old != t_state.at.end()) {
+        if (const auto p = t_state.points.find(old->second); p != t_state.points.end() && !p->second.saved) drop(p);
+    }
+    if (const auto clash = t_state.points.find(serial); clash != t_state.points.end()) drop(clash);  // (wrapped)
+    t_state.points[serial] = {here, c.lr, c.r[1], nullptr};
+    t_state.at[here] = serial;
     if (kTrace) rt::log("setjmp %08X (%08X) from %08X, sp %08X, fiber %p", jb, serial, c.lr, c.r[1], static_cast<void*>(here));
     c.r[3] = 0;
 }
@@ -175,16 +244,49 @@ void longjmp(Cpu& c) {
     // A changed LR or stack pointer: the game made a new process of the jmp_buf.
     const bool resume = known != t_state.points.end() && known->second.lr == rt::peek32(jb + kLr) &&
                         known->second.sp == rt::peek32(jb + kR1);
-    if (kTrace)
-        rt::log("longjmp %08X (%08X) from %08X (fiber %p): %s, to %08X sp %08X", jb, serial, c.lr,
-                static_cast<void*>(&here), resume ? "resume" : "new", rt::peek32(jb + kLr), rt::peek32(jb + kR1));
     rt::Fiber* there = nullptr;
+    const char* how = "new";
     if (resume) {
-        there = known->second.fiber;
-        if (there == &here)
-            rt::fatal(&c, "longjmp to %08X, a setjmp of the same process (from %08X): not supported", jb, c.lr);
-        t_state.latest.erase(there);  // it runs on from its point
-        t_state.points.erase(known);
+        Point& p = known->second;
+        there = p.fiber;
+        const auto at = t_state.at.find(there);
+        if (at != t_state.at.end() && at->second == serial) {
+            // Suspended there: saved first (its stack as it is now), then resumed.
+            how = "resume";
+            if (there == &here)
+                rt::fatal(&c, "longjmp to %08X, a setjmp of the same process (from %08X): not supported", jb, c.lr);
+            auto s = std::make_shared<rt::Fiber::Snapshot>();
+            if (there->save(*s)) {
+                if (p.saved) t_state.saved_bytes -= p.saved->bytes.size();
+                t_state.saved_bytes += s->bytes.size();
+                p.saved = std::move(s);
+            }
+            t_state.at.erase(at);
+            if (!p.saved) drop(known);  // (the thread's own stack: not saved, so good once)
+        } else {
+            // Run on from there since: put back as it was.
+            how = "rewind";
+            if (!p.saved)
+                rt::fatal(&c, "longjmp to %08X: its process has run on from that point (%08X), and its stack wasn't saved", jb,
+                          p.lr);
+            if (at != t_state.at.end()) {
+                // (where it's suspended now is gone with the rewind)
+                if (const auto q = t_state.points.find(at->second); q != t_state.points.end() && !q->second.saved) drop(q);
+                t_state.at.erase(at);
+            }
+            if (there != &here) {
+                if (!there->restore(*p.saved)) rt::fatal(&c, "longjmp to %08X: cannot put its process back", jb);
+            } else {
+                // This fiber itself, which can't be overwritten while it runs: by the helper.
+                if (!t_state.helper) {
+                    t_state.helper = std::make_unique<rt::Fiber>(run_helper, nullptr, 64u << 10);
+                    if (!t_state.helper->ok()) rt::fatal(&c, "longjmp: no fiber to put a process back with");
+                }
+                t_state.put_back = there;
+                t_state.put_back_as = p.saved;
+                there = t_state.helper.get();
+            }
+        }
     } else {
         auto s = std::make_unique<Started>();
         s->cpu = &c;
@@ -194,6 +296,9 @@ void longjmp(Cpu& c) {
         there = s->fiber.get();
         t_state.started.push_back(std::move(s));
     }
+    if (kTrace)
+        rt::log("longjmp %08X (%08X) from %08X (fiber %p): %s, to %08X sp %08X", jb, serial, c.lr, static_cast<void*>(&here),
+                how, rt::peek32(jb + kLr), rt::peek32(jb + kR1));
     restore(c, jb);
     c.r[3] = value;
     there->switch_to();

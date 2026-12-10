@@ -2,6 +2,7 @@
 // lifted at.
 #pragma once
 
+#include <cstdint>
 #include <filesystem>
 #include <span>
 
@@ -16,5 +17,7 @@ std::span<const qilin::rt::FunctionEntry> modules_function_table(std::span<const
 void modules_init(const std::filesystem::path& disc);
 // OSLink and OSUnlink.
 std::span<const qilin::rt::Provided> module_replacements();
+// The end of the module space (from 0x82000000; there when modules_init has run).
+uint32_t module_space_end();
 
 }  // namespace party

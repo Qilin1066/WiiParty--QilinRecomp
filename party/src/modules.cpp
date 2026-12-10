@@ -194,4 +194,6 @@ void modules_init(const std::filesystem::path& disc) {
 
 std::span<const rt::Provided> module_replacements() { return kReplacements; }
 
+uint32_t module_space_end() { return g_modules ? g_modules->layout.end() : qilin::kModuleSpace; }
+
 }  // namespace party
