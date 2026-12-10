@@ -100,7 +100,7 @@ elseif(QILIN_NATIVE AND MSVC)
     # multiply-adds) when this machine runs it.
     try_run(qilin_avx2_runs qilin_avx2_compiles ${CMAKE_BINARY_DIR}/cpu_avx2 ${CMAKE_SOURCE_DIR}/cmake/cpu_avx2.cpp)
     if(qilin_avx2_compiles AND qilin_avx2_runs EQUAL 0)
-        add_compile_options(/arch:AVX2)
+        add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:/arch:AVX2>)
         message(STATUS "QILIN_NATIVE: /arch:AVX2")
     else()
         message(STATUS "QILIN_NATIVE: this CPU has no AVX2 and FMA; the baseline instructions")
@@ -110,7 +110,7 @@ endif()
 # ---- Warnings for our own targets ----
 add_library(qilin_warnings INTERFACE)
 if(MSVC)
-    target_compile_options(qilin_warnings INTERFACE /W4 /permissive- /utf-8 /Zc:__cplusplus /Zc:preprocessor)
+    target_compile_options(qilin_warnings INTERFACE "$<$<COMPILE_LANGUAGE:C,CXX>:/W4;/permissive-;/utf-8;/Zc:__cplusplus;/Zc:preprocessor>")
     # fopen/strerror etc. are standard C++; MSVC's "use the _s variants" advice is not.
     target_compile_definitions(qilin_warnings INTERFACE _CRT_SECURE_NO_WARNINGS)
     if(QILIN_WERROR)
@@ -166,6 +166,11 @@ add_library(qilin_rt STATIC runtime/src/memory.cpp runtime/src/system.cpp runtim
             runtime/src/fiber.cpp)
 target_include_directories(qilin_rt PUBLIC runtime/include)
 target_link_libraries(qilin_rt PUBLIC qilin_paths PRIVATE qilin_warnings)
+if(MSVC AND NOT CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+    # The fibers' switch for MSVC, which has no inline assembly (Clang and MinGW: fiber.cpp's own).
+    enable_language(ASM_MASM)
+    target_sources(qilin_rt PRIVATE runtime/src/fiber_win64.asm)
+endif()
 
 enable_testing()
 
@@ -451,6 +456,12 @@ add_test(NAME party_rom_font_test COMMAND party_rom_font_test)
 
 # The thread model (the game's scheduler and interrupt layer) with guest
 # functions written in C++: no game files needed.
+# Fibers: switching, and a fiber saved and put back to resume the same point again (any thread).
+add_executable(qilin_fiber_test runtime/tests/fiber_test.cpp)
+target_link_libraries(qilin_fiber_test PRIVATE qilin_rt qilin_warnings)
+qilin_tool(qilin_fiber_test)
+add_test(NAME qilin_fiber_test COMMAND qilin_fiber_test)
+
 add_executable(party_threads_test party/tests/threads_test.cpp party/src/threads.cpp party/src/os.cpp party/src/restart.cpp party/src/priority.cpp
                party/src/rom_font.cpp)
 target_include_directories(party_threads_test PRIVATE party/src)

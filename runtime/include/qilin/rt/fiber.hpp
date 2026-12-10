@@ -5,11 +5,20 @@
 // environment (the rounding mode FPSCR.RM sets) is shared, as the guest's
 // FPSCR is.
 //
-// x86-64 (System V) and ARM64 on Linux and macOS: a few lines of assembly.
-// Windows: the system's fibers. Runtime code: no std::format.
+// Every platform switches with a few lines of assembly of our own (Windows
+// too: its system fibers keep their state where it can't be saved), so a
+// suspended fiber is wholly its stack from its saved stack pointer up. That
+// lets a fiber be saved and put back (save, restore): a game that copies a
+// guest thread's stack away and later back (Wii Party's minigames rewinding
+// a process to a checkpoint) resumes the same host state more than once.
+//
+// x86-64 (System V and Windows) and ARM64 (Linux, Android, macOS, iOS).
+// AddressSanitizer and ThreadSanitizer are told of every switch.
+// Runtime code: no std::format.
 #pragma once
 
 #include <cstddef>
+#include <vector>
 
 namespace qilin::rt {
 
@@ -34,6 +43,19 @@ public:
     // switches back to the one that called it.
     void switch_to();
 
+    // A suspended fiber's state: its stack from its stack pointer up, and that pointer.
+    struct Snapshot {
+        std::vector<unsigned char> bytes;
+        void* sp = nullptr;
+    };
+    // Saves this fiber as it is now. Only a suspended fiber with a stack of its own (made by the
+    // constructor with an entry; not the one running): false otherwise.
+    bool save(Snapshot& out) const;
+    // Puts this fiber back as `s` found it: when next switched to, it returns from the switch it
+    // made then, and what it did since is gone. The same conditions as save, and `s` must be one
+    // of this fiber's.
+    bool restore(const Snapshot& s);
+
     // A new fiber's first code (internal: public for the platform's start callback).
     static void start(void* self);
     // For AddressSanitizer: the bounds of this fiber's stack, where they weren't known.
@@ -43,16 +65,22 @@ public:
 
 private:
     Fiber();  // the host thread's own stack
-    void* sp_ = nullptr;      // saved stack pointer (or the system fiber, on Windows)
-    // Allocated stack (none for the thread's own); Windows' fibers keep their own.
-    [[maybe_unused]] void* stack_ = nullptr;
-    [[maybe_unused]] size_t stack_size_ = 0;
+    void* sp_ = nullptr;            // saved stack pointer (while suspended)
+    void* stack_ = nullptr;         // allocated stack, guard page first (none for the thread's own)
+    size_t stack_size_ = 0;
+    unsigned char* top_ = nullptr;  // the end of what a suspended fiber's state can be in
     Entry entry_ = nullptr;
     void* arg_ = nullptr;
     bool ok_ = false;
     // For AddressSanitizer, which must be told of each switch: the stack's bounds.
     const void* bottom_ = nullptr;
     size_t size_ = 0;
+    // Windows: the thread information block's stack bounds while this fiber runs.
+    [[maybe_unused]] void* tib_base_ = nullptr;
+    [[maybe_unused]] void* tib_limit_ = nullptr;
+    [[maybe_unused]] void* tib_dealloc_ = nullptr;
+    // ThreadSanitizer's fiber.
+    [[maybe_unused]] void* tsan_ = nullptr;
 };
 
 }  // namespace qilin::rt

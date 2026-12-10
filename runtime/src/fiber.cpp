@@ -12,8 +12,19 @@
 #define QILIN_ASAN 1
 #endif
 #endif
+#if defined(__SANITIZE_THREAD__)
+#define QILIN_TSAN 1
+#elif defined(__has_feature)
+#if __has_feature(thread_sanitizer)
+#define QILIN_TSAN 1
+#endif
+#endif
 #if defined(QILIN_ASAN)
+#include <sanitizer/asan_interface.h>
 #include <sanitizer/common_interface_defs.h>
+#endif
+#if defined(QILIN_TSAN)
+#include <sanitizer/tsan_interface.h>
 #endif
 
 #if defined(_WIN32)
@@ -25,11 +36,100 @@
 #include <unistd.h>
 #endif
 
+// The switch: save the callee-saved registers on the stack, the stack pointer
+// through the first argument, load the second, restore the registers from
+// there and return into the other fiber. A new fiber's stack is laid out as if
+// it had switched away, returning into the trampoline, which calls
+// Fiber::start(this). Everything a suspended fiber needs is on its stack.
+extern "C" void qilin_fiber_switch(void** save, void* to);
+extern "C" void qilin_fiber_trampoline();
+
+#if defined(__APPLE__)
+#define QILIN_SYM(name) "_" #name
+#else
+#define QILIN_SYM(name) #name
+#endif
+
+#if defined(_WIN32) && (defined(_M_X64) || defined(__x86_64__))
+// Windows x64: rbx, rbp, rdi, rsi, r12-r15 and xmm6-xmm15 are preserved. MSVC
+// itself has no inline assembly: fiber_win64.asm holds the same lines for it.
+#if defined(__GNUC__) || defined(__clang__)
+__asm__(".text\n"
+        ".globl qilin_fiber_switch\n"
+        "qilin_fiber_switch:\n"
+        "  pushq %rbp\n  pushq %rbx\n  pushq %rdi\n  pushq %rsi\n"
+        "  pushq %r12\n  pushq %r13\n  pushq %r14\n  pushq %r15\n"
+        "  subq $168, %rsp\n"
+        "  movaps %xmm6, 0(%rsp)\n  movaps %xmm7, 16(%rsp)\n  movaps %xmm8, 32(%rsp)\n"
+        "  movaps %xmm9, 48(%rsp)\n  movaps %xmm10, 64(%rsp)\n  movaps %xmm11, 80(%rsp)\n"
+        "  movaps %xmm12, 96(%rsp)\n  movaps %xmm13, 112(%rsp)\n  movaps %xmm14, 128(%rsp)\n"
+        "  movaps %xmm15, 144(%rsp)\n"
+        "  movq %rsp, (%rcx)\n"
+        "  movq %rdx, %rsp\n"
+        "  movaps 0(%rsp), %xmm6\n  movaps 16(%rsp), %xmm7\n  movaps 32(%rsp), %xmm8\n"
+        "  movaps 48(%rsp), %xmm9\n  movaps 64(%rsp), %xmm10\n  movaps 80(%rsp), %xmm11\n"
+        "  movaps 96(%rsp), %xmm12\n  movaps 112(%rsp), %xmm13\n  movaps 128(%rsp), %xmm14\n"
+        "  movaps 144(%rsp), %xmm15\n"
+        "  addq $168, %rsp\n"
+        "  popq %r15\n  popq %r14\n  popq %r13\n  popq %r12\n"
+        "  popq %rsi\n  popq %rdi\n  popq %rbx\n  popq %rbp\n"
+        "  ret\n"
+        ".globl qilin_fiber_trampoline\n"
+        "qilin_fiber_trampoline:\n"
+        "  movq %r12, %rcx\n"
+        "  subq $32, %rsp\n"
+        "  callq *%r13\n"
+        "  ud2\n");
+#endif
+// 160 bytes of xmm6-xmm15 and 8 of padding, r15, r14, r13, r12, rsi, rdi, rbx, rbp (lowest
+// address first), then the return address.
+constexpr unsigned kFrameWords = 21 + 8 + 1;
+#elif defined(_WIN32)
+#error "fibers: Windows on x86-64 only"
+#elif defined(__x86_64__)
+// System V: rbx, rbp, r12-r15 are preserved; no vector register is.
+__asm__(".text\n"
+        ".globl " QILIN_SYM(qilin_fiber_switch) "\n" QILIN_SYM(qilin_fiber_switch) ":\n"
+        "  pushq %rbp\n  pushq %rbx\n  pushq %r12\n  pushq %r13\n  pushq %r14\n  pushq %r15\n"
+        "  movq %rsp, (%rdi)\n"
+        "  movq %rsi, %rsp\n"
+        "  popq %r15\n  popq %r14\n  popq %r13\n  popq %r12\n  popq %rbx\n  popq %rbp\n"
+        "  ret\n"
+        ".globl " QILIN_SYM(qilin_fiber_trampoline) "\n" QILIN_SYM(qilin_fiber_trampoline) ":\n"
+        "  movq %r12, %rdi\n"
+        "  callq *%r13\n"
+        "  ud2\n");
+// r15, r14, r13, r12, rbx, rbp (lowest address first), then the return address.
+constexpr unsigned kFrameWords = 6 + 1;
+#elif defined(__aarch64__)
+// AAPCS64: x19-x29, x30 (the return address) and d8-d15 are preserved.
+__asm__(".text\n"
+        ".globl " QILIN_SYM(qilin_fiber_switch) "\n.p2align 2\n" QILIN_SYM(qilin_fiber_switch) ":\n"
+        "  sub sp, sp, #176\n"
+        "  stp x19, x20, [sp, #0]\n  stp x21, x22, [sp, #16]\n  stp x23, x24, [sp, #32]\n"
+        "  stp x25, x26, [sp, #48]\n  stp x27, x28, [sp, #64]\n  stp x29, x30, [sp, #80]\n"
+        "  stp d8, d9, [sp, #96]\n  stp d10, d11, [sp, #112]\n  stp d12, d13, [sp, #128]\n  stp d14, d15, [sp, #144]\n"
+        "  mov x2, sp\n  str x2, [x0]\n"
+        "  mov sp, x1\n"
+        "  ldp x19, x20, [sp, #0]\n  ldp x21, x22, [sp, #16]\n  ldp x23, x24, [sp, #32]\n"
+        "  ldp x25, x26, [sp, #48]\n  ldp x27, x28, [sp, #64]\n  ldp x29, x30, [sp, #80]\n"
+        "  ldp d8, d9, [sp, #96]\n  ldp d10, d11, [sp, #112]\n  ldp d12, d13, [sp, #128]\n  ldp d14, d15, [sp, #144]\n"
+        "  add sp, sp, #176\n"
+        "  ret\n"
+        ".globl " QILIN_SYM(qilin_fiber_trampoline) "\n.p2align 2\n" QILIN_SYM(qilin_fiber_trampoline) ":\n"
+        "  mov x0, x20\n"
+        "  blr x19\n"
+        "  brk #0\n");
+constexpr unsigned kFrameWords = 176 / 8;
+#else
+#error "fibers: no context switch for this architecture (64-bit x86 and ARM only)"
+#endif
+
 namespace qilin::rt {
 
 namespace {
 thread_local Fiber* t_current = nullptr;
-[[maybe_unused]] thread_local Fiber* t_from = nullptr;  // the fiber the last switch left (not on Windows)
+thread_local Fiber* t_from = nullptr;  // the fiber the last switch left
 
 // AddressSanitizer must be told of every switch, with the bounds of the stack
 // switched to. Those of the thread's own stack are learnt the first time it
@@ -49,6 +149,30 @@ void asan_arrived([[maybe_unused]] void* fake) {
     std::fputc('\n', stderr);
     std::abort();
 }
+
+// A suspended fiber's stack, copied out and back: byte by byte past the sanitizers, which would
+// call its frames' red zones and dead locals errors (they are only bytes here).
+#if defined(QILIN_ASAN) || defined(QILIN_TSAN)
+__attribute__((no_sanitize("address", "thread")))
+#endif
+void copy_stack(unsigned char* to, const unsigned char* from, size_t n) {
+    for (size_t i = 0; i < n; ++i) to[i] = from[i];
+}
+
+#if defined(_WIN32)
+// The thread information block's stack bounds (StackBase, StackLimit, DeallocationStack), which
+// Windows' stack checks (__chkstk) and its unwinder read: each fiber's own while it runs.
+struct Tib {
+    void** base;
+    void** limit;
+    void** dealloc;
+};
+Tib tib() {
+    auto* teb = reinterpret_cast<unsigned char*>(NtCurrentTeb());
+    auto* nt = reinterpret_cast<NT_TIB*>(teb);
+    return {&nt->StackBase, &nt->StackLimit, reinterpret_cast<void**>(teb + 0x1478)};
+}
+#endif
 }  // namespace
 
 // A fiber's first code: runs its entry, which must never return (nor throw:
@@ -69,95 +193,31 @@ Fiber& Fiber::current() {
     return *t_current;
 }
 
+Fiber::Fiber() : ok_(true) {
+#if defined(QILIN_TSAN)
+    tsan_ = __tsan_get_current_fiber();
+#endif
+}
+
+Fiber::Fiber(Entry entry, void* arg, size_t stack_size) : entry_(entry), arg_(arg) {
 #if defined(_WIN32)
-
-namespace {
-VOID CALLBACK fiber_main(LPVOID self);
-}  // namespace
-
-Fiber::Fiber() {
-    sp_ = ConvertThreadToFiber(nullptr);
-    if (!sp_ && GetLastError() == ERROR_ALREADY_FIBER) sp_ = GetCurrentFiber();
-    ok_ = sp_ != nullptr;
-}
-
-Fiber::Fiber(Entry entry, void* arg, size_t stack_size) : stack_size_(stack_size), entry_(entry), arg_(arg) {
-    current();  // the thread must be a fiber before it can switch to one
-    sp_ = CreateFiber(stack_size, fiber_main, this);
-    ok_ = sp_ != nullptr;
-}
-
-Fiber::~Fiber() {
-    if (entry_ && sp_) DeleteFiber(sp_);
-}
-
-void Fiber::switch_to() {
-    if (&current() == this) return;
-    t_current = this;
-    SwitchToFiber(sp_);
-}
-
-namespace {
-VOID CALLBACK fiber_main(LPVOID self) { Fiber::start(self); }
-}  // namespace
-
+    SYSTEM_INFO info;
+    GetSystemInfo(&info);
+    const size_t page = info.dwPageSize;
 #else
-
-// The switch: push the callee-saved registers, save the stack pointer through
-// the first argument, load the second, pop and return into the other fiber.
-// A new fiber's stack is laid out as if it had switched away, returning into
-// the trampoline, which calls Fiber::start(this).
-#if defined(__APPLE__)
-#define QILIN_SYM(name) "_" #name
-#else
-#define QILIN_SYM(name) #name
-#endif
-
-extern "C" void qilin_fiber_switch(void** save, void* to);
-extern "C" void qilin_fiber_trampoline();
-
-#if defined(__x86_64__)
-// System V: rbx, rbp, r12-r15 are preserved; no vector register is.
-__asm__(".text\n"
-        ".globl " QILIN_SYM(qilin_fiber_switch) "\n" QILIN_SYM(qilin_fiber_switch) ":\n"
-        "  pushq %rbp\n  pushq %rbx\n  pushq %r12\n  pushq %r13\n  pushq %r14\n  pushq %r15\n"
-        "  movq %rsp, (%rdi)\n"
-        "  movq %rsi, %rsp\n"
-        "  popq %r15\n  popq %r14\n  popq %r13\n  popq %r12\n  popq %rbx\n  popq %rbp\n"
-        "  ret\n"
-        ".globl " QILIN_SYM(qilin_fiber_trampoline) "\n" QILIN_SYM(qilin_fiber_trampoline) ":\n"
-        "  movq %r12, %rdi\n"
-        "  callq *%r13\n"
-        "  ud2\n");
-constexpr unsigned kSaved = 6;  // r15, r14, r13, r12, rbx, rbp (lowest address first), then the return address
-#elif defined(__aarch64__)
-// AAPCS64: x19-x29, x30 (the return address) and d8-d15 are preserved.
-__asm__(".text\n"
-        ".globl " QILIN_SYM(qilin_fiber_switch) "\n.p2align 2\n" QILIN_SYM(qilin_fiber_switch) ":\n"
-        "  sub sp, sp, #176\n"
-        "  stp x19, x20, [sp, #0]\n  stp x21, x22, [sp, #16]\n  stp x23, x24, [sp, #32]\n"
-        "  stp x25, x26, [sp, #48]\n  stp x27, x28, [sp, #64]\n  stp x29, x30, [sp, #80]\n"
-        "  stp d8, d9, [sp, #96]\n  stp d10, d11, [sp, #112]\n  stp d12, d13, [sp, #128]\n  stp d14, d15, [sp, #144]\n"
-        "  mov x2, sp\n  str x2, [x0]\n"
-        "  mov sp, x1\n"
-        "  ldp x19, x20, [sp, #0]\n  ldp x21, x22, [sp, #16]\n  ldp x23, x24, [sp, #32]\n"
-        "  ldp x25, x26, [sp, #48]\n  ldp x27, x28, [sp, #64]\n  ldp x29, x30, [sp, #80]\n"
-        "  ldp d8, d9, [sp, #96]\n  ldp d10, d11, [sp, #112]\n  ldp d12, d13, [sp, #128]\n  ldp d14, d15, [sp, #144]\n"
-        "  add sp, sp, #176\n"
-        "  ret\n"
-        ".globl " QILIN_SYM(qilin_fiber_trampoline) "\n.p2align 2\n" QILIN_SYM(qilin_fiber_trampoline) ":\n"
-        "  mov x0, x20\n"
-        "  blr x19\n"
-        "  brk #0\n");
-#else
-#error "fibers: no context switch for this architecture (64-bit x86 and ARM only)"
-#endif
-
-Fiber::Fiber() : ok_(true) {}
-
-Fiber::Fiber(Entry entry, void* arg, size_t stack_size) : stack_size_(stack_size), entry_(entry), arg_(arg) {
     const size_t page = static_cast<size_t>(sysconf(_SC_PAGESIZE));
+#endif
     stack_size_ = (stack_size + page - 1) / page * page + page;  // and a guard page below
+#if defined(_WIN32)
+    // Committed whole (pages are only backed once touched): no guard-page growth to emulate.
+    void* stack = VirtualAlloc(nullptr, stack_size_, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    if (!stack) return;
+    DWORD old = 0;
+    if (!VirtualProtect(stack, page, PAGE_NOACCESS, &old)) {
+        VirtualFree(stack, 0, MEM_RELEASE);
+        return;
+    }
+#else
     void* stack = mmap(nullptr, stack_size_, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (stack == MAP_FAILED) return;
     // Without its guard page a guest recursion too deep would run into whatever lies below.
@@ -165,35 +225,59 @@ Fiber::Fiber(Entry entry, void* arg, size_t stack_size) : stack_size_(stack_size
         munmap(stack, stack_size_);
         return;
     }
+#endif
     stack_ = stack;
     bottom_ = static_cast<char*>(stack_) + page;
     size_ = stack_size_ - page;
     auto* top = reinterpret_cast<uintptr_t*>((reinterpret_cast<uintptr_t>(stack_) + stack_size_) & ~uintptr_t{15});
+    top_ = reinterpret_cast<unsigned char*>(top);
     const auto start_fn = reinterpret_cast<uintptr_t>(&Fiber::start);
     const auto self = reinterpret_cast<uintptr_t>(this);
     const auto trampoline = reinterpret_cast<uintptr_t>(&qilin_fiber_trampoline);
-#if defined(__x86_64__)
-    // After the pops and ret the stack pointer is `top`, 16-aligned, as a call needs.
-    uintptr_t* s = top - (kSaved + 1);
-    s[0] = s[1] = 0;            // r15, r14
-    s[2] = start_fn;            // r13: what the trampoline calls
-    s[3] = self;                // r12: its argument
-    s[4] = s[5] = 0;            // rbx, rbp
-    s[6] = trampoline;          // the return address
-    sp_ = s;
+    // (The words above the frame: zero, so a stack walk out of the trampoline finds no return address.)
+#if defined(_WIN32)
+    // After the restores and ret the stack pointer is `top` less 4 words of zeros, 16-aligned; the
+    // trampoline takes its 32 bytes of shadow space below that.
+    tib_base_ = top_;
+    tib_limit_ = const_cast<void*>(bottom_);
+    tib_dealloc_ = stack_;
+    uintptr_t* s = top - 4 - kFrameWords;  // (16-aligned, as the switch leaves it)
+    for (uintptr_t* w = s; w < top; ++w) *w = 0;
+    s[21 + 2] = start_fn;    // r13: what the trampoline calls
+    s[21 + 3] = self;        // r12: its argument
+    s[21 + 8] = trampoline;  // the return address
+#elif defined(__x86_64__)
+    // After the pops and ret the stack pointer is `top` less 2 words of zeros, 16-aligned, as a
+    // call needs.
+    uintptr_t* s = top - 2 - kFrameWords;
+    for (uintptr_t* w = s; w < top; ++w) *w = 0;
+    s[2] = start_fn;    // r13: what the trampoline calls
+    s[3] = self;        // r12: its argument
+    s[6] = trampoline;  // the return address
 #else
-    uintptr_t* s = top - 176 / sizeof(uintptr_t);
-    for (unsigned i = 0; i < 176 / sizeof(uintptr_t); ++i) s[i] = 0;
-    s[0] = start_fn;            // x19: what the trampoline calls
-    s[1] = self;                // x20: its argument
-    s[11] = trampoline;         // x30
+    uintptr_t* s = top - 2 - kFrameWords;  // (after the restores, `top` less 2 words of zeros)
+    for (uintptr_t* w = s; w < top; ++w) *w = 0;
+    s[0] = start_fn;     // x19: what the trampoline calls
+    s[1] = self;         // x20: its argument
+    s[11] = trampoline;  // x30
+#endif
     sp_ = s;
+#if defined(QILIN_TSAN)
+    tsan_ = __tsan_create_fiber(0);
 #endif
     ok_ = true;
 }
 
 Fiber::~Fiber() {
-    if (stack_) munmap(stack_, stack_size_);
+#if defined(QILIN_TSAN)
+    if (stack_ && tsan_) __tsan_destroy_fiber(tsan_);
+#endif
+    if (!stack_) return;
+#if defined(_WIN32)
+    VirtualFree(stack_, 0, MEM_RELEASE);
+#else
+    munmap(stack_, stack_size_);
+#endif
 }
 
 void Fiber::switch_to() {
@@ -201,14 +285,43 @@ void Fiber::switch_to() {
     if (&from == this) return;
     t_current = this;
     t_from = &from;
+#if defined(_WIN32)
+    const Tib t = tib();
+    from.tib_base_ = *t.base, from.tib_limit_ = *t.limit, from.tib_dealloc_ = *t.dealloc;
+    *t.base = tib_base_, *t.limit = tib_limit_, *t.dealloc = tib_dealloc_;
+#endif
     [[maybe_unused]] void* fake = nullptr;
 #if defined(QILIN_ASAN)
     __sanitizer_start_switch_fiber(&fake, bottom_, size_);
+#endif
+#if defined(QILIN_TSAN)
+    __tsan_switch_to_fiber(tsan_, 0);
 #endif
     qilin_fiber_switch(&from.sp_, sp_);
     asan_arrived(fake);  // back on `from`
 }
 
+bool Fiber::save(Snapshot& out) const {
+    if (!stack_ || t_current == this) return false;
+    const auto* from = static_cast<const unsigned char*>(sp_);
+    const size_t n = static_cast<size_t>(top_ - from);
+    out.bytes.resize(n);
+    copy_stack(out.bytes.data(), from, n);
+    out.sp = sp_;
+    return true;
+}
+
+bool Fiber::restore(const Snapshot& s) {
+    if (!stack_ || t_current == this || !s.sp) return false;
+    auto* to = static_cast<unsigned char*>(s.sp);
+    if (to < static_cast<const unsigned char*>(bottom_) || to + s.bytes.size() != top_) return false;
+#if defined(QILIN_ASAN)
+    // (The shadow describes the frames it ran since: the snapshot's own are unknown to it.)
+    __asan_unpoison_memory_region(bottom_, size_);
 #endif
+    copy_stack(to, s.bytes.data(), s.bytes.size());
+    sp_ = s.sp;
+    return true;
+}
 
 }  // namespace qilin::rt

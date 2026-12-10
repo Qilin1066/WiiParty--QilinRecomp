@@ -169,7 +169,7 @@ jobs:
       - name: Test
         run: ctest --test-dir build --output-on-failure -R '^qilin_(seqtest|difftest|tests)$'
 
-  # The thread hand-overs and the guest clock with ThreadSanitizer (Clang 19). Newer kernels
+  # The thread hand-overs, the guest clock and the fibers with ThreadSanitizer (Clang 19). Newer kernels
   # randomise mmap over more bits than TSan's memory layout allows: lowered for the run.
   tsan:
     name: linux-x64-tsan
@@ -191,4 +191,4 @@ jobs:
       - name: Test
         env:
           TSAN_OPTIONS: halt_on_error=1:second_deadlock_stack=1
-        run: ctest --test-dir build -R 'threads_test|guest_clock_test' --output-on-failure --timeout 300
+        run: ctest --test-dir build -R 'threads_test|guest_clock_test|fiber_test' --output-on-failure --timeout 300
