@@ -33,13 +33,21 @@ struct RegSet {
     uint32_t other = 0;                    // bits 0-7: CR fields 0-7; 8 LR, 9 CTR, 10-12 XER's SO, OV, CA; kWritesGqr
     static constexpr uint32_t kWritesGqr = 1u << 13;  // writes a GQR (mtspr): a caller reads its GQR locals again
     bool all = false;                      // everything: it calls through a pointer, or isn't lifted code
-    void add(const RegSet& o) { gpr |= o.gpr, fpr0 |= o.fpr0, fpr1 |= o.fpr1, other |= o.other, all |= o.all; }
+    uint32_t gpr_kept = 0;                 // of `gpr`, those given back as they were (preserved_gprs): not read again
+    void add(const RegSet& o) {
+        const uint32_t changed = (gpr & ~gpr_kept) | (o.gpr & ~o.gpr_kept);
+        gpr |= o.gpr, fpr0 |= o.fpr0, fpr1 |= o.fpr1, other |= o.other, all |= o.all;
+        gpr_kept = gpr & ~changed;
+    }
     bool operator==(const RegSet&) const = default;
 };
 // One function's own registers, and the functions it calls, tail-calls or falls into.
+// `preserved`: the GPRs it gives back as they were (preserved_gprs), whatever it and its
+// callees do with them in between: kept (RegSet::gpr_kept) when closing over the calls.
 struct CallSummary {
     RegSet own;
     std::set<uint32_t> callees;
+    uint32_t preserved = 0;
 };
 
 struct LiftInput {
@@ -78,6 +86,15 @@ Lifted lift(const LiftInput& f);
 // graph (a callee with no summary makes its callers' sets "all").
 CallSummary summarize(const LiftInput& f);
 std::map<uint32_t, RegSet> close_over_calls(const std::map<uint32_t, CallSummary>& summaries);
+
+// The GPRs (r14-r31, bit n: rn) a function saves in its frame before it (or anything it calls)
+// changes them, and restores before every return: they come back as they went in. A caller still
+// writes them back before the call (the function reads them, and stores them in its frame: memory
+// stays exactly as the console's), but needn't read them again after it. It rests on what every
+// compiler's code keeps to: a function's save slots are written only by its own stores through
+// r1 (checked), never through another pointer (assumed), and a call leaves r1 as it was. A
+// function with a tail call, or one that falls into the next, preserves none.
+uint32_t preserved_gprs(const LiftInput& f);
 
 // The input for one of Cfg's functions.
 LiftInput lift_input(const Cfg& cfg, const Function& f);

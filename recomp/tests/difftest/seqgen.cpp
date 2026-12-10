@@ -49,7 +49,7 @@ unsigned below(unsigned n) { return static_cast<unsigned>(g_rng() % n); }
 bool is_protected(unsigned r) { return r == 1 || r >= 25; }
 // The registers instructions compute with: few, so that one's result is often the next one's operand.
 unsigned any_gpr() {
-    static const unsigned pool[] = {0, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
+    static const unsigned pool[] = {0, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 15, 16};  // (r14-r16: what framed callees save)
     return pool[below(std::size(pool))];
 }
 unsigned any_fpr() { return below(8) ? below(6) : below(32); }
@@ -204,8 +204,18 @@ unsigned cond_bo() {
 }
 
 // The callee: random instructions, a conditional return now and then, a forward branch, blr.
+// Half have a frame as a compiler's prologue makes one: stwu r1, then r14, r15 or r16 saved with
+// stw (or r14-r31 with stmw), restored before the last blr (not before the conditional returns):
+// the registers preserved_gprs finds given back, when nothing reads the caller's value, nothing
+// is called while it's held, and no store through r1 reaches the slot.
 std::vector<uint32_t> make_callee() {
     std::vector<uint32_t> w;
+    const bool framed = below(2) == 0, multiple = framed && below(4) == 0;
+    const unsigned saved = 14 + below(3);
+    if (framed) {
+        w.push_back(d_form(37, 1, 1, -96));                                     // stwu r1, -96(r1)
+        w.push_back(multiple ? d_form(47, 14, 1, 16) : d_form(36, saved, 1, 88));  // stmw r14, 16(r1) / stw rN, 88(r1)
+    }
     const unsigned n = 1 + below(10);
     for (unsigned k = 0; k < n; ++k) {
         if (below(8) == 0) w.push_back(0x4C000020u | (cond_bo() & 12u) << 21 | below(32) << 16);  // bclr 4/12, bi
@@ -213,7 +223,11 @@ std::vector<uint32_t> make_callee() {
     }
     if (n >= 3 && below(2)) {  // a forward branch over part of it
         const unsigned at = below(n - 1), over = 1 + below(n - at);
-        w.insert(w.begin() + at, bc(cond_bo(), below(32), static_cast<int32_t>(over) + 1));
+        w.insert(w.begin() + at + (framed ? 2 : 0), bc(cond_bo(), below(32), static_cast<int32_t>(over) + 1));
+    }
+    if (framed) {
+        w.push_back(multiple ? d_form(46, 14, 1, 16) : d_form(32, saved, 1, 88));  // lmw r14, 16(r1) / lwz rN, 88(r1)
+        w.push_back(d_form(14, 1, 1, 96));                                      // addi r1, r1, 96
     }
     w.push_back(kBlr);
     return w;
@@ -324,7 +338,7 @@ int main(int argc, char** argv) {
         std::println(stderr, "seqtest_gen: {} psq instructions in the slice, not 8", g_psq_pool.size());
         return 1;
     }
-    unsigned single = 0, vector = 0;
+    unsigned single = 0, vector = 0, preserving = 0;
     std::string fns, table;
     for (unsigned k = 0; k < count + fp_count + psq_count; ++k) {
         g_fp_bias = k >= count && k < count + fp_count;
@@ -342,6 +356,7 @@ int main(int argc, char** argv) {
         std::map<uint32_t, CallSummary> summaries;
         summaries[start] = summarize(caller_in);
         if (callee) summaries[callee] = summarize(callee_in);
+        preserving += callee && summaries[callee].preserved != 0;
         const std::map<uint32_t, RegSet> effects = close_over_calls(summaries);
         const auto regs = [&effects](uint32_t a) {
             const auto it = effects.find(a);
@@ -382,7 +397,7 @@ int main(int argc, char** argv) {
         std::println(stderr, "seqtest_gen: cannot write {}", argv[1]);
         return 1;
     }
-    std::println("seqtest_gen: {} programs; {} functions in single mode, {} of them with paired singles as vectors", count + fp_count + psq_count, single,
-                 vector);
+    std::println("seqtest_gen: {} programs; {} functions in single mode, {} of them with paired singles as vectors; {} callees give registers back",
+                 count + fp_count + psq_count, single, vector, preserving);
     return 0;
 }

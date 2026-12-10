@@ -1887,6 +1887,21 @@ void test_fp_single_mode() {
         // A callee with no summary (replaced code), or one that calls through a pointer: everything.
         caller.callee_regs = [&sets](uint32_t) { return &sets.at(0x80003200u); };
         CHECK(lift(caller).code.contains("c.r[1] = r1; c.r[31] = r31; c.lr = lr;  fn_80003108(c); r1 = c.r[1]; r3 = c.r[3]; r4 = c.r[4]; r31 = c.r[31]; lr = c.lr; "));
+        // A callee that saves r31 in its frame, uses it and puts it back gives it back: the caller
+        // still writes r31 back (the callee stores it) but needn't read it again. stwu r1,-16(r1);
+        // stw r31,12(r1); addi r31,r3,0; addi r3,r31,1; lwz r31,12(r1); addi r1,r1,16; blr.
+        const LiftInput saver = input(0x80003108, {0x9421FFF0u, 0x93E1000Cu, 0x3BE30000u, 0x387F0001u, 0x83E1000Cu, 0x38210010u, 0x4E800020u});
+        CHECK(preserved_gprs(saver) == 1u << 31);
+        // Not put back, changed before it's saved, or saved then left by a tail call: not given back.
+        CHECK(preserved_gprs(input(0x80003108, {0x9421FFF0u, 0x93E1000Cu, 0x3BE30000u, 0x387F0001u, 0x38210010u, 0x4E800020u})) == 0);
+        CHECK(preserved_gprs(input(0x80003108, {0x3BE30000u, 0x9421FFF0u, 0x93E1000Cu, 0x83E1000Cu, 0x38210010u, 0x4E800020u})) == 0);
+        CHECK(preserved_gprs(input(0x80003108, {0x9421FFF0u, 0x93E1000Cu, 0x3BE30000u, 0x83E1000Cu, 0x38210010u, 0x48000100u})) == 0);
+        std::map<uint32_t, CallSummary> with_saver{{saver.start, summarize(saver)}, {caller.start, summarize(caller)}};
+        const std::map<uint32_t, RegSet> kept = close_over_calls(with_saver);
+        CHECK(kept.at(saver.start).gpr_kept == 1u << 31 && kept.at(caller.start).gpr_kept == 0);
+        caller.callee_regs = [&kept](uint32_t a) { return kept.contains(a) ? &kept.at(a) : nullptr; };
+        const Lifted given_back = lift(caller);
+        CHECK(given_back.ok && given_back.code.contains("lr = 0x8000300Cu; c.r[1] = r1; c.r[31] = r31;  fn_80003108(c); r1 = c.r[1]; r3 = c.r[3]; \n"));
     }
     // lfs f1,0(r3); bcl 4,eq,elsewhere; blr: a conditional call: no single mode.
     CHECK(!with_calls({0xC0230000u, 0x40820101u, 0x4E800020u}).code.contains("float"));

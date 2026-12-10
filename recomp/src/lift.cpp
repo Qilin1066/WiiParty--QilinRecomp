@@ -2,9 +2,11 @@
 #include "idle.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <format>
 #include <map>
+#include <set>
 #include <string_view>
 
 namespace qilin {
@@ -539,6 +541,188 @@ bool keeps_stack(const Insn& in) {
     return !((s.flags & (ppc::kRaNonZero | ppc::kRaNotZeroOrRd)) && in.ra() == 1);
 }
 
+// ---- registers a function gives back as it found them (preserved_gprs) ----
+namespace {
+// The GPRs an instruction reads and writes (bit n: rn); false if not known (string moves).
+bool gpr_effects(const Insn& in, uint32_t& reads, uint32_t& writes) {
+    reads = writes = 0;
+    const ppc::Spec& s = ppc::spec(in.op);
+    const std::string_view n = s.name;
+    switch (in.op) {
+    case Op::lswi: case Op::lswx: case Op::stswi: case Op::stswx: return false;
+    case Op::lmw: writes = ~0u << in.rd(), reads = in.ra() ? 1u << in.ra() : 0u; return true;
+    case Op::stmw: reads = (~0u << in.rd()) | (in.ra() ? 1u << in.ra() : 0u); return true;
+    default: break;
+    }
+    const bool store = (s.flags & ppc::kStore) != 0;
+    bool first = true;
+    for (ppc::Opnd o : s.operands) {
+        if (o == ppc::Opnd::none) break;
+        unsigned r = 32;
+        bool zero_is_value = false;
+        switch (o) {
+        case ppc::Opnd::rD: r = in.rd(); break;
+        case ppc::Opnd::rA: r = in.ra(); break;
+        case ppc::Opnd::rB: r = in.rb(); break;
+        case ppc::Opnd::rA0: case ppc::Opnd::d_rA0: case ppc::Opnd::psq_d_rA0: r = in.ra(), zero_is_value = true; break;
+        default: break;
+        }
+        if (r < 32 && !(zero_is_value && r == 0)) {
+            if (first && !store && !zero_is_value) writes |= 1u << r;
+            else reads |= 1u << r;
+        }
+        first = false;
+    }
+    if (in.op == Op::rlwimi) reads |= writes;  // (inserts into its destination)
+    if ((s.flags & (ppc::kLoad | ppc::kStore)) && (n.ends_with("u") || n.ends_with("ux")))
+        reads |= 1u << in.ra(), writes |= 1u << in.ra();  // update forms write the base
+    return true;
+}
+}  // namespace
+}  // namespace
+
+uint32_t preserved_gprs(const LiftInput& f) {
+    const size_t n = f.insns.size();
+    if (!n) return 0;
+    std::map<uint32_t, size_t> index;
+    for (size_t k = 0; k < n; ++k) index[f.insns[k].first] = k;
+    std::set<uint32_t> tables;
+    for (const JumpTable& t : f.jtabs) tables.insert(t.at);
+    const auto succ = successors(f);
+    // r1 against its value on entry, before each instruction (kUnknown: not one value).
+    constexpr int64_t kUnset = INT64_MIN, kUnknown = INT64_MAX;
+    std::vector<int64_t> sp(n, kUnset);
+    sp[0] = 0;
+    for (bool changed = true; changed;) {
+        changed = false;
+        for (size_t k = 0; k < n; ++k) {
+            if (sp[k] == kUnset) continue;
+            const Insn& in = f.insns[k].second;
+            int64_t out = sp[k];
+            uint32_t r, w;
+            const bool known = gpr_effects(in, r, w);
+            if (!known || (w & 2u)) {
+                const bool bump = (in.op == Op::stwu && in.ra() == 1 && in.rd() == 1) || (in.op == Op::addi && in.rd() == 1 && in.ra() == 1);
+                out = out == kUnknown || !bump ? kUnknown : out + in.simm();
+            }
+            for (size_t t : succ[k]) {
+                const int64_t v = sp[t] == kUnset ? out : sp[t] == out ? out : kUnknown;
+                if (v != sp[t]) sp[t] = v, changed = true;
+            }
+        }
+    }
+    // The slot each candidate is saved in (one address, against r1 on entry).
+    constexpr int64_t kNoSlot = INT64_MIN;
+    std::array<int64_t, 32> slot;
+    slot.fill(kNoSlot);
+    uint32_t candidates = 0xFFFFC000u;  // r14-r31
+    const auto saves = [&](const Insn& in, unsigned reg, int64_t at) -> int64_t {  // the address rn goes to, or kNoSlot
+        if (in.ra() != 1 || at == kUnset || at == kUnknown) return kNoSlot;
+        if (in.op == Op::stw && in.rd() == reg) return at + in.simm();
+        if (in.op == Op::stmw && in.rd() <= reg) return at + in.simm() + 4 * int64_t(reg - in.rd());
+        return kNoSlot;
+    };
+    const auto loads = [&](const Insn& in, unsigned reg, int64_t at) -> int64_t {
+        if (in.ra() != 1 || at == kUnset || at == kUnknown) return kNoSlot;
+        if (in.op == Op::lwz && in.rd() == reg) return at + in.simm();
+        if (in.op == Op::lmw && in.rd() <= reg) return at + in.simm() + 4 * int64_t(reg - in.rd());
+        return kNoSlot;
+    };
+    for (size_t k = 0; k < n; ++k)
+        for (unsigned reg = 14; reg < 32; ++reg) {
+            const Insn& in = f.insns[k].second;
+            if (in.op != Op::stw && in.op != Op::stmw) continue;
+            uint32_t r, w;
+            if (!gpr_effects(in, r, w) || !(r & (1u << reg)) || in.ra() != 1) continue;
+            const int64_t a = saves(in, reg, sp[k]);
+            if (a == kNoSlot || (slot[reg] != kNoSlot && slot[reg] != a)) candidates &= ~(1u << reg);
+            else slot[reg] = a;
+        }
+    for (unsigned reg = 14; reg < 32; ++reg)
+        if (slot[reg] == kNoSlot) candidates &= ~(1u << reg);
+    if (!candidates) return 0;
+    // Each candidate's state before each instruction, on every path: still the caller's value,
+    // which the Cpu may not hold (kOrig); that value, saved in its slot (kSaved); changed since
+    // (kChanged); or lost (kFailed).
+    enum : uint8_t { kOrig, kSaved, kChanged, kFailed, kNone };
+    std::vector<std::array<uint8_t, 32>> st(n);
+    for (auto& a : st) a.fill(kNone);
+    st[0].fill(kOrig);
+    const auto merge = [](uint8_t a, uint8_t b) -> uint8_t {
+        if (a == kNone) return b;
+        if (b == kNone || a == b) return a;
+        if (a == kFailed || b == kFailed) return kFailed;
+        if (a == kOrig || b == kOrig) return (a == kChanged || b == kChanged) ? kFailed : kOrig;
+        return kChanged;  // kSaved with kChanged
+    };
+    uint32_t failed = 0;
+    for (bool changed = true; changed;) {
+        changed = false;
+        for (size_t k = 0; k < n; ++k) {
+            if (st[k][0] == kNone) continue;
+            const auto& [a, in] = f.insns[k];
+            const ppc::Spec& s = ppc::spec(in.op);
+            const bool branch = (s.flags & ppc::kBranch) != 0;
+            const bool call = in.op == Op::sc || (branch && in.lk() && !f.not_calls.contains(a) &&
+                                                  !((in.op == Op::b || in.op == Op::bc) && in.branch_target(a) == a + 4));
+            const bool ret = in.op == Op::bclr && !in.lk();
+            bool tail = false;
+            if (branch && !in.lk()) {
+                if (in.op == Op::b || in.op == Op::bc) tail = !index.contains(in.branch_target(a));
+                else if (in.op == Op::bcctr) tail = !tables.contains(a);
+            }
+            if (!Cfg::is_terminator(in) && !tables.contains(a) && (k + 1 == n || f.insns[k + 1].first != a + 4)) tail = true;  // falls into the next
+            uint32_t r = ~0u, w = ~0u;
+            const bool known = gpr_effects(in, r, w);  // (reads don't matter: the caller wrote the registers back)
+            // A store through r1 other than a candidate's save: the addresses it may write.
+            int64_t lo = 0, hi = -1;  // [lo, hi)
+            bool anywhere = false;
+            if ((s.flags & ppc::kStore) && in.ra() == 1) {
+                int32_t off;
+                unsigned width;
+                if (sp[k] == kUnknown) anywhere = true;
+                else if (in.op == Op::stmw) lo = sp[k] + in.simm(), hi = lo + 4 * (32 - int64_t(in.rd()));
+                else if (stack_store(in, off, width)) lo = sp[k] + off, hi = lo + width;
+                else if (in.op == Op::stwu || in.op == Op::stbu || in.op == Op::sthu || in.op == Op::stfsu || in.op == Op::stfdu)
+                    lo = sp[k] + in.simm(), hi = lo + (in.op == Op::stfdu ? 8 : 4);
+                else anywhere = true;
+            } else if ((in.op == Op::dcbz || in.op == Op::dcbz_l) && (in.ra() == 1 || in.rb() == 1)) {
+                anywhere = true;
+            }
+            std::array<uint8_t, 32> out = st[k];
+            for (unsigned reg = 14; reg < 32; ++reg) {
+                if (!(candidates & (1u << reg))) continue;
+                uint8_t& x = out[reg];
+                const uint32_t bit = 1u << reg;
+                if (x == kFailed) {
+                    failed |= bit;
+                    continue;
+                }
+                const int64_t saved_to = saves(in, reg, sp[k]), loaded_from = loads(in, reg, sp[k]);
+                if (saved_to != kNoSlot && saved_to == slot[reg]) {
+                    x = x == kChanged ? kFailed : kSaved;  // (saving the value it came with again changes nothing)
+                } else {
+                    if (x != kOrig && (anywhere || (lo < slot[reg] + 4 && slot[reg] < hi))) x = kFailed;  // its slot overwritten
+                    if (x != kFailed && loaded_from != kNoSlot && loaded_from == slot[reg]) x = x == kOrig ? kFailed : kSaved;
+                    else if (x != kFailed && (!known || (w & bit))) x = x == kOrig ? kFailed : kChanged;
+                }
+                if (x != kFailed && call) x = x == kOrig ? kFailed : kChanged;  // the callee may change it (unsaved: lost)
+                if (x != kFailed && tail) x = kFailed;
+                if (x != kFailed && ret && x == kChanged) x = kFailed;
+                if (x == kFailed) failed |= bit;
+            }
+            for (size_t t : succ[k]) {
+                std::array<uint8_t, 32> m = st[t];
+                for (unsigned reg = 0; reg < 32; ++reg) m[reg] = merge(m[reg], out[reg]);
+                if (m != st[t]) st[t] = m, changed = true;
+            }
+        }
+    }
+    return candidates & ~failed;
+}
+
+namespace {
+
 class Emitter {
 public:
     // With `single`, the function in single mode (the caller has checked it can be).
@@ -895,7 +1079,7 @@ public:
         for (unsigned n : gprs_) {
             const bool in = !only || (only->gpr & (1u << n));
             if ((in || n == 1) && changed(dirty ? dirty->g : 0, uint64_t{1} << n)) out_s += std::format("c.r[{0}] = r{0}; ", n);
-            if (in) in_s += std::format("r{0} = c.r[{0}]; ", n);
+            if (in && !(only && (only->gpr_kept & (1u << n)))) in_s += std::format("r{0} = c.r[{0}]; ", n);  // (kept: as written back)
         }
         for (unsigned n : fprs_) {
             if (single_) break;  // (single mode writes its halves back at each way out: sync_out)
@@ -1805,6 +1989,7 @@ CallSummary summarize(const LiftInput& f) {
     CallSummary s = e.summary();
     // A stub, or a call through a pointer (the dispatcher's: anything may run): everything.
     if (!l.ok || l.code.contains("c.hooks->call")) s.own.all = true;
+    if (l.ok) s.preserved = preserved_gprs(f);
     return s;
 }
 
@@ -1814,11 +1999,15 @@ std::map<uint32_t, RegSet> close_over_calls(const std::map<uint32_t, CallSummary
     for (bool changed = true; changed;) {
         changed = false;
         for (const auto& [a, s] : summaries) {
-            RegSet r = sets[a];
+            RegSet r = s.own;
             for (uint32_t callee : s.callees) {
                 const auto it = sets.find(callee);
                 if (it == sets.end()) r.all = true;
                 else r.add(it->second);
+            }
+            if (s.preserved) {  // given back as they were (preserved_gprs): "everything" made explicit, those kept
+                if (r.all) r = RegSet{~0u, ~0u, ~0u, 0x1FFFu | RegSet::kWritesGqr, false, 0};
+                r.gpr_kept |= s.preserved & r.gpr;
             }
             if (!(r == sets[a])) sets[a] = r, changed = true;
         }
