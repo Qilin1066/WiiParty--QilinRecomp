@@ -9,7 +9,7 @@
 # apt install g++-14-aarch64-linux-gnu qemu-user). The lifter itself runs
 # under qemu too. SDL3 is built without a window system or sound here (the
 # cross sysroot has none of their headers): the result is for checking, not
-# for playing; on a Pi, build natively (./rp.sh).
+# for playing; on a Pi, build natively (./party.sh).
 set -eu
 cd "$(dirname "$0")/../.."
 dol=${1:-}
@@ -30,6 +30,6 @@ cmake --build "$out" --parallel
 # The tests that need no GPU, window or disc, under qemu (not the restart
 # test: it runs itself again, as an ARM program, which only works with qemu
 # registered with the kernel's binfmt_misc).
-ctest --test-dir "$out" --output-on-failure -R "qilin_tests|qilin_frame_times_test|rp_threads_test|rp_settings_test" \
-      -E rp_threads_test_restart
+ctest --test-dir "$out" --output-on-failure -R "qilin_tests|qilin_frame_times_test|party_threads_test|party_settings_test" \
+      -E party_threads_test_restart
 echo "ARM64 (Cortex-A72) build: ok ($out)"

@@ -32,6 +32,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <optional>
 #include <set>
@@ -104,6 +105,14 @@ std::string percent(uint64_t part, uint64_t whole, int decimals);
 class Cfg {
 public:
     explicit Cfg(const Dol& dol);
+    // A module's (rel.hpp): functions outside this image that its code calls and branches to
+    // (main.dol's), and its entry points besides dol.entry (the epilog, the unresolved
+    // handler). Set before run().
+    void set_external(std::function<bool(uint32_t)> is_function) { external_ = std::move(is_function); }
+    void add_entry(uint32_t a) { entries_.push_back(a); }
+    // Branches into the middle of another function (a shared epilogue) split it there.
+    void set_shared_tails(bool on) { shared_tails_ = on; }
+    bool external(uint32_t a) const { return external_ && !in_text(a) && external_(a); }
     void run();
 
     const std::map<uint32_t, Function>& functions() const { return funcs_; }
@@ -154,6 +163,9 @@ private:
     std::vector<bool> owned_words() const;
 
     const Dol& dol_;
+    std::function<bool(uint32_t)> external_;
+    std::vector<uint32_t> entries_;
+    bool shared_tails_ = false;
     std::vector<const DolSection*> text_;  // text sections, by address
     uint32_t text_lo_ = 0, text_hi_ = 0;   // span of all text sections
     std::vector<ppc::Insn> decoded_;       // one per word of [text_lo_, text_hi_)

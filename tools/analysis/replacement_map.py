@@ -2,7 +2,7 @@
 """Where each of the runtime's replacements sits in one of the three games, and which
 replaced functions the game needs that the runtime doesn't have yet.
 
-The runtime binds a replacement to an address ({0x8xxxxxxx, "name", fn} in rp/src,
+The runtime binds a replacement to an address ({0x8xxxxxxx, "name", fn} in party/src,
 written for the base it was seeded from). For each such entry this finds the function
 of the same name in the game's symbol list (game_symbols.py / identify_libraries.py
 --names-out), or else the one with the same code as the base's function at that
@@ -70,7 +70,7 @@ def main():
     ap.add_argument("--dol", required=True)
     ap.add_argument("--base-dol", help="main.dol of the build the replacements' addresses are for")
     ap.add_argument("--base-cfg", help="qilin cfg --json of that build")
-    ap.add_argument("--sources", default=os.path.join(games.ROOT, "rp", "src"))
+    ap.add_argument("--sources", default=os.path.join(games.ROOT, "party", "src"))
     args = ap.parse_args()
     g = games.game(args.game)
     dol = gs.Dol(args.dol)
@@ -90,7 +90,7 @@ def main():
         base = gs.Dol(args.base_dol)
         base_end = {int(f["start"], 16): int(f["end"], 16) for f in json.load(open(args.base_cfg))["functions"]}
 
-    print(f"# {g['title']}: the runtime's replacements (rp/src) in this game")
+    print(f"# {g['title']}: the runtime's replacements (party/src) in this game")
     print("# base address, entry name, source, game address, game name, code against the base")
     found = set()
     for addr in sorted(entries):

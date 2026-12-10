@@ -4,11 +4,11 @@
 #
 #   include(tools/player-kit/kit.cmake)
 #   qilin_player_kit(NAME wii GAMES wiisports wiiplay wiisportsresort IDS RSPE01 RHAE01 RZTE01
-#                    GAME_LIBRARIES rp_game_wiisports rp_game_wiiplay rp_game_wiisportsresort
-#                    LIBRARIES rp_runtime qilin_rt qilin_dol qilin_host qilin_imgui qilin_volk SDL3-static)
+#                    GAME_LIBRARIES party_game_wiisports party_game_wiiplay party_game_wiisportsresort
+#                    LIBRARIES party_runtime qilin_rt qilin_dol qilin_host qilin_imgui qilin_volk SDL3-static)
 #
 # The games share everything but a small library each (its selector,
-# rp/games/select.cpp), so the download carries the shared part once:
+# party/games/select.cpp), so the download carries the shared part once:
 #   <NAME>_kit             kit/lib/lib<NAME>_kit.a, LIBRARIES merged into one
 #                          archive, and each game's own kit/lib/lib<game>.a
 #                          (its GAME_LIBRARIES entry); iOS: <NAME>_ios_kit

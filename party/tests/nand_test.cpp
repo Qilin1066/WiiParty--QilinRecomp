@@ -1,0 +1,283 @@
+// Real NAND replacements over synthetic guest memory and a temporary save tree.
+#include "boot.hpp"
+#include "os.hpp"
+#include "save_history.hpp"
+#include "mii_db.hpp"
+#include "sdk.hpp"
+#include <cstdio>
+#include <cstring>
+#include <fstream>
+#include <functional>
+#include <iterator>
+#include <random>
+#include <string>
+#include <vector>
+#include <chrono>
+#if !defined(_WIN32)
+#include <sys/resource.h>
+#include <csignal>
+#endif
+
+namespace rt = qilin::rt;
+namespace fs = std::filesystem;
+namespace {
+fs::path folder;
+std::vector<std::function<void(rt::Cpu&)>> pending;
+unsigned callbacks = 0;
+uint32_t last_callback_result = 0;
+}
+namespace qilin::host {
+fs::path user_folder() { return folder; }
+}
+namespace party {
+void post_interrupt(std::function<void(rt::Cpu&)> fn) { pending.push_back(std::move(fn)); }
+void guest_callback(rt::Cpu&, uint32_t, uint32_t result, uint32_t) { ++callbacks; last_callback_result = result; }
+}
+int main() {
+    // A data folder named outside the system's code page (Japanese, accents),
+    // as a player's own %LOCALAPPDATA% can be: every save goes through it.
+    folder = fs::temp_directory_path() / u8"wiiparty-nand-セーブ-Ærøskøbing-";
+    folder += std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + "-" + std::to_string(std::random_device{}());
+    // The shared Mii database in the test's own folder (<PARTY_SAVE_DIR>/miis), not beside it.
+#if defined(_WIN32)
+    _wputenv_s(L"PARTY_SAVE_DIR", folder.c_str());
+#else
+    setenv("PARTY_SAVE_DIR", folder.c_str(), 1);
+#endif
+    rt::init({{}, {}});
+    // The tests' game is Wii Party (home 53555045); every NAND function at a
+    // made-up address (the test calls them by name), whether or not it links it.
+    party::set_symbol_lookup([](std::string_view) { return 0x80000004u; });
+    auto cpu = rt::new_cpu();
+    constexpr uint32_t path = 0x80100000, info = path + 0x100, buffer = path + 0x200, result = path + 0x300, block = path + 0x400;
+    int failures = 0;
+    const auto check = [&](bool ok, const char* what) {
+        std::printf("%s %s\n", ok ? "ok" : "FAIL", what);
+        if (!ok) ++failures;
+    };
+    const auto call = [&](const char* name, uint32_t a = 0, uint32_t b = 0, uint32_t c = 0, uint32_t d = 0,
+                          uint32_t e = 0, uint32_t f = 0, uint32_t g = 0) {
+        cpu.r[3] = a; cpu.r[4] = b; cpu.r[5] = c; cpu.r[6] = d; cpu.r[7] = e; cpu.r[8] = f; cpu.r[9] = g;
+        for (const auto& replacement : party::nand_replacements())
+            if (std::strcmp(name, replacement.name) == 0) { replacement.fn(cpu); return int32_t(cpu.r[3]); }
+        std::fprintf(stderr, "unknown test replacement: %s\n", name);
+        ++failures;
+        return int32_t(-999);
+    };
+    check(call("NANDInit") == 0, "NAND starts in temporary tree");
+    // Whether a save would fit: by the disk's free space. One block fits; 0xFFFFFFFF blocks (64 TiB)
+    // doesn't, and is said so (NAND_CHECK_SYS_INSSPACE) rather than "fits" (as it was, whatever the disk).
+    rt::poke32(result, 0xEEEEEEEEu);
+    check(call("NANDCheck", 1, 1, result) == 0 && rt::peek32(result) == 0, "a save the disk can hold fits");
+    check(call("NANDCheck", 0xFFFFFFFFu, 1, result) == 0 && rt::peek32(result) == 4, "one the disk can't hold doesn't");
+    rt::poke32(result, 0xEEEEEEEEu);
+    check(call("NANDCheckAsync", 0xFFFFFFFFu, 1, result, 123, block) == 0 && rt::peek32(result) == 4, "nor asked asynchronously");
+    pending.clear();
+    rt::poke32(buffer, 0x12345678u);
+    check(call("ESP_SeekContentFile", 1, 0, 0) == -1017 && call("ESP_ReadContentFile", 1, buffer, 32) == -1017 &&
+              rt::peek32(buffer) == 0x12345678u, "ESP content calls report the missing IOS service and leave the buffer alone");
+    std::strcpy(reinterpret_cast<char*>(rt::guest_ptr(path)), "save.dat");
+    check(call("NANDCreate", path) == 0 && call("NANDCreate", path) == -6, "create and duplicate");
+    check(call("NANDOpen", path, info, 0) == -8 && call("NANDOpen", path, info, 4) == -8, "invalid open modes rejected");
+    // A name a host would read as a separator or a drive never reaches the host's folders.
+    std::strcpy(reinterpret_cast<char*>(rt::guest_ptr(buffer)), "..\\..\\outside.dat");
+    check(call("NANDCreate", buffer) == -8 && call("NANDOpen", buffer, info, 1) == -8 && call("NANDDelete", buffer) == -8,
+          "a path with a backslash is invalid");
+    std::strcpy(reinterpret_cast<char*>(rt::guest_ptr(buffer)), "C:outside.dat");
+    check(call("NANDCreate", buffer) == -8 && call("NANDGetType", buffer, result) == -8 && call("NANDChangeDir", buffer) == -8,
+          "a path with a colon is invalid");
+    check(call("NANDOpen", path, info, 3) == 0, "read-write open");
+    std::memcpy(rt::guest_ptr(buffer), "old-save", 8);
+    check(call("NANDWrite", info, buffer, 8) == 8, "write original save");
+    check(call("NANDSeek", info, 3, 0) == 3 && call("NANDGetLength", info, result) == 0 && rt::peek32(result) == 8,
+          "length query reads correct length");
+    check(call("NANDSeek", info, 0, 1) == 3, "length query preserves position");
+    check(call("NANDSeek", info, 0, 7) == -8, "invalid seek origin rejected");
+    // Outside the file: refused, as the console's file system does, and the position kept.
+    check(call("NANDSeek", info, 9, 0) == -8 && call("NANDSeek", info, 1, 2) == -8 && call("NANDSeek", info, uint32_t(-4), 1) == -8,
+          "a seek past the end or before the start is refused");
+    check(call("NANDSeek", info, 0, 1) == 3, "and the position stays");
+    check(call("NANDSeek", info, 0, 2) == 8 && call("NANDSeek", info, uint32_t(-2), 1) == 6, "the end itself, and back from there");
+    check(call("NANDSeek", info, 3, 0) == 3, "back to where it was");
+    // A read, then a write with no seek between: the write goes where the read stopped.
+    check(call("NANDSeek", info, 0, 0) == 0 && call("NANDRead", info, buffer + 16, 3) == 3, "read the first three bytes");
+    std::memcpy(rt::guest_ptr(buffer + 16), "X", 1);
+    const auto now_reads = [&](const char* want) {
+        return call("NANDSeek", info, 0, 0) == 0 && call("NANDRead", info, buffer + 32, 8) == 8 &&
+               std::memcmp(rt::guest_ptr(buffer + 32), want, 8) == 0;
+    };
+    check(call("NANDWrite", info, buffer + 16, 1) == 1 && now_reads("oldXsave"), "a write after a read lands where the read ended");
+    std::memcpy(rt::guest_ptr(buffer + 16), "-", 1);
+    check(call("NANDSeek", info, 3, 0) == 3 && call("NANDWrite", info, buffer + 16, 1) == 1 && now_reads("old-save"), "and put back");
+    check(call("NANDClose", info) == 0 && rt::peek32(info) == 0xFFFFFFFFu, "close invalidates descriptor");
+    const size_t backups = party::save_backups(folder).size();
+    check(call("NANDOpen", path, info, 1) == 0, "read-only open");
+    check(call("NANDWrite", info, buffer, 8) == -1, "a write of a file opened for reading is refused (ACCESS)");
+    check(party::save_backups(folder).size() == backups, "and takes no history copy");
+    check(call("NANDClose", info) == 0, "the refused write leaves the close OK");
+    check(call("NANDOpen", path, info, 2) == 0 && call("NANDRead", info, buffer + 16, 3) == -1 && call("NANDClose", info) == 0,
+          "a read of a file opened for writing is refused (ACCESS)");
+    const auto saved = folder / "nand/title/00010000/53555045/data/save.dat";
+    const auto content = [&] { std::ifstream file(saved, std::ios::binary); return std::string(std::istreambuf_iterator<char>(file), {}); };
+    check(content() == "old-save", "failed write leaves save intact");
+    check(call("NANDPrivateSafeOpenAsync", path, info, 3, buffer, 32, 123, block) == 0 && callbacks == 0 && pending.size() == 1,
+          "safe open queues rather than invokes callback");
+    for (auto& fn : pending) fn(cpu);
+    pending.clear();
+    std::memcpy(rt::guest_ptr(buffer), "new-save", 8);
+    check(call("NANDWrite", info, buffer, 8) == 8 && content() == "old-save", "safe write keeps old save until close");
+    check(call("NANDSafeCloseAsync", info, 123, block) == 0 && content() == "new-save", "safe close commits complete replacement");
+    check(fs::is_empty(folder / "nand/tmp"), "successful safe save leaves no temporary copies");
+    check(call("NANDOpen", path, info, 1) == 0 && call("NANDRead", info, buffer, 32) == 8 &&
+          std::memcmp(rt::guest_ptr(buffer), "new-save", 8) == 0, "short read at EOF returns bytes, not an error");
+    call("NANDClose", info);
+#if !defined(_WIN32)
+    // Simulate a full/limited filesystem after a safe copy has been opened.
+    // A later successful close must not commit a partially written copy.
+    check(call("NANDPrivateSafeOpenAsync", path, info, 3, buffer, 32, 123, block) == 0, "safe open before injected write error");
+    struct rlimit previous{};
+    if (getrlimit(RLIMIT_FSIZE, &previous) == 0) {
+        auto limited = previous; limited.rlim_cur = 8;
+        const auto signal_before = std::signal(SIGXFSZ, SIG_IGN);
+        if (setrlimit(RLIMIT_FSIZE, &limited) == 0) {
+            std::memset(rt::guest_ptr(buffer), 'x', 16);
+            const auto result_write = call("NANDWrite", info, buffer, 16);
+            setrlimit(RLIMIT_FSIZE, &previous);
+            check(result_write == -1, "failed flush reports write failure");
+            check(call("NANDSafeCloseAsync", info, 123, block) == 0, "async close queues failed result");
+            check(content() == "new-save", "failed safe write never replaces last complete save");
+            for (auto& fn : pending) fn(cpu);
+            pending.clear();
+            check(int32_t(last_callback_result) == -1, "failed safe close reaches its callback");
+        } else { call("NANDClose", info); }
+        std::signal(SIGXFSZ, signal_before);
+    } else { call("NANDClose", info); }
+#endif
+    // A history-storage failure must preserve the last complete save too.
+    check(call("NANDPrivateSafeOpenAsync", path, info, 3, buffer, 32, 123, block) == 0, "safe open before blocked backup");
+    std::memcpy(rt::guest_ptr(buffer), "bad-save", 8);
+    check(call("NANDWrite", info, buffer, 8) == 8, "replacement staged before history failure");
+    fs::rename(folder / "save-backups", folder / "saved-history");
+    { std::ofstream obstruction(folder / "save-backups"); obstruction << "blocked"; }
+    call("NANDSafeCloseAsync", info, 123, block);
+    for (auto& fn : pending) fn(cpu);
+    pending.clear();
+    check(int32_t(last_callback_result) == -1 && content() == "new-save", "backup failure aborts save replacement");
+    fs::remove(folder / "save-backups"); fs::rename(folder / "saved-history", folder / "save-backups");
+    // Descriptor limit, followed by reuse of a released slot.
+    for (uint32_t i = 0; i < 15; ++i) check(call("NANDOpen", path, info + i * 4, 1) == 0, "open within descriptor limit");
+    check(call("NANDOpen", path, info + 60, 1) == -10, "sixteenth open reports descriptor limit");
+    for (uint32_t i = 0; i < 15; ++i) call("NANDClose", info + i * 4);
+    check(call("NANDOpen", path, info, 1) == 0, "released descriptor is reusable");
+    call("NANDClose", info);
+    {
+        // A save deleted goes to the save history first (a game that deletes it and makes it again).
+        const size_t before = party::save_backups(folder).size();
+        check(call("NANDDelete", path) == 0 && !fs::exists(saved), "a save deleted");
+        bool kept = false;
+        for (const auto& backup : party::save_backups(folder)) kept |= [&] {
+            std::ifstream in(backup.file, std::ios::binary);
+            return std::string(std::istreambuf_iterator<char>(in), {}) == "new-save";
+        }();
+        check(party::save_backups(folder).size() == before + 1 && kept, "is in the save history");
+    }
+
+    // Directories, as the save code and the Mii library make them.
+    std::strcpy(reinterpret_cast<char*>(rt::guest_ptr(path)), "/shared2/test2");
+    check(call("NANDPrivateCreateDir", path, 0x3F, 0) == 0 && call("NANDPrivateCreateDir", path, 0x3F, 0) == -6,
+          "directory made once, then it exists");
+    std::strcpy(reinterpret_cast<char*>(rt::guest_ptr(path)), "/shared2/none/deeper");
+    check(call("NANDPrivateCreateDir", path, 0x3F, 0) == -12, "directory needs its parent");
+    std::strcpy(reinterpret_cast<char*>(rt::guest_ptr(path)), "/shared2/test2/x");
+    const unsigned before = callbacks;
+    check(call("NANDPrivateCreateDirAsync", path, 0x3F, 0, 0x80001234u, block) == 0 && pending.size() == 1, "async directory queued");
+    for (auto& fn : pending) fn(cpu);
+    pending.clear();
+    check(callbacks == before + 1 && last_callback_result == 0 && fs::is_directory(folder / "nand/shared2/test2/x"),
+          "async directory made, callback with OK");
+    std::strcpy(reinterpret_cast<char*>(rt::guest_ptr(path)), "/title/00010000/53555045/data");
+    check(call("NANDGetHomeDir", buffer) == 0 && std::strcmp(reinterpret_cast<const char*>(rt::guest_ptr(buffer)),
+                                                              reinterpret_cast<const char*>(rt::guest_ptr(path))) == 0,
+          "home directory from the game's ID");
+
+    // A save banner: its mark, flags and two lines; an empty line is a space.
+    constexpr uint32_t banner = 0x80200000u, title = banner + 0x10000, empty = title + 0x100;
+    std::memset(rt::guest_ptr(banner), 0xAA, 0xF0A0);
+    for (uint32_t i = 0; i < 3; ++i) rt::poke16(title + 2 * i, uint16_t(u"Wii"[i]));
+    rt::poke16(title + 6, 0);
+    rt::poke16(empty, 0);
+    call("NANDInitBanner", banner, 0x10, title, empty);
+    check(rt::peek32(banner) == 0x5749424Eu && rt::peek32(banner + 4) == 0x10 && rt::peek16(banner + 0x20) == 'W' &&
+              rt::peek16(banner + 0x24) == 'i' && rt::peek16(banner + 0x26) == 0 && rt::peek16(banner + 0x60) == ' ' &&
+              rt::peek16(banner + 0x62) == 0 && rt::peek32(banner + 0xF09C) == 0,
+          "NANDInitBanner fills the banner");
+
+    // The Mii database: NANDInit made the shared one, with the starter Miis, and copied it into the flash.
+    std::vector<uint8_t> db, shared_db;
+    std::string why;
+    check(party::mii::read_all(folder / "nand/shared2/menu/FaceLib/RFL_DB.dat", db) && party::mii::valid_database(db, why) &&
+              party::mii::count_miis(db) == 8 && party::mii::read_all(folder / "miis/database/RFL_DB.dat", shared_db) &&
+              shared_db == db,
+          "a valid Mii database with the starter Miis is made at start, shared, and copied into the flash");
+
+    // Importing a player's database: a damaged one is refused, a good one
+    // replaces it (the one before kept in the save history), and the dropped
+    // file is renamed so it isn't imported again.
+    namespace mii = party::mii;
+    std::vector<std::string> said;
+    const auto log = [&](const std::string& line) { said.push_back(line); };
+    const fs::path nand = folder / "nand", drop = folder / "RFL_DB.dat", shared = folder / "miis";
+    std::vector<uint8_t> mine = mii::empty_database();
+    for (int k = 0; k < 8; ++k) mine[4 + 0x4A * 2 + 0x18 + k] = uint8_t(0x80 + k);  // a Mii in slot 2
+    mii::seal(mine);
+    std::vector<uint8_t> broken = mine;
+    broken[100] ^= 1;
+    check(mii::write_all(drop, broken), "damaged database dropped");
+    mii::prepare(nand, folder, shared, log);
+    check(fs::exists(drop) && !said.empty() && said.back().find("checksum") != std::string::npos &&
+              mii::read_all(nand / mii::kDatabasePath, db) && mii::count_miis(db) == 8,
+          "a damaged database is refused and the starter Miis stay");
+    check(mii::write_all(drop, mine), "good database dropped");
+    mii::prepare(nand, folder, shared, log);
+    check(!fs::exists(drop) && fs::exists(folder / "RFL_DB.dat.imported") && mii::read_all(nand / mii::kDatabasePath, db) &&
+              db == mine && mii::count_miis(db) == 1,
+          "a good database is imported, and the dropped file renamed");
+    check(fs::is_directory(shared / "save-backups/RFL_DB.dat.history"), "the database before is in the save history");
+    mii::prepare(nand, folder, shared, log);
+    check(mii::read_all(nand / mii::kDatabasePath, db) && db == mine, "the next start keeps the imported Miis");
+
+    // RFL writing the database through NAND (open, write, close): its hidden part reaches the shared one.
+    std::vector<uint8_t> written = db;
+    written[mii::kHiddenAt + 8] = 0x80, written[mii::kHiddenAt + 15] = 0x42;  // a hidden entry's create ID
+    mii::seal(written);
+    constexpr uint32_t whole_db = 0x80200000;
+    std::memcpy(rt::guest_ptr(whole_db), written.data(), mii::kDatabaseSize);
+    std::strcpy(reinterpret_cast<char*>(rt::guest_ptr(path)), "/shared2/menu/FaceLib/RFL_DB.dat");
+    check(call("NANDOpen", path, info, 2) == 0 && call("NANDWrite", info, whole_db, mii::kDatabaseSize) == int32_t(mii::kDatabaseSize) &&
+              call("NANDClose", info) == 0,
+          "the game writes the Mii database");
+    std::vector<uint8_t> now;
+    check(mii::read_all(mii::shared_file(shared), now) && mii::valid_database(now, why) && now[mii::kHiddenAt + 8] == 0x80 &&
+              now[mii::kHiddenAt + 15] == 0x42 && mii::count_miis(now) == 1,
+          "the game's write of the Mii database is shared");
+    {
+        // NANDMove: a file made in /tmp moved home (a save's last step), the name taken; a folder too.
+        const auto home = saved.parent_path();
+        { std::ofstream(folder / "nand/tmp/moved.dat", std::ios::binary) << "moved-save"; }
+        std::strcpy(reinterpret_cast<char*>(rt::guest_ptr(path)), "/tmp/moved.dat");
+        std::strcpy(reinterpret_cast<char*>(rt::guest_ptr(buffer)), "/title/00010000/53555045/data");
+        const auto read = [](const fs::path& p) { std::ifstream in(p, std::ios::binary); return std::string(std::istreambuf_iterator<char>(in), {}); };
+        check(call("NANDMove", path, buffer) == 0 && read(home / "moved.dat") == "moved-save" && !fs::exists(folder / "nand/tmp/moved.dat"),
+              "a file is moved from /tmp into the save's folder");
+        { std::ofstream(folder / "nand/tmp/moved.dat", std::ios::binary) << "second"; }
+        check(call("NANDMove", path, buffer) == -6 && read(home / "moved.dat") == "moved-save" && read(folder / "nand/tmp/moved.dat") == "second",
+              "onto a file that is there: EXISTS, both left as they were");
+        fs::create_directories(folder / "nand/tmp/folder");
+        { std::ofstream(folder / "nand/tmp/folder/inside.dat", std::ios::binary) << "inside"; }
+        std::strcpy(reinterpret_cast<char*>(rt::guest_ptr(path)), "/tmp/folder");
+        check(call("NANDMove", path, buffer) == 0 && read(home / "folder/inside.dat") == "inside" && !fs::exists(folder / "nand/tmp/folder"),
+              "a folder is moved with what it holds");
+    }
+    fs::remove_all(folder);
+    return failures ? 1 : 0;
+}

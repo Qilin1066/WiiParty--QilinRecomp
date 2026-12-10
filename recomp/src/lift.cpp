@@ -1880,7 +1880,7 @@ LiftInput lift_input(const Cfg& cfg, const Function& f) {
     in.jtabs = f.jtabs;
     in.falls_into = f.falls_into;
     const auto& fs = cfg.functions();
-    in.is_function = [&fs](uint32_t a) { return fs.contains(a); };
+    in.is_function = [&fs, &cfg](uint32_t a) { return fs.contains(a) || cfg.external(a); };
     in.pure_call = [&cfg](uint32_t target, RegEffects& e) {
         const FunctionInsns code = [&cfg](uint32_t start) {
             std::vector<std::pair<uint32_t, Insn>> v;

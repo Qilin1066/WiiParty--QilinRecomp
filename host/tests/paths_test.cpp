@@ -1,6 +1,6 @@
 // The data folder when its name has characters outside the system's code
 // page, as %LOCALAPPDATA% has for a Japanese or accented Windows user name:
-// RP_SAVE_DIR set to such a folder is the one used, created, and a file
+// PARTY_SAVE_DIR set to such a folder is the one used, created, and a file
 // in it is written and read back. (On Windows a narrow getenv would give the
 // name in the ANSI code page, with '?' for what it lacks.)
 #include "qilin/host/paths.hpp"
@@ -113,9 +113,9 @@ int main(int argc, char** argv) {
     fs::path want = fs::temp_directory_path() / u8"qilin-paths-データ-Ærøskøbing-";
     want += std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + "-" + std::to_string(std::random_device{}());
 #if defined(_WIN32)
-    if (_wputenv_s(L"RP_SAVE_DIR", want.c_str()) != 0) return 2;
+    if (_wputenv_s(L"PARTY_SAVE_DIR", want.c_str()) != 0) return 2;
 #else
-    if (setenv("RP_SAVE_DIR", want.c_str(), 1) != 0) return 2;
+    if (setenv("PARTY_SAVE_DIR", want.c_str(), 1) != 0) return 2;
 #endif
     int failures = 0;
     const auto check = [&](bool ok, const char* what) {
@@ -123,7 +123,7 @@ int main(int argc, char** argv) {
         if (!ok) ++failures;
     };
     const fs::path got = qilin::host::user_folder();
-    check(got == want, "the data folder is the one RP_SAVE_DIR names");
+    check(got == want, "the data folder is the one PARTY_SAVE_DIR names");
     std::error_code ec;
     check(fs::is_directory(want, ec), "and it is created");
     const fs::path file = got / u8"セーブ.bin";

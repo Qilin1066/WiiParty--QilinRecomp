@@ -179,6 +179,9 @@ uint32_t field_mask(Opnd o);
 struct Insn {
     uint32_t word = 0;
     Op op = Op::invalid;
+    // A branch whose target its displacement can't hold: a relocatable module's call into
+    // main.dol from the module space (rel.hpp's far branches). 0: the displacement's.
+    uint32_t far_target = 0;
 
     bool valid() const { return op != Op::invalid; }
 

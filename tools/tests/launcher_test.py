@@ -12,7 +12,7 @@ class LauncherTest(unittest.TestCase):
     def test_disc_change_is_committed_only_after_success(self):
         with tempfile.TemporaryDirectory(prefix="rp launcher ") as tmp:
             root = Path(tmp)
-            shutil.copyfile(Path(__file__).resolve().parents[2] / "rp.sh", root / "rp.sh")
+            shutil.copyfile(Path(__file__).resolve().parents[2] / "party.sh", root / "party.sh")
             tools = root / "tools"
             tools.mkdir()
             cmake = tools / "cmake"
@@ -37,7 +37,7 @@ if "--build" in sys.argv:
                 (disc / "sys" / "main.dol").touch()
                 (disc / "sys" / "fst.bin").touch()
             def run(*args, fail=False):
-                return subprocess.run(["sh", str(root / "rp.sh"), "play", *map(str, args)],
+                return subprocess.run(["sh", str(root / "party.sh"), "play", *map(str, args)],
                                       env=dict(env, FAIL_CMAKE="1") if fail else env,
                                       capture_output=True, text=True, timeout=15)
             result = run("build", "--disc", discs[0])

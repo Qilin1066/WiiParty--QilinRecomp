@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Cut a Dolphin FIFO log (from RP_DFF) right after one primitive, so
+"""Cut a Dolphin FIFO log (from PARTY_DFF) right after one primitive, so
 Dolphin's FIFO player renders the frame only up to that draw: the EFB as it
-stands then, copied to the frame buffer. Comparing that with RP_PROBE's
+stands then, copied to the frame buffer. Comparing that with PARTY_PROBE's
 value after the same draw finds the first draw where our renderer and Dolphin
 part ways.
 

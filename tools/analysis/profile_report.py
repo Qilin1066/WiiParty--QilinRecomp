@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Resolve a RP_PROFILE sample file against the executable and print the hottest functions.
+"""Resolve a PARTY_PROFILE sample file against the executable and print the hottest functions.
 
     profile_report.py <executable> <samples> [top] [top a thread]
 
-The file (rp/src/profile.cpp) starts with "base <hex>", the
+The file (party/src/profile.cpp) starts with "base <hex>", the
 executable's load address; "thread <n> <tid> <name>" lines name the threads
 sampled, "map <start> <end> <offset> <path>" lines the executable mappings
 (for samples in libraries), and the rest are "<n>:<hexaddress> <count>".

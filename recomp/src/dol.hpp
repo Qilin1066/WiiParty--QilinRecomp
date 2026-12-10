@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <expected>
 #include <filesystem>
+#include <map>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -58,8 +59,14 @@ public:
     // overlapping, ...) come back as a message, never a crash.
     static std::expected<Dol, std::string> load(const std::filesystem::path& path);
     static std::expected<Dol, std::string> parse(std::span<const uint8_t> file);
+    // An image made elsewhere (a REL linked at its place, rel.hpp): `image` starts at `base`
+    // and holds every section, which must be disjoint and inside it.
+    static std::expected<Dol, std::string> assemble(uint32_t base, std::vector<uint8_t> image,
+                                                    std::vector<DolSection> sections, uint32_t entry);
 
     std::vector<DolSection> sections;  // non-empty ones, sorted by address
+    // A module's branches whose targets their displacements can't hold, by address (rel.hpp).
+    std::map<uint32_t, uint32_t> far_branches;
     uint32_t bss_address = 0, bss_size = 0;
     uint32_t entry = 0;
     uint32_t file_size = 0;

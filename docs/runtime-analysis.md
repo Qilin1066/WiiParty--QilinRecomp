@@ -1,6 +1,6 @@
 # Runtime analysis: hardware access, exceptions, timing (roadmap step 1)
 
-What the runtime has to provide beyond the replaced libraries' APIs, found in each game's code before any of it runs. Each of the three games (`RSPE01`, `RHAE01`, `RZTE01`) is analysed on its own `main.dol`; what is found becomes that game's description (`rp/games/<id>.cpp`, `docs/runtime.md`) and library plan (`data/<id>/plan.tsv`).
+What the runtime has to provide beyond the replaced libraries' APIs, found in each game's code before any of it runs. Each of the three games (`RSPE01`, `RHAE01`, `RZTE01`) is analysed on its own `main.dol`; what is found becomes that game's description (`party/games/<id>.cpp`, `docs/runtime.md`) and library plan (`data/<id>/plan.tsv`).
 
 ## Hardware access
 

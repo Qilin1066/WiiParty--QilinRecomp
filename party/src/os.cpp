@@ -1,0 +1,903 @@
+// The OS library's replacements (revolution/os, base, db): start-up, arenas,
+// interrupts, caches, time. Arguments arrive in r3..., results go in r3 (and
+// r4 for 64-bit values), as the EABI passes them.
+#include "os.hpp"
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+#include "audio.hpp"
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <ctime>
+#include <thread>
+#include <cstring>
+#include <mutex>
+#include <condition_variable>
+#include <deque>
+#include <string>
+#include <vector>
+
+#include "boot.hpp"
+#include "guest_clock.hpp"
+#include "priority.hpp"
+#include "rom_font.hpp"
+#include "sdk.hpp"
+#include "qilin/rt/report.hpp"
+
+namespace party {
+namespace rt = qilin::rt;
+using rt::Cpu;
+
+namespace {
+
+// ---- start-up
+void DBInit(Cpu&) {}  // no debugger
+
+// The arenas as OSInit leaves them on a retail console with no debugger:
+// MEM1's from the linker's __ArenaLo (past the BSS and the stacks) to the end
+// IOS gives, MEM2's as IOS gives it. Its other work (the caches, the
+// interrupt and exception tables, the audio boot, the network's start) is
+// the runtime's own or has nothing to do here.
+void OSInit(Cpu&) {  // once: the game's constructors call it again
+    static bool done = false;
+    if (done) return;
+    done = true;
+    const uint32_t lo1 = sdk_required("__OSArenaLo"), hi1 = sdk_required("__OSArenaHi");
+    const uint32_t lo2 = sdk_required("s_mem2ArenaLo"), hi2 = sdk_required("s_mem2ArenaHi");
+    rt::poke32(lo1, (sdk_required("__ArenaLo") + 31) & ~31u);
+    rt::poke32(hi1, rt::peek32(0x80003110u));  // MEM1 arena end, from IOS
+    rt::poke32(lo2, rt::peek32(0x80003124u));
+    rt::poke32(hi2, rt::peek32(0x80003128u));
+    rt::log("OSInit: MEM1 arena %08X-%08X, MEM2 arena %08X-%08X", rt::peek32(lo1), rt::peek32(hi1), rt::peek32(lo2), rt::peek32(hi2));
+    set_interrupts_enabled(true);  // as OSInit ends (OSEnableInterrupts)
+}
+
+void returns_zero(Cpu& c) { c.r[3] = 0; }
+void OSGetConsoleType(Cpu& c) { c.r[3] = rt::peek32(0x8000002Cu); }  // retail Wii
+
+// The debug serial port (EXI's UART), where the C library's console output
+// (OSReport, printf) goes. A retail console has none and the output is lost;
+// here it's the game's own log, kept as lines with a prefix.
+std::string g_console;
+void InitializeUART(Cpu& c) { c.r[3] = 0; }  // (baud) -> 0: ready
+void WriteUARTN(Cpu& c) {                    // (buffer, count) -> 0
+    g_console.append(reinterpret_cast<const char*>(rt::guest_ptr(c.r[3])), c.r[4]);
+    for (size_t nl; (nl = g_console.find('\n')) != std::string::npos; g_console.erase(0, nl + 1))
+        rt::log("game: %s", g_console.substr(0, nl).c_str());
+    c.r[3] = 0;
+}
+
+void OSRegisterVersion(Cpu& c) { rt::log("%s", reinterpret_cast<const char*>(rt::guest_ptr(c.r[3]))); }
+
+void OSPanic(Cpu& c) {  // OSPanic(file, line, format, ...): the format isn't expanded
+    rt::fatal(&c, "OSPanic in %s:%u: %s", reinterpret_cast<const char*>(rt::guest_ptr(c.r[3])), c.r[4],
+              reinterpret_cast<const char*>(rt::guest_ptr(c.r[5])));
+}
+
+// ---- the reset and power buttons: the window's close button will be POWER.
+uint32_t g_reset_cb = 0, g_power_cb = 0;
+void OSSetResetCallback(Cpu& c) {
+    const uint32_t was = g_reset_cb;
+    g_reset_cb = c.r[3];
+    c.r[3] = was;
+}
+void OSSetPowerCallback(Cpu& c) {
+    const uint32_t was = g_power_cb;
+    g_power_cb = c.r[3];
+    c.r[3] = was;
+}
+
+// ---- memory sizes, as IOS left them in low memory
+void OSGetPhysicalMem2Size(Cpu& c) { c.r[3] = rt::peek32(0x80003118u); }
+void OSGetConsoleSimulatedMem1Size(Cpu& c) { c.r[3] = rt::peek32(0x80003104u); }
+void OSGetConsoleSimulatedMem2Size(Cpu& c) { c.r[3] = rt::peek32(0x8000311Cu); }
+
+// ---- error handlers (crash screens for CPU exceptions): kept, never called;
+// a fault in the guest stops the runtime with its own report.
+uint32_t g_error_handlers[17] = {};
+void OSSetErrorHandler(Cpu& c) {  // (error, handler) -> the previous handler
+    const uint32_t e = c.r[3];
+    if (e >= 17) rt::fatal(&c, "OSSetErrorHandler for error %u", e);
+    const uint32_t was = g_error_handlers[e];
+    g_error_handlers[e] = c.r[4];
+    c.r[3] = was;
+}
+
+// ---- CPU registers (base)
+uint32_t g_hid2 = 0xA0000000u;  // load/store quantised and paired singles on (__OSPSInit)
+void PPCSync(Cpu&) {}
+void PPCHalt(Cpu&) {  // where exit() ends
+    rt::log("the game exited");
+    before_exit();
+    std::fflush(nullptr);
+    std::_Exit(0);  // other guest threads are parked on host threads: no static destructors
+}
+void PPCMfhid2(Cpu& c) { c.r[3] = g_hid2; }
+void PPCMthid2(Cpu& c) { g_hid2 = c.r[3]; }
+
+// ---- interrupts: one flag, as MSR[EE] is (os.hpp).
+bool g_enabled = false;
+std::deque<std::function<void(Cpu&)>> g_pending;
+struct Timer {
+    std::function<void()> poll;
+    std::function<uint64_t()> deadline;
+    bool exact;
+};
+std::vector<Timer> g_timers;
+bool g_in_interrupt = false;
+void OSDisableInterrupts(Cpu& c) {
+    c.r[3] = g_enabled;
+    g_enabled = false;
+}
+void OSEnableInterrupts(Cpu& c) {
+    const bool was = g_enabled;
+    g_enabled = true;
+    deliver_interrupts(c);
+    c.r[3] = was;
+}
+void OSRestoreInterrupts(Cpu& c) {
+    const bool was = g_enabled;
+    g_enabled = c.r[3] != 0;
+    deliver_interrupts(c);
+    c.r[3] = was;
+}
+
+// ---- interrupt handlers, by the OS's numbering; a mask bit per interrupt,
+// bit 31 for interrupt 0 (as __OSMaskInterrupts takes it). Masked at boot.
+uint32_t g_handlers[32] = {};
+uint32_t g_mask = 0xFFFFFFFFu;
+void __OSSetInterruptHandler(Cpu& c) {  // (interrupt, handler) -> the previous handler
+    const uint32_t n = c.r[3];
+    if (n >= 32) rt::fatal(&c, "__OSSetInterruptHandler(%u)", n);
+    const uint32_t was = g_handlers[n];
+    g_handlers[n] = c.r[4];
+    c.r[3] = was;
+}
+void __OSGetInterruptHandler(Cpu& c) { c.r[3] = c.r[3] < 32 ? g_handlers[c.r[3]] : 0; }
+// The OS keeps the devices' own enables in step with its mask: for the DSP
+// group (5 AI DMA, 6 ARAM, 7 DSP) those are bits of the DSP control register.
+void __OSMaskInterrupts(Cpu& c) {  // (mask) -> the mask before
+    const uint32_t was = g_mask;
+    g_mask |= c.r[3];
+    dsp_interrupt_enables(g_mask);
+    c.r[3] = was;
+}
+uint32_t g_held = 0;  // raised while masked: the hardware's line stays up, so they arrive when unmasked
+void __OSUnmaskInterrupts(Cpu& c) {
+    const uint32_t was = g_mask;
+    g_mask &= ~c.r[3];
+    dsp_interrupt_enables(g_mask);
+    for (uint32_t due = g_held & ~g_mask, n = 0; due; ++n)
+        if (due & (0x80000000u >> n)) {
+            due &= ~(0x80000000u >> n), g_held &= ~(0x80000000u >> n);
+            raise_interrupt(n);
+        }
+    c.r[3] = was;
+}
+// Contexts: the guest's thread switching is native, so only bookkeeping is left.
+void OSSetCurrentContext(Cpu& c) { rt::poke32(0x800000D4u, c.r[3]); rt::poke32(0x800000C0u, c.r[3] & 0x3FFFFFFFu); }
+void OSClearContext(Cpu&) {}
+void OSRegisterShutdownFunction(Cpu&) {}
+
+// The write-gather pipe's address register: bursts are sent as they fill, so
+// its "data not yet sent" bit (0) always reads clear. Writing it resets the
+// pipe, as on the hardware (Dolphin: GPFifo::ResetGatherPipe).
+uint32_t g_wpar = 0;
+void (*g_wpar_reset)() = nullptr;
+void PPCMfwpar(Cpu& c) { c.r[3] = g_wpar & ~1u; }
+void PPCMtwpar(Cpu& c) {
+    g_wpar = c.r[3];
+    if (g_wpar_reset) g_wpar_reset();
+}
+
+// ---- caches: the host's are coherent, so only dcbz's zeroing is left to do.
+void nothing(Cpu&) {}
+void DCZeroRange(Cpu& c) {
+    const uint32_t start = c.r[3] & ~31u, end = (c.r[3] + c.r[4] + 31) & ~31u;
+    if (c.r[4]) std::memset(rt::guest_ptr(start), 0, end - start);
+}
+
+// ---- the locked cache: 16 KB at 0xE0000000 (the runtime backs it). Its DMA
+// is a copy, done at once, so there's never a queue to wait for.
+uint32_t blocks(uint32_t n) { return n == 0 ? 128 : n; }  // 0 means 128 blocks of 32 bytes
+void LCLoadBlocks(Cpu& c) { std::memmove(rt::guest_ptr(c.r[3]), rt::guest_ptr(c.r[4] | 0x80000000u), 32 * blocks(c.r[5])); }
+void LCStoreBlocks(Cpu& c) { std::memmove(rt::guest_ptr(c.r[3] | 0x80000000u), rt::guest_ptr(c.r[4]), 32 * blocks(c.r[5])); }
+void LCStoreData(Cpu& c) {  // (dest, srcLC, bytes) -> DMA transactions issued
+    const uint32_t n = (c.r[5] + 31) / 32;
+    std::memmove(rt::guest_ptr(c.r[3] | 0x80000000u), rt::guest_ptr(c.r[4]), 32 * n);
+    c.r[3] = (n + 127) / 128;
+}
+
+// ---- time: the time base counts at a quarter of the bus clock, from 1 January 2000 (time_base).
+void OSGetTime(Cpu& c) {
+    const uint64_t t = time_base();
+    c.r[3] = static_cast<uint32_t>(t >> 32);
+    c.r[4] = static_cast<uint32_t>(t);
+}
+void OSGetTick(Cpu& c) { c.r[3] = static_cast<uint32_t>(time_base()); }
+
+// OSTicksToCalendarTime(ticks (r3:r4), OSCalendarTime* (r5)): the time base
+// (from 1 January 2000) as a date. OSCalendarTime is ten words: sec, min,
+// hour, mday (1-31), mon (0-11), year, wday (0 = Sunday), yday (0-365), msec,
+// usec.
+void OSTicksToCalendarTime(Cpu& c) {
+    const int64_t ticks = static_cast<int64_t>(uint64_t(c.r[3]) << 32 | c.r[4]);
+    const uint32_t td = c.r[5];
+    constexpr int64_t kPerSecond = int64_t(kTimerHz), kPerDay = kPerSecond * 86400;
+    int64_t days = ticks / kPerDay, rest = ticks % kPerDay;
+    if (rest < 0) rest += kPerDay, --days;
+    const int64_t secs = rest / kPerSecond, sub = rest % kPerSecond;
+    const int64_t z = days + days_from_civil(2000, 1, 1);
+    int64_t year;
+    unsigned mon, mday;
+    civil_from_days(z, year, mon, mday);
+    const auto put = [&](unsigned field, int64_t v) { rt::poke32(td + 4 * field, static_cast<uint32_t>(v)); };
+    put(0, secs % 60);
+    put(1, secs / 60 % 60);
+    put(2, secs / 3600);
+    put(3, mday);
+    put(4, mon - 1);
+    put(5, year);
+    put(6, ((z % 7) + 11) % 7);  // 1970-01-01 was a Thursday
+    put(7, z - days_from_civil(year, 1, 1));
+    put(8, sub * 1000 / kPerSecond);
+    put(9, sub * 1000000 / kPerSecond % 1000);
+}
+
+// NETGetUniversalCalendar(OSCalendarTime*) fills the local calendar and returns false when network time is unavailable.
+void NETGetUniversalCalendar(Cpu& c) {
+    c.r[5] = c.r[3];
+    OSGetTime(c);
+    OSTicksToCalendarTime(c);
+    c.r[3] = 0;
+}
+
+// OSCalendarTimeToTicks(OSCalendarTime*) -> OSTime (r3:r4): the other way.
+// As the OS does, a month outside 0-11 carries into the year, and the other
+// fields count as far as they say (a 32nd day is the next month's first).
+void OSCalendarTimeToTicks(Cpu& c) {
+    const uint32_t td = c.r[3];
+    const auto get = [&](unsigned field) { return int64_t(static_cast<int32_t>(rt::peek32(td + 4 * field))); };
+    int64_t year = get(5), mon = get(4);
+    year += mon >= 0 ? mon / 12 : -((11 - mon) / 12);
+    mon -= (mon >= 0 ? mon / 12 : -((11 - mon) / 12)) * 12;
+    const int64_t days = days_from_civil(year, unsigned(mon + 1), 1) - days_from_civil(2000, 1, 1) + get(3) - 1;
+    const int64_t secs = ((days * 24 + get(2)) * 60 + get(1)) * 60 + get(0);
+    const int64_t ticks = secs * int64_t(kTimerHz) + get(8) * int64_t(kTimerHz / 1000) + get(9) * int64_t(kTimerHz / 1000) / 1000;
+    c.r[3] = static_cast<uint32_t>(uint64_t(ticks) >> 32);
+    c.r[4] = static_cast<uint32_t>(ticks);
+}
+
+// ---- the serial interface (GameCube controller ports): nothing plugged in.
+void SIGetType(Cpu& c) { c.r[3] = 0x08; }  // SI_ERROR_NO_RESPONSE
+void PADControlMotor(Cpu&) {}            // (port, command): no GameCube controller to rumble
+
+// ---- the system font (the boot ROM's, for nw4r::ut::RomFont): made from an
+// open bitmap font (rom_font.hpp), in the ROM's ANSI format, as a USA
+// console's (Windows-1252). The RP engine writes "Now Loading" with it.
+uint32_t g_font = 0;  // the buffer OSInitFont filled
+void OSGetFontEncode(Cpu& c) { c.r[3] = 0; }  // OS_FONT_ENCODE_ANSI
+void OSInitFont(Cpu& c) {  // (OSFontHeader* buffer, 32-byte aligned) -> TRUE
+    g_font = c.r[3];
+    rom_font::write(rt::guest_ptr(g_font));
+    c.r[3] = 1;
+}
+// One character of an ANSI string: its code (0 at the end), and the string past it.
+uint32_t font_char(Cpu& c, uint32_t string, uint32_t& code) {
+    if (!g_font) rt::fatal(&c, "the system font is read before OSInitFont");
+    code = *rt::guest_ptr(string);
+    return code ? string + 1 : string;
+}
+// OSGetFontTexture(string, void** image, s32* x, s32* y, s32* width) -> the string past the character.
+void OSGetFontTexture(Cpu& c) {
+    uint32_t code;
+    const uint32_t next = font_char(c, c.r[3], code);
+    const uint32_t cell = rom_font::cell(code);
+    rt::poke32(c.r[4], g_font + rom_font::kSheetImage);  // one sheet holds every character
+    rt::poke32(c.r[5], cell % rom_font::kColumns * rom_font::kCellWidth);
+    rt::poke32(c.r[6], cell / rom_font::kColumns * rom_font::kCellHeight);
+    rt::poke32(c.r[7], *rt::guest_ptr(g_font + rom_font::kWidthTable + cell));
+    c.r[3] = next;
+}
+// OSGetFontWidth(string, s32* width) -> the string past the character.
+void OSGetFontWidth(Cpu& c) {
+    uint32_t code;
+    const uint32_t next = font_char(c, c.r[3], code);
+    rt::poke32(c.r[4], *rt::guest_ptr(g_font + rom_font::kWidthTable + rom_font::cell(code)));
+    c.r[3] = next;
+}
+
+// ---- leaving the game. The RP engine's shut-down (RPSysSystem::systemShutDown,
+// after the HOME Button Menu or the power and reset buttons) blanks the screen and
+// calls one of these: on the console they never return. Here the Wii Menu, data
+// management and power off close the program; reset starts it again.
+[[noreturn]] void leave(const char* why) {
+    rt::log("the game chose %s: closing", why);
+    before_exit();
+    std::fflush(nullptr);
+    std::_Exit(0);  // guest threads are parked on host threads: no static destructors
+}
+void OSReturnToMenu(Cpu&) { leave("the Wii Menu"); }
+void OSReturnToDataManager(Cpu&) { leave("Data Management"); }
+void OSShutdownSystem(Cpu&) { leave("to power off"); }
+void OSRestart(Cpu&) {  // (reset code): the game starts again
+    rt::log("the game chose to reset: starting again");
+    std::fflush(nullptr);
+    restart_program();
+}
+
+// By the SDK's names; each game's addresses come from sdk.hpp.
+const Hle kReplacements[] = {
+    {"DBInit", DBInit},
+    {"OSInit", OSInit},
+    {"OSRegisterVersion", OSRegisterVersion},
+    {"OSGetConsoleType", OSGetConsoleType},
+    {"InitializeUART", InitializeUART},
+    {"WriteUARTN", WriteUARTN},
+    {"__TRK_write_console", returns_zero},  // no debugger
+    {"OSPanic", OSPanic},
+    {"OSSetErrorHandler", OSSetErrorHandler},
+    {"PPCSync", PPCSync},
+    {"PPCHalt", PPCHalt},
+    {"PPCMfhid2", PPCMfhid2},
+    {"PPCMthid2", PPCMthid2},
+    {"OSDisableInterrupts", OSDisableInterrupts},
+    {"OSEnableInterrupts", OSEnableInterrupts},
+    {"OSRestoreInterrupts", OSRestoreInterrupts},
+    {"DCEnable", nothing},
+    {"DCInvalidateRange", nothing},
+    {"DCFlushRange", nothing},
+    {"DCStoreRange", nothing},
+    {"DCFlushRangeNoSync", nothing},
+    {"DCStoreRangeNoSync", nothing},
+    {"DCZeroRange", DCZeroRange},
+    {"ICInvalidateRange", nothing},
+    {"ICFlashInvalidate", nothing},
+    {"ICEnable", nothing},
+    {"OSGetPhysicalMem2Size", OSGetPhysicalMem2Size},
+    {"OSGetConsoleSimulatedMem1Size", OSGetConsoleSimulatedMem1Size},
+    {"OSGetConsoleSimulatedMem2Size", OSGetConsoleSimulatedMem2Size},
+    {"OSSetResetCallback", OSSetResetCallback},
+    {"OSSetPowerCallback", OSSetPowerCallback},
+    {"LCEnable", nothing},
+    {"LCDisable", nothing},
+    {"LCLoadBlocks", LCLoadBlocks},
+    {"LCStoreBlocks", LCStoreBlocks},
+    {"LCStoreData", LCStoreData},
+    {"LCQueueLength", returns_zero},  // every DMA is done at once
+    {"LCQueueWait", nothing},
+    {"__OSSetInterruptHandler", __OSSetInterruptHandler},
+    {"__OSGetInterruptHandler", __OSGetInterruptHandler},
+    {"__OSMaskInterrupts", __OSMaskInterrupts},
+    {"__OSUnmaskInterrupts", __OSUnmaskInterrupts},
+    {"OSSetCurrentContext", OSSetCurrentContext},
+    {"OSClearContext", OSClearContext},
+    {"OSRegisterShutdownFunction", OSRegisterShutdownFunction},
+    {"PPCMfwpar", PPCMfwpar},
+    {"PPCMtwpar", PPCMtwpar},
+    {"OSGetTime", OSGetTime},
+    {"OSGetTick", OSGetTick},
+    {"OSTicksToCalendarTime", OSTicksToCalendarTime},
+    {"NETGetUniversalCalendar", NETGetUniversalCalendar},
+    {"OSCalendarTimeToTicks", OSCalendarTimeToTicks},
+    {"SIGetType", SIGetType},
+    {"PADControlMotor", PADControlMotor},
+    {"OSGetFontEncode", OSGetFontEncode},
+    {"OSInitFont", OSInitFont},
+    {"OSGetFontTexture", OSGetFontTexture},
+    {"OSGetFontWidth", OSGetFontWidth},
+    {"OSReturnToMenu", OSReturnToMenu},
+    {"OSReturnToDataManager", OSReturnToDataManager},
+    {"OSShutdownSystem", OSShutdownSystem},
+    {"OSRestart", OSRestart},
+};
+
+// ---- Wii Sports Resort's 2009 OS: what it calls that the older games don't.
+void OSGetPhysicalMem1Size(Cpu& c) { c.r[3] = rt::peek32(0x80003100u); }
+void OSReturnToSetting(Cpu&) { leave("the Wii Settings"); }  // (which page)
+// The machine state register: only its interrupt enable (EE, 0x8000) means
+// anything here; the rest reads as the OS runs (FP, ME, IR, DR, RI).
+void PPCMfmsr(Cpu& c) { c.r[3] = 0x2032u | (interrupts_enabled() ? 0x8000u : 0u); }
+void PPCMtmsr(Cpu& c) {
+    set_interrupts_enabled((c.r[3] & 0x8000u) != 0);
+    deliver_interrupts(c);
+}
+// NETCalcCRC32(data, length) -> the CRC-32 (zlib's: reflected 0xEDB88320, from
+// and to all ones) that the save data carries.
+void NETCalcCRC32(Cpu& c) {
+    uint32_t crc = 0xFFFFFFFFu;
+    const uint8_t* p = rt::guest_ptr(c.r[3]);
+    for (uint32_t i = 0; i < c.r[4]; ++i) {
+        crc ^= p[i];
+        for (int bit = 0; bit < 8; ++bit) crc = (crc >> 1) ^ (0xEDB88320u & (0u - (crc & 1u)));
+    }
+    c.r[3] = ~crc;
+}
+// OSFillFPUContext and OSProtectRange are the crash handler's: nothing to do here.
+const Hle kResortReplacements[] = {
+    {"OSGetPhysicalMem1Size", OSGetPhysicalMem1Size},
+    {"OSReturnToSetting", OSReturnToSetting},
+    {"OSFillFPUContext", nothing},
+    {"OSProtectRange", nothing},
+    {"PPCMfmsr", PPCMfmsr},
+    {"PPCMtmsr", PPCMtmsr},
+    {"NETCalcCRC32", NETCalcCRC32},
+};
+
+}  // namespace
+
+std::span<const rt::Provided> os_replacements() {
+    static const auto list = [] {
+        std::vector<Hle> all(std::begin(kReplacements), std::end(kReplacements));
+        if (game().sdk == Sdk::rvl_2009) all.insert(all.end(), std::begin(kResortReplacements), std::end(kResortReplacements));
+        return resolve(all);
+    }();
+    return list;
+}
+
+uint32_t os_error_handler(uint32_t error) { return error < 17 ? g_error_handlers[error] : 0; }
+
+void post_interrupt(std::function<void(Cpu&)> work) { g_pending.push_back(std::move(work)); }
+
+bool call_interrupt_handler(Cpu& c, uint32_t n) {
+    if (g_mask & (0x80000000u >> n)) return false;
+    const uint32_t h = g_handlers[n];
+    if (!h) rt::fatal(&c, "interrupt %u has no handler", n);
+    guest_callback(c, h, n, rt::peek32(0x800000D4u));
+    return true;
+}
+void raise_interrupt(uint32_t n) {
+    post_interrupt([n](Cpu& c) {
+        if (!call_interrupt_handler(c, n)) g_held |= 0x80000000u >> n;  // masked: held until it's unmasked
+    });
+}
+bool interrupts_enabled() { return g_enabled; }
+uint32_t interrupt_mask() { return g_mask; }
+
+namespace {
+const auto g_boot = std::chrono::steady_clock::now();
+// On the Wii the time base counts from 1 January 2000, 00:00 local time (the
+// OS sets it from the console's clock at boot), so OSGetTime is the date.
+// Here: the PC's local time at start-up, then a steady clock.
+const uint64_t g_epoch = [] {
+    const std::time_t now = std::time(nullptr);
+    const std::tm local = *std::localtime(&now);  // before any other thread
+    const int64_t days = days_from_civil(local.tm_year + 1900, unsigned(local.tm_mon + 1), unsigned(local.tm_mday)) -
+                         days_from_civil(2000, 1, 1);
+    const int64_t seconds = days * 86400 + local.tm_hour * 3600 + local.tm_min * 60 + std::min(local.tm_sec, 59);
+    return static_cast<uint64_t>(std::max<int64_t>(seconds, 0)) * kTimerHz;
+}();
+}  // namespace
+
+// Days since 1970-01-01 of a date in the proleptic Gregorian calendar, and back
+// (Howard Hinnant's algorithms: exact for every date, no tables).
+int64_t days_from_civil(int64_t y, unsigned m, unsigned d) {
+    y -= m <= 2;
+    const int64_t era = (y >= 0 ? y : y - 399) / 400;
+    const unsigned yoe = static_cast<unsigned>(y - era * 400);
+    const unsigned doy = (153 * (m > 2 ? m - 3 : m + 9) + 2) / 5 + d - 1;
+    const unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    return era * 146097 + static_cast<int64_t>(doe) - 719468;
+}
+void civil_from_days(int64_t z, int64_t& y, unsigned& m, unsigned& d) {
+    z += 719468;
+    const int64_t era = (z >= 0 ? z : z - 146096) / 146097;
+    const unsigned doe = static_cast<unsigned>(z - era * 146097);
+    const unsigned yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    const unsigned doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    const unsigned mp = (5 * doy + 2) / 153;
+    d = doy - (153 * mp + 2) / 5 + 1;
+    m = mp < 10 ? mp + 3 : mp - 9;
+    y = static_cast<int64_t>(yoe) + era * 400 + (m <= 2);
+}
+
+namespace {
+// The time base's clock: the host's, less the menu's pauses and the stretches
+// the host didn't run us (guest_clock.hpp).
+GuestClock g_clock;
+[[maybe_unused]] const bool g_clock_logged = (g_clock.on_gap = [](int64_t gap_ns) {
+    rt::log("the host's clock moved %.1f s with nothing of the game running (the PC asleep, or the program stopped): "
+            "the game's clock goes on from where it was", double(gap_ns) / 1e9);
+}, true);
+int64_t host_ns() { return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - g_boot).count(); }
+std::atomic<bool> g_pause_asked{false};
+// Never destroyed: a guest thread parked on them at exit (the window closed
+// from the menu) would block glibc's pthread_cond_destroy (see gpu.cpp).
+std::mutex& g_pause_lock = *new std::mutex;
+std::condition_variable& g_pause_cv = *new std::condition_variable;
+bool g_parked = false;  // under g_pause_lock
+bool g_menu_pause = false, g_background_pause = false;  // who asks; under g_pause_lock
+}  // namespace
+
+uint64_t time_base() {
+    return g_epoch + static_cast<uint64_t>(g_clock.read(host_ns)) * 243u / 4000u;  // 60.75 MHz
+}
+
+namespace {
+void ask_pause(bool& reason, bool on) {
+    {
+        std::lock_guard l(g_pause_lock);
+        reason = on;
+        g_pause_asked.store(g_menu_pause || g_background_pause, std::memory_order_relaxed);
+    }
+    g_pause_cv.notify_all();
+}
+}  // namespace
+
+void request_pause(bool on) { ask_pause(g_menu_pause, on); }
+void request_background_pause(bool on) { ask_pause(g_background_pause, on); }
+
+bool game_parked() {
+    std::lock_guard l(g_pause_lock);
+    return g_parked;
+}
+
+void park_if_requested() {
+    if (!g_pause_asked.load(std::memory_order_relaxed)) return;
+    std::unique_lock l(g_pause_lock);
+    const bool froze = g_clock.freeze(host_ns());  // the time base stands still meanwhile
+    g_parked = true;
+    g_pause_cv.wait(l, [] { return !g_pause_asked.load(std::memory_order_relaxed); });
+    g_parked = false;
+    if (froze) g_clock.thaw(host_ns());
+}
+
+void add_timer_source(std::function<void()> poll, std::function<uint64_t()> deadline, bool exact) {
+    g_timers.push_back({std::move(poll), std::move(deadline), exact});
+}
+void on_wpar_write(void (*reset)()) { g_wpar_reset = reset; }
+
+namespace {
+// The yielding before an exact deadline, timed for the report (idle_spin_ns).
+std::atomic<uint64_t> g_spin_ns{0};
+struct Spin {
+    std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
+    ~Spin() {
+        g_spin_ns.fetch_add(static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count()),
+                            std::memory_order_relaxed);
+    }
+};
+}  // namespace
+uint64_t idle_spin_ns() { return g_spin_ns.load(std::memory_order_relaxed); }
+
+#if defined(_WIN32)
+// Windows: an event for wakes and, per thread, a high-resolution waitable
+// timer (Windows 10 1803 and later) for the deadline: it ends within about
+// half a millisecond of the time asked, where a condition variable's wait
+// ends on the 1 ms timer tick, up to 2 ms late. So the yielding before a
+// retrace is 0.5 ms of a core instead of 1.5.
+namespace {
+std::atomic<bool> g_idle_woken{false};
+HANDLE idle_event() {
+    static const HANDLE e = CreateEventW(nullptr, FALSE, FALSE, nullptr);  // auto-reset
+    return e;
+}
+struct IdleTimer {
+    HANDLE h = nullptr;
+    bool fine = false;
+    IdleTimer() {
+        h = CreateWaitableTimerExW(nullptr, nullptr, 0x00000002 /* CREATE_WAITABLE_TIMER_HIGH_RESOLUTION */, TIMER_ALL_ACCESS);
+        fine = h != nullptr;
+        if (!h) h = CreateWaitableTimerExW(nullptr, nullptr, 0, TIMER_ALL_ACCESS);  // older Windows: the 1 ms tick's
+    }
+};
+}  // namespace
+static void idle_sleep_for(uint64_t ns, bool on_time) {
+    using clock = std::chrono::steady_clock;
+    const auto end = clock::now() + std::chrono::nanoseconds(ns);
+    if (g_idle_woken.exchange(false, std::memory_order_acq_rel)) return;
+    thread_local IdleTimer timer;
+    const auto slack = timer.fine ? std::chrono::microseconds(500) : std::chrono::microseconds(1500);
+    const auto os_end = on_time ? end - slack : end;
+    const HANDLE event = idle_event();
+    for (auto now = clock::now(); now < os_end && timer.h && event; now = clock::now()) {
+        LARGE_INTEGER due;
+        due.QuadPart = -std::max<int64_t>(1, std::chrono::duration_cast<std::chrono::nanoseconds>(os_end - now).count() / 100);
+        if (!SetWaitableTimer(timer.h, &due, 0, nullptr, nullptr, FALSE)) break;
+        const HANDLE both[2] = {event, timer.h};
+        const DWORD r = WaitForMultipleObjects(2, both, FALSE, INFINITE);
+        if (g_idle_woken.exchange(false, std::memory_order_acq_rel)) return;
+        if (r != WAIT_OBJECT_0) break;  // the timer (or a failure): on to the last stretch
+        // The event without the flag: a wake already taken. Wait on.
+    }
+    if (!on_time) return;
+    const Spin spin;
+    while (clock::now() < end) {  // the last stretch, as below
+        if (g_idle_woken.exchange(false, std::memory_order_acq_rel)) return;
+        std::this_thread::yield();
+    }
+}
+void wake_idle() {
+    rt::g_poll_due.store(true, std::memory_order_relaxed);  // (a guest thread busy in a loop sees it at its next back edge)
+    g_idle_woken.store(true, std::memory_order_release);
+    if (const HANDLE e = idle_event()) SetEvent(e);
+}
+#else
+namespace {
+// Never destroyed: a guest thread idling at exit waits on them (see gpu.cpp).
+std::mutex& g_idle_lock = *new std::mutex;
+std::condition_variable& g_idle_cv = *new std::condition_variable;
+std::atomic<bool> g_idle_woken{false};  // written under g_idle_lock; read without it while yielding
+// How early an OS sleep may end up late: within ~100 us.
+constexpr auto kSleepSlack = std::chrono::microseconds(250);
+}  // namespace
+static void idle_sleep_for(uint64_t ns, bool on_time) {
+    using clock = std::chrono::steady_clock;
+    const auto end = clock::now() + std::chrono::nanoseconds(ns);
+    {
+        std::unique_lock l(g_idle_lock);
+        const auto os_end = on_time ? end - kSleepSlack : end;
+        if (clock::now() < os_end)
+            g_idle_cv.wait_until(l, os_end, [] { return g_idle_woken.load(std::memory_order_relaxed); });
+        if (g_idle_woken.exchange(false, std::memory_order_relaxed) || !on_time) return;
+    }
+    // The last stretch: yield until the deadline or a wake. A retrace posted
+    // a millisecond late is a frame paced a millisecond late; this costs at
+    // most kSleepSlack of a core per deadline.
+    const Spin spin;
+    while (clock::now() < end) {
+        if (g_idle_woken.load(std::memory_order_relaxed)) {
+            std::lock_guard l(g_idle_lock);
+            g_idle_woken.store(false, std::memory_order_relaxed);
+            return;
+        }
+        std::this_thread::yield();
+    }
+}
+void wake_idle() {
+    rt::g_poll_due.store(true, std::memory_order_relaxed);  // (a guest thread busy in a loop sees it at its next back edge)
+    {
+        std::lock_guard l(g_idle_lock);
+        g_idle_woken.store(true, std::memory_order_relaxed);
+    }
+    g_idle_cv.notify_all();
+}
+#endif
+
+namespace {
+std::atomic<uint64_t> g_idle_ns{0};
+}
+void idle_sleep(uint64_t ns, bool on_time) {
+    const auto t0 = std::chrono::steady_clock::now();
+    idle_sleep_for(ns, on_time);
+    g_idle_ns.fetch_add(static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count()),
+                        std::memory_order_relaxed);
+}
+uint64_t idle_time_ns() { return g_idle_ns.load(std::memory_order_relaxed); }
+
+// ---- the poll clock (start_poll_clock): its thread sets rt::g_poll_due for
+// lifted loops when the next deadline comes. The guest's thread publishes the
+// deadline wherever it works it out; the clock waits for it, woken early if a
+// sooner one is published.
+namespace {
+std::atomic<uint64_t> g_poll_points{0}, g_clock_sets{0};
+std::atomic<uint64_t> g_due_at{UINT64_MAX};  // the next deadline, as the guest's thread last published it
+std::atomic<uint64_t> g_published_at{0};     // when (time base)
+std::atomic<uint64_t> g_clock_until{0};      // what the clock waits for
+std::atomic<bool> g_clock_running{false};
+#if defined(_WIN32)
+HANDLE clock_event() {
+    static const HANDLE e = CreateEventW(nullptr, FALSE, FALSE, nullptr);  // auto-reset
+    return e;
+}
+void wake_clock() {
+    if (const HANDLE e = clock_event()) SetEvent(e);
+}
+#else
+// Never destroyed: the clock thread is detached and may be waiting on them at
+// exit, where glibc's pthread_cond_destroy would block (see gpu.cpp).
+std::mutex& g_clock_lock = *new std::mutex;
+std::condition_variable& g_clock_cv = *new std::condition_variable;
+bool g_clock_woken = false;  // under g_clock_lock
+void wake_clock() {
+    {
+        std::lock_guard l(g_clock_lock);
+        g_clock_woken = true;
+    }
+    g_clock_cv.notify_one();
+}
+#endif
+void publish_deadline(uint64_t t, uint64_t now) {
+    const uint64_t was = g_due_at.exchange(t, std::memory_order_relaxed);
+    g_published_at.store(now, std::memory_order_relaxed);
+    if (t < was && t < g_clock_until.load(std::memory_order_relaxed) && g_clock_running.load(std::memory_order_relaxed)) wake_clock();
+}
+}  // namespace
+
+void note_deadline(uint64_t t) {
+    if (t < g_due_at.load(std::memory_order_relaxed)) publish_deadline(t, time_base());
+}
+
+uint64_t next_timer_deadline(bool& exact) {
+    uint64_t t = UINT64_MAX, t_exact = UINT64_MAX;
+    for (const auto& timer : g_timers) {
+        const uint64_t d = timer.deadline();
+        t = std::min(t, d);
+        if (timer.exact) t_exact = std::min(t_exact, d);
+    }
+    // An inexact one just before an exact one is met on time too: a wake as late as the OS's
+    // slack (up to a couple of milliseconds) would make the exact one late with it.
+    exact = t_exact != UINT64_MAX && t_exact - t <= kTimerHz / 500;
+    publish_deadline(t, time_base());
+    return t;
+}
+uint64_t next_timer_deadline() {
+    bool exact;
+    return next_timer_deadline(exact);
+}
+bool has_pending_interrupts() { return !g_pending.empty(); }
+void set_interrupts_enabled(bool on) { g_enabled = on; }
+bool in_interrupt() { return g_in_interrupt; }
+
+namespace {
+bool run_pending(Cpu& c) {
+    for (const auto& timer : g_timers) timer.poll();
+    bool ran = false;
+    while (!g_pending.empty()) {
+        auto work = std::move(g_pending.front());
+        g_pending.pop_front();
+        g_enabled = false;  // handlers run with interrupts off
+        g_in_interrupt = true;
+        work(c);
+        g_in_interrupt = false;
+        g_enabled = true;
+        ran = true;
+    }
+    if (ran) next_timer_deadline();  // handlers set timers (the next audio DMA): published for the poll clock
+    return ran;
+}
+}  // namespace
+
+void deliver_interrupts(Cpu& c) {
+    if (!g_enabled || g_in_interrupt) return;
+    if (run_pending(c)) preempt(c);
+}
+
+void poll_loop(Cpu& c) {
+    if (g_enabled && !g_in_interrupt) {
+        if (run_pending(c)) {
+            preempt(c);
+            return;
+        }
+    } else {
+        for (const auto& timer : g_timers) timer.poll();  // the hardware's state moves on; delivery waits
+    }
+    // Nothing came: wait for the next timed event, a millisecond at most, rather than spin.
+    // Only a timer's own deadline needs meeting on time; the millisecond is a bound. Every
+    // timer's, exact or not: a loop polling the hardware may be timing it (the SDK's AI
+    // initialisation measures the sample counter's steps, and retries for seconds while
+    // they come late).
+    const uint64_t now = time_base(), timer = next_timer_deadline(), next = std::min(timer, now + kTimerHz / 1000);
+    if (next > now) idle_sleep((next - now) * 4000 / 243, next == timer);
+}
+
+uint64_t poll_point_count() { return g_poll_points.load(std::memory_order_relaxed); }
+uint64_t poll_clock_count() { return g_clock_sets.load(std::memory_order_relaxed); }
+
+void poll_point(Cpu& c) {
+    rt::g_poll_due.store(false, std::memory_order_relaxed);
+    g_poll_points.fetch_add(1, std::memory_order_relaxed);
+    deliver_interrupts(c);
+    next_timer_deadline();  // published: the clock's next wait
+}
+
+namespace {
+// Wait until the time base reaches `until`, or wake_clock.
+void clock_wait(uint64_t until) {
+    const uint64_t now = time_base();
+    if (until <= now) return;
+    const int64_t ns = static_cast<int64_t>(std::min<uint64_t>(until - now, kTimerHz) * 4000 / 243);
+#if defined(_WIN32)
+    // A high-resolution waitable timer (as idle_sleep_for's): within half a
+    // millisecond of the deadline, where a sleep ends on the 1 ms tick.
+    thread_local IdleTimer timer;
+    const HANDLE event = clock_event();
+    LARGE_INTEGER due;
+    due.QuadPart = -std::max<int64_t>(1, ns / 100);
+    if (!timer.h || !event || !SetWaitableTimer(timer.h, &due, 0, nullptr, nullptr, FALSE)) {
+        std::this_thread::sleep_for(std::chrono::nanoseconds(ns));
+        return;
+    }
+    const HANDLE both[2] = {event, timer.h};
+    WaitForMultipleObjects(2, both, FALSE, INFINITE);
+#else
+    std::unique_lock l(g_clock_lock);
+    g_clock_cv.wait_for(l, std::chrono::nanoseconds(ns), [] { return g_clock_woken; });
+    g_clock_woken = false;
+#endif
+}
+
+void clock_main() {
+    set_this_thread_priority(Priority::high);  // late, it makes a deadline late
+    rt::set_thread_role("the poll clock");
+    constexpr uint64_t kRetry = kTimerHz / 1000, kStale = kTimerHz / 250;  // 1 ms, 4 ms
+    const auto set = [] {
+        rt::g_poll_due.store(true, std::memory_order_relaxed);
+        g_clock_sets.fetch_add(1, std::memory_order_relaxed);
+    };
+    for (uint64_t flagged_stale = UINT64_MAX;;) {
+        const uint64_t now = time_base(), due = g_due_at.load(std::memory_order_relaxed);
+        const uint64_t published = g_published_at.load(std::memory_order_relaxed);
+        uint64_t until;
+        if (now >= due) {
+            // Due: the flag, and again a millisecond after the guest takes it
+            // while it stays undelivered (the guest has interrupts off). Not
+            // taken: the guest's thread is asleep or parked, and wakes itself.
+            if (rt::g_poll_due.load(std::memory_order_relaxed)) {
+                until = now + kStale;
+            } else {
+                set();
+                until = now + kRetry;
+            }
+        } else if (now >= published + kStale && flagged_stale != published) {
+            // Nothing published for 4 ms: a timer may have been set since
+            // without a word (an audio DMA started by the game's own code).
+            set();
+            flagged_stale = published;
+            until = due;
+        } else {
+            until = flagged_stale == published ? due : std::min(due, published + kStale);
+        }
+        g_clock_until.store(until, std::memory_order_relaxed);
+        clock_wait(until);
+    }
+}
+}  // namespace
+
+void start_poll_clock() {
+    // PARTY_POLL=0: no safe points in loops, as before them; PARTY_POLL=ms:
+    // the flag every millisecond, deadline or not (development: to measure against).
+    const char* mode = std::getenv("PARTY_POLL");
+    if (mode && *mode == '0') return;
+    if (mode && std::strcmp(mode, "ms") == 0) {
+        std::thread([] {
+            rt::set_thread_role("the poll clock");
+            for (;;) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                rt::g_poll_due.store(true, std::memory_order_relaxed);
+                g_clock_sets.fetch_add(1, std::memory_order_relaxed);
+            }
+        }).detach();
+        return;
+    }
+    g_clock_running.store(true, std::memory_order_relaxed);
+    std::thread(clock_main).detach();
+}
+
+bool deliver_interrupts_idle(Cpu& c) {
+    const bool was = g_enabled;
+    g_enabled = true;
+    const bool ran = run_pending(c);
+    g_enabled = was;
+    return ran;
+}
+
+void guest_callback(Cpu& c, uint32_t fn, uint32_t a0, uint32_t a1) {
+    const Cpu saved = c;
+    // A frame of its own below the interrupted code's, chained to it for backtraces.
+    c.r[1] = (saved.r[1] - 0x100u) & ~15u;
+    rt::poke32(c.r[1], saved.r[1]);
+    c.r[3] = a0;
+    c.r[4] = a1;
+    c.lr = 0;
+    rt::call(c, fn);
+    c = saved;
+}
+
+namespace {
+std::filesystem::path g_folder;
+}
+const std::filesystem::path& game_folder() { return g_folder; }
+void set_game_folder(std::filesystem::path folder) { g_folder = std::move(folder); }
+
+}  // namespace party

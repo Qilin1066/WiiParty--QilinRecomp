@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compile rp/shaders/ to SPIR-V and write rp/src/shaders.inc;
+"""Compile party/shaders/ to SPIR-V and write party/src/shaders.inc;
 likewise host/shaders/ (the window's picture) to host/src/shaders.inc and
 host/shaders/post/ (SMAA and FSR 1, before the picture is shown) to
 host/src/post_shaders.inc.
@@ -84,7 +84,7 @@ POST_SHADERS = [
 ]
 # (sources, generated file, shaders)
 GROUPS = [
-    (ROOT / "rp/shaders", ROOT / "rp/src/shaders.inc", SHADERS),
+    (ROOT / "party/shaders", ROOT / "party/src/shaders.inc", SHADERS),
     (ROOT / "host/shaders", ROOT / "host/src/shaders.inc", HOST_SHADERS),
     (ROOT / "host/shaders/post", ROOT / "host/src/post_shaders.inc", POST_SHADERS),
 ]
@@ -193,7 +193,7 @@ def main() -> int:
         sys.exit("build_shaders: no glslang found: put glslangValidator on the PATH, or name one with --compiler "
                  "or GLSLANG_VALIDATOR")
     # --only <generated file, from the repository's root>: one group (the others keep the bytes their
-    # compiler gave them), e.g. --only rp/src/shaders.inc.
+    # compiler gave them), e.g. --only party/src/shaders.inc.
     only = sys.argv[sys.argv.index("--only") + 1].replace("\\", "/") if "--only" in sys.argv else None
     if only is not None and only not in [t.relative_to(ROOT).as_posix() for _, t, _ in GROUPS]:
         sys.exit(f"build_shaders: --only {only}: not a generated file (" + ", ".join(t.relative_to(ROOT).as_posix() for _, t, _ in GROUPS) + ")")

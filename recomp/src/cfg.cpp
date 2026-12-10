@@ -81,6 +81,8 @@ Cfg::Cfg(const Dol& dol) : dol_(dol) {
         decoded_.reserve((text_hi_ - text_lo_) / 4);
         for (uint32_t a = text_lo_; a < text_hi_; a += 4)
             decoded_.push_back(dol.text_section_at(a) ? ppc::decode(dol.u32(a)) : Insn{});
+        for (const auto& [at, target] : dol.far_branches)
+            if (at >= text_lo_ && at < text_hi_) decoded_[(at - text_lo_) / 4].far_target = target;
         targeted_.assign(decoded_.size(), false);
         for (uint32_t a = text_lo_; a < text_hi_; a += 4) {
             const Insn& in = decoded_[(a - text_lo_) / 4];
@@ -638,7 +640,7 @@ Cfg::Explored Cfg::explore(uint32_t start, uint32_t bound) const {
             f.leaders.insert(target);
             return target;
         }
-        if (starts_.contains(target)) f.tails.insert(target);
+        if (starts_.contains(target) || external(target)) f.tails.insert(target);
         else if (clean_boundary(target)) {
             f.tails.insert(target);
             r.new_tails.emplace_back(from, target);
@@ -669,7 +671,7 @@ Cfg::Explored Cfg::explore(uint32_t start, uint32_t bound) const {
                 const bool always = in.op == Op::b || branch_always(in.rd());
                 if (in.lk()) {
                     if (not_calls_.contains(a)) break;  // reads the PC; execution continues
-                    if (in_text(target)) f.calls.insert(target);
+                    if (in_text(target) || external(target)) f.calls.insert(target);
                     else f.escapes.push_back(a);
                     break;
                 }
@@ -793,6 +795,22 @@ bool Cfg::explore_all() {
     }
     for (uint32_t v : imms)
         if (!starts_.contains(v) && clean_boundary(v) && !inside_span(v)) add_start(v, Origin::ImmPtr);
+    // Shared tails (set_shared_tails): Wii Party's modules branch from one function into
+    // another's epilogue, which the two share (the same frame). The epilogue becomes a
+    // function of its own, which the other falls into and the first tail-calls.
+    if (shared_tails_)
+        for (const auto& [start, f] : funcs_) {
+            for (uint32_t from : f.escapes) {
+                const Insn in = insn(from);
+                if (in.op != Op::b && in.op != Op::bc) continue;
+                const uint32_t target = in.branch_target(from);
+                auto it = funcs_.upper_bound(target);
+                if (it == funcs_.begin()) continue;
+                const Function& g = std::prev(it)->second;
+                if (g.start == start || target <= g.start || target >= g.end || !std::ranges::binary_search(g.insns, target)) continue;
+                add_start(target, Origin::TailCall);
+            }
+        }
     return starts_.size() != before;
 }
 
@@ -896,6 +914,7 @@ void Cfg::validate() {
 void Cfg::run() {
     if (text_.empty()) return;
     add_start(dol_.entry, Origin::Entry);
+    for (uint32_t a : entries_) add_start(a, Origin::Entry);
     for (uint32_t a = text_lo_; a < text_hi_; a += 4) {
         const Insn in = decoded_[(a - text_lo_) / 4];
         if ((in.op != Op::b && in.op != Op::bc) || !in.lk()) continue;

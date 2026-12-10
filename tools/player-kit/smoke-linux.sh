@@ -106,7 +106,7 @@ echo "compile, link and run: ok"
 
 # The kit's libraries with empty function tables: the launcher's link, for
 # each game. Started with no folder, the stand-in game stops at once with
-# its usage (exit 2, rp/src/main.cpp), having loaded everything it links.
+# its usage (exit 2, party/src/main.cpp), having loaded everything it links.
 # shellcheck disable=SC2086
 "$zig" c++ $cxxflags $native -c "$here/link_check.cpp" -o link_check.o
 for game in $games; do

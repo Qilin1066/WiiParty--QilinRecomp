@@ -11,7 +11,7 @@ list per program name), the game runs
 headless from a fresh save (or, for scenes marked "needs_save", a copy of
 the saves in --save: a user folder with a profile in it, such as your own
 qilin/<program>; it's only read), driven there by the scene's scripted input, and
-captures one frame as a Dolphin FIFO log (RP_DFF). Both renderers then
+captures one frame as a Dolphin FIFO log (PARTY_DFF). Both renderers then
 draw that log from the same start (an empty EFB, the log's registers and
 memory): ours with `<program> --render-dff`, Dolphin with its FIFO player, each
 at the console's resolution with the console's copy filter, and the two
@@ -82,7 +82,7 @@ def capture(scene, args, out):
             shutil.copyfile(ini, save / ini_name)
     env = dict(os.environ)
     env.update(scene.get("env", {}))
-    env.update({"RP_SAVE_DIR": str(save), "RP_DFF": f"{dff}@{scene['seconds']}"})
+    env.update({"PARTY_SAVE_DIR": str(save), "PARTY_DFF": f"{dff}@{scene['seconds']}"})
     log = open(out / f"{scene['name']}.game.log", "w")
     proc = subprocess.Popen([args.game, "--headless", args.disc], env=env, stdout=log, stderr=subprocess.STDOUT)
     deadline = time.monotonic() + args.timeout
@@ -106,10 +106,10 @@ def render_ours(dff, args, out, name, true_colour):
     ppm = out / f"{name}.ours.ppm"
     ppm.unlink(missing_ok=True)
     env = dict(os.environ)
-    env.pop("RP_TRUE_COLOR", None)
-    env.pop("RP_SCALE", None)
+    env.pop("PARTY_TRUE_COLOR", None)
+    env.pop("PARTY_SCALE", None)
     if true_colour:
-        env["RP_TRUE_COLOR"] = "1"
+        env["PARTY_TRUE_COLOR"] = "1"
     log = open(out / f"{name}.ours.log", "w")
     try:
         code = subprocess.run([args.game, "--render-dff", str(dff), str(ppm), "1"], env=env, stdout=log,

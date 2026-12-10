@@ -3,7 +3,7 @@
 # that everything, the code lifted from the disc included, builds for it
 # (tools/check/arm64_build.sh). Steps that run built programs (lifting the
 # disc, the tests) go through qemu-aarch64 (qemu-user). On a Pi itself, build
-# natively instead (tools/build-rp.sh).
+# natively instead (tools/build-party.sh).
 set(CMAKE_SYSTEM_NAME Linux)
 set(CMAKE_SYSTEM_PROCESSOR aarch64)
 set(CMAKE_C_COMPILER aarch64-linux-gnu-gcc-14)

@@ -1,8 +1,8 @@
 # The Wii's system side: what the runtime answers for the console
 
 The SDK libraries that talk to the console (OS, threads, DVD, NAND, SC, VI,
-WiiConnect24) are replaced by native code in `rp/src`, written once by the
-SDK's function names. Each game's addresses come from `rp/src/sdk_symbols.inc`
+WiiConnect24) are replaced by native code in `party/src`, written once by the
+SDK's function names. Each game's addresses come from `party/src/sdk_symbols.inc`
 (one column per game), which `tools/analysis/sdk_symbols.py` writes:
 
 - Wii Sports from the ogws decompilation's symbol map for this exact main.dol
@@ -36,7 +36,7 @@ the same 0xA7924 bytes in all three), passed to `RFLInitRes`, so RFL never
 opens the console's copy.
 
 One database serves all three games, as on a Wii: `qilin/miis/database/RFL_DB.dat`
-beside the games' data folders (`<RP_SAVE_DIR>/miis` when that is set), copied
+beside the games' data folders (`<PARTY_SAVE_DIR>/miis` when that is set), copied
 into the game's flash at each start (`mii_db.hpp`). The first start makes it
 with eight starter Miis (originals, the same on every install), so nobody has
 to bring Miis; a database left with none gets them back at the next start.

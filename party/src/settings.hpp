@@ -1,0 +1,163 @@
+// The settings file: <exe>.ini (wiiplay.ini, ...) in the game's data folder (host/paths.hpp),
+// as the other Qilin recomps keep theirs: [display], [controls] and
+// [console] sections, written with every key and its comments the first time
+// the game runs. The settings menu (F1 or Esc in the game) changes them and
+// saves them back; the file can be edited by hand too. A preset sets the
+// enhancements' defaults and any key after it overrides one. A line that
+// can't be read stops the program, naming the line, rather than being
+// ignored. Up to v0.17.0 the file was settings.ini: it's read once and
+// replaced.
+//
+// Runtime code: no std::format (macOS 10.15).
+#pragma once
+
+#include <cstdint>
+#include <filesystem>
+#include <string>
+#include <vector>
+
+#include "qilin/host/audio.hpp"
+#include "qilin/host/picture.hpp"
+
+namespace party {
+
+// What the player can do with a Wii Remote (controls.cpp): its buttons (the
+// cross pad as the player sees it: held sideways, the remote's own is turned
+// a quarter), a Nunchuk's, the strokes made with them (motion.hpp: swings,
+// thrusts, a flick, a shake), the twist and the tilt; holding it sideways, and
+// pointing it back at the middle.
+enum Control : unsigned {
+    kCtlUp, kCtlDown, kCtlLeft, kCtlRight, kCtlOne, kCtlTwo, kCtlA, kCtlPlus, kCtlMinus, kCtlHome,
+    kCtlB, kCtlC, kCtlZ, kCtlStickUp, kCtlStickDown, kCtlStickLeft, kCtlStickRight,
+    kCtlSwingLeft, kCtlSwingRight, kCtlSwingUp, kCtlSwingDown, kCtlThrust, kCtlNunchukThrust, kCtlFlick, kCtlShake,
+    kCtlTwistLeft, kCtlTwistRight, kCtlTiltForward, kCtlTiltBack, kCtlSideways, kCtlRecentre,
+    kControlCount
+};
+const char* control_name(Control c);   // as the file names it: "one"
+const char* control_label(Control c);  // as the menu shows it: "1"
+
+// One input that presses a control.
+struct Binding {
+    enum Kind { kPad, kKey, kMouse } kind = kPad;
+    uint32_t pad = 0;  // kPad: a qilin::host::PadButton bit
+    std::string key;   // kKey: the key's name, as SDL names keys ("X", "Space", "Left")
+    bool operator==(const Binding& o) const { return kind == o.kind && pad == o.pad && key == o.key; }
+};
+// As the file writes it ("pad:A", "key:Space", "mouse", "mouse:right"), and
+// as the menu shows it ("Pad A", "Space", "Mouse", "Mouse right"). A mouse
+// binding's `pad` is 0 for its left button, else kPadMouseRight or kPadMouseMiddle.
+std::string binding_text(const Binding& b);
+std::string binding_label(const Binding& b);
+// The pad buttons that can be bound, by the file's names.
+const char* pad_button_name(uint32_t bit);  // null if it isn't one
+// Keys kept for the program: Escape and F1 (the menu), F3 (frame times), F9 (a capture for a report), F11 (full screen).
+bool key_reserved(const std::string& name);
+
+// The HUD where the picture is wider than the console's own shape: at the
+// screen's edges, in the middle (where the console's picture would be), or
+// stretched with the picture.
+enum class Hud : uint8_t { edges, middle, stretched };
+// Where the HUD's corners are: where the game puts them, or moved in from the screen's edges by
+// Settings::hud_inset_x and hud_inset_y (after Simpsons Road Rage's; hud.hpp's set_insets).
+enum class HudPlacement : uint8_t { original, custom };
+// Pictures a second: the game's own 60 (each frame shown as it comes), the
+// display's refresh rate, or as many as the computer draws. Above the game's
+// own they are pictures drawn between its frames (interp.hpp).
+enum class FrameRate : uint8_t { original, display, unlimited };
+
+struct Settings {
+    // [display]
+    std::string preset = "original";  // original, low-end, desktop
+    bool fullscreen = false;          // borderless, at the desktop's mode (F11 or Alt+Enter switch it)
+    std::string monitor;              // the display's name (empty: the main one)
+    // The picture's shape, width:height (from 4:3 to 4:1): wider than the console's
+    // own (16:9, or 4:3 with [console] widescreen off) shows more at the sides in a
+    // 3D scene (enhance.hpp); 0:0 is the console's own; aspect_auto: the screen's.
+    unsigned aspect_w = 0, aspect_h = 0;
+    bool aspect_auto = false;
+    Hud hud = Hud::edges;
+    HudPlacement hud_placement = HudPlacement::original;
+    unsigned hud_inset_x = 0, hud_inset_y = 0;  // custom: percent of the screen's width and height, 0-25
+    qilin::host::Scaling scaling = qilin::host::Scaling::fit;
+    bool smooth = true;               // bilinear; off: nearest pixel
+    bool smaa = false;                // SMAA 1x anti-aliasing
+    bool fsr = false;                 // AMD FSR 1 where the picture is shown larger than it's drawn
+    unsigned sharpness = 80;          // FSR's sharpening, 0-100
+    qilin::host::Look look = qilin::host::Look::plain;
+    unsigned scanlines = 60;          // CRT: the gaps between raster lines, 0-100 (percent dark)
+    unsigned mask = 30;               // CRT: the phosphor stripes, 0-100
+    unsigned scale = 1;               // internal_scale: the EFB at 1-8x the console's 640x528; 0: auto (main.cpp)
+    unsigned anisotropy = 1;          // texture filtering: 1 (the console's), 2, 4, 8 or 16
+    unsigned msaa = 1;                // multisampling, samples a pixel: 1 (off, the console's), 2, 4 or 8
+    int lod_bias = 0;                 // texture_lod_bias in quarters (-8 to 8: -2 to +2), added to each mipmapped texture's own
+    bool true_color = true;           // 24-bit colour; false: the console's 18 bits, dithered (the "original" preset)
+    bool vsync = true;                // at the display's refresh (no tearing); off: the lowest latency
+    bool low_latency = true;          // with vsync: at most one frame waiting for the display
+    FrameRate frame_rate = FrameRate::original;  // above 60: pictures between the game's frames (off by default)
+    std::string gpu;                  // the graphics device's name (empty: the best one)
+    bool performance_overlay = false; // frame rate, 1% and 0.1% lows and frame times in a corner (F3 switches it)
+    bool match_refresh = true;        // fullscreen: a refresh that's a multiple of 60 Hz when the desktop's isn't
+    bool variable_refresh = false;    // a G-Sync/FreeSync/VRR display: no mode switch, no locking to the refresh
+    bool texture_dump = false;        // texture packs: every texture the game draws saved to textures/dump in the data folder
+    bool texture_load = true;         // ... the replacements in textures/load drawn in their place
+    // [controls]
+    std::string controller1, controller2, controller3, controller4;  // device identity; empty: automatic assignment
+    unsigned stick_threshold = 50, trigger_threshold = 50, pointer_deadzone = 25, rumble_strength = 100;
+    unsigned volume = 100;
+    bool mute_unfocused = false;
+    std::string sound_device;  // a playback device by name (Billy Hatcher's); empty: the system's default. From the next start.
+    unsigned sound_latency_ms = qilin::host::AudioOut::kDefaultLatencyMs;  // queued ahead of the device, 10-200 (raised to what it can be kept fed with). From the next start.
+    bool rumble = true;  // the Wii Remote's rumble on the controller
+    // A second player's Wii Remote (Head-to-Head): 0 none, every controller plays the first remote;
+    // 1 the second controller to have a button pressed, the first playing the first remote with the
+    // keyboard and mouse; 2 the first controller, player one on the keyboard and mouse alone.
+    // With 1 or 2, players three and four too: the next controllers to join.
+    unsigned second_player = 0;
+    // A Nunchuk in each Wii Remote: 0 the game's usual (Wii Sports: plugged in for Boxing,
+    // out again after; Resort: yes, for Archery, Cycling, ...; Wii Play: no), 1 always, 2 never.
+    unsigned nunchuk = 0;
+    // A controller with motion sensors moves its Wii Remote (and points with it).
+    bool motion_controls = true;
+    bool speaker = true;  // the Wii Remote speaker's sounds, from the PC's speakers
+    std::vector<Binding> controls[kControlCount];
+    // [console]: what the game reads as the Wii's own settings
+    unsigned language = 1;   // 1 English, 2 German, 3 French, 4 Spanish, 5 Italian (SC's codes; a USA disc has 1, 3 and 4)
+    bool widescreen = true;  // 16:9 rather than 4:3
+    unsigned sound = 1;      // 0 mono, 1 stereo
+};
+
+Settings default_settings();
+// Sets a preset's enhancements (and its name); false for an unknown one.
+bool apply_preset(Settings& s, const std::string& name);
+// The picture as the display takes it.
+qilin::host::Picture picture_of(const Settings& s);
+// The console's own picture shape: 16:9 with [console] widescreen, else 4:3.
+float console_aspect(const Settings& s);
+// The picture's shape to show the game at (width over height), on a screen of
+// shape `screen`: the aspect setting's, never narrower than the console's own
+// nor wider than 4:1.
+float aspect_ratio(const Settings& s, float screen);
+
+// Read settings from text. On a problem: false, with `error` saying what
+// and where ("line 12: ..."). `legacy`: v0.17.0's settings.ini ([video]
+// scale; Escape bound to Home is moved to H, Escape now opening the menu).
+bool parse_settings(const std::string& text, Settings& out, std::string& error, bool legacy = false);
+// The same, past its mistakes: every line that reads is taken, each that
+// doesn't is said in `errors` ("line 12: ...") and left at its default.
+Settings parse_settings_keeping_going(const std::string& text, std::vector<std::string>& errors, bool legacy = false);
+
+// The file's text for the given settings, with comments explaining each part.
+std::string settings_text(const Settings& s);
+
+// <exe>.ini in `folder` (game.hpp): read it, or write the defaults there if it's
+// missing (from v0.17.0's settings.ini, if that's there). A file with
+// mistakes doesn't stop the program: the lines that read are kept, the file
+// as it was is copied to <exe>.ini.bad and written again clean, and what
+// went wrong is added to `problems` (for the player; the log has it all).
+Settings load_settings(const std::filesystem::path& folder, std::vector<std::string>* problems = nullptr);
+// Write it back (through a temporary file, so a failure leaves the old one);
+// false if it can't be written.
+bool save_settings(const std::filesystem::path& folder, const Settings& s);
+std::filesystem::path settings_file(const std::filesystem::path& folder);
+
+}  // namespace party

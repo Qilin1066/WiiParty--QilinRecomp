@@ -66,22 +66,6 @@ std::filesystem::path user_data_base() {
     return {};
 }
 
-// v0.17.0's folder, where it is (without creating it). None on iPadOS,
-// which v0.17.0 never ran on.
-std::filesystem::path old_folder() {
-#if defined(QILIN_IOS)
-    return {};
-#endif
-    char* pref = SDL_GetPrefPath("Qilin", "WiiSports-WiiPlay-QilinComp");  // this creates it, if missing: removed below when empty
-    if (!pref) return {};
-    std::filesystem::path p(reinterpret_cast<const char8_t*>(pref));  // SDL paths are UTF-8
-    SDL_free(pref);
-    // SDL's path ends in a separator: without it, parent_path() is SDL's "Qilin" folder, which
-    // user_folder removes once empty (with it, parent_path() was this folder again, and an empty
-    // "Qilin" stayed behind).
-    if (!p.has_filename()) p = p.parent_path();
-    return p;
-}
 }  // namespace
 
 namespace {
@@ -232,15 +216,16 @@ std::filesystem::path user_folder() {
         std::filesystem::path p;
         std::error_code ec;
 #if defined(_WIN32)
-        if (const wchar_t* env = _wgetenv(L"RP_SAVE_DIR"); env && *env) {
+        if (const wchar_t* env = _wgetenv(L"PARTY_SAVE_DIR"); env && *env) {
 #else
-        if (const char* env = std::getenv("RP_SAVE_DIR"); env && *env) {
+        if (const char* env = std::getenv("PARTY_SAVE_DIR"); env && *env) {
 #endif
             p = env;
         } else {
             const std::filesystem::path base = user_data_base();
             if (base.empty()) die("can't find a folder for saves: no LOCALAPPDATA, HOME or XDG_DATA_HOME");
-            p = move_old_folder(old_folder(), base / "qilin" / g_folder, {"wiisports", "wiiplay", "wiisportsresort"});
+            // (No folder of an earlier release to move: Wii Party's started in qilin/<exe>.)
+            p = base / "qilin" / g_folder;
         }
         std::filesystem::create_directories(p, ec);
         if (ec) die("can't create %s: %s", utf8_path(p).c_str(), ec.message().c_str());

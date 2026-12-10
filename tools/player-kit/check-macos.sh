@@ -123,7 +123,7 @@ file "$scratch/$game"
 lipo -archs "$scratch/$game" | grep -qx "$arch" || fail "$game isn't built for $arch only"
 otool -L "$scratch/$game"
 # Started with no folder it stops at once with its usage (exit 2,
-# rp/src/main.cpp), having loaded every library it links.
+# party/src/main.cpp), having loaded every library it links.
 set +e
 (cd "$scratch" && "./$game") > "$scratch/run.txt" 2>&1
 code=$?

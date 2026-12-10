@@ -48,7 +48,7 @@ From `qilin info`. CodeWarrior's usual layout, as the decomps name it: `.init`, 
 | data8 `.sdata2` | `804BFA20` + 28,608 | `8043CB00` + 20,064 | `806F6080` + 62,336 |
 | BSS (header) | `803CAF00` + 1,030,940 | `8035F980` + 925,868 | `806F3E00` + 928,632 |
 
-Wii Sports and Wii Play both carry a 132,352-byte data4 (`.BINARY` in the decomps: data linked into the executable, such as Wii Sports' static sound archive `rp_Static_sound.brsar`).
+Wii Sports and Wii Play both carry a 132,352-byte data4 (`.BINARY` in the decomps: data linked into the executable, such as Wii Sports' static sound archive `party_Static_sound.brsar`).
 
 ## What's linked in
 

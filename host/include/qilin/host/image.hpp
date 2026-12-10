@@ -1,5 +1,5 @@
 // PNG files of RGBA8 pictures, through SDL's own reader and writer (SDL 3.4): the
-// texture packs' files (rp/src/texture.cpp), as Toy Commander and Billy Hatcher
+// texture packs' files (party/src/texture.cpp), as Toy Commander and Billy Hatcher
 // QilinRecomp read and write them.
 #pragma once
 

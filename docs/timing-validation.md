@@ -15,7 +15,7 @@ uncompressed 16-bit PCM WAV for audio probes. Both videos need matching
 geometry when using the same pixel ROI. A capture at 120 Hz has fps 120; do
 not call it 60 just because the game itself runs at 60 Hz.
 
-The existing scripted `RP_INPUT`, `RP_INPUT2` and pointer scripts
+The existing scripted `PARTY_INPUT`, `PARTY_INPUT2` and pointer scripts
 help reproduce a scene in the port. The reference needs equivalent inputs
 in Dolphin. These scripts schedule by game progress; they do not establish
 which guest sample first observed the input. Reaction **window**
@@ -23,7 +23,7 @@ measurements require controlled input sweeps and outcome annotations, as
 well as matching visual cues. A FIFO picture replay tests rendering, not
 game timing, and must not serve as a timing reference.
 
-An offscreen port capture (`RP_DUMP`, `RP_DUMP_EVERY=1`) now writes
+An offscreen port capture (`PARTY_DUMP`, `PARTY_DUMP_EVERY=1`) now writes
 `frames.csv`, with the VI presentation sequence for each image. Specify this
 as `frame_index` in the manifest. The tool refuses an indexed video with
 missing retraces. Capture on hardware fast enough to retain every frame;

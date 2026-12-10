@@ -2,7 +2,7 @@
 """Find calls from lifted code that would stop the game: into replaced
 functions with no replacement, and into dropped code.
 
-A function in a "replace" range of the library plan runs only if rp/src
+A function in a "replace" range of the library plan runs only if party/src
 provides it (a {0x8xxxxxxx, "name", fn} entry); otherwise the call stops the
 game with an error naming it. This lists every such function that lifted code
 calls directly, with its callers, so they can be written before the game gets
@@ -15,7 +15,7 @@ reported too: such a function needs a replace range in the plan
 (identify_libraries.py's overrides) and a replacement.
 
   qilin cfg <main.dol> --json cfg.json
-  tools/analysis/check_replacements.py cfg.json --game sports|play|resort [--dol main.dol] [--coverage coverage.txt]
+  tools/analysis/check_replacements.py cfg.json --game party [--dol main.dol] [--coverage coverage.txt]
 
 The narrowest plan range holding an address decides it, as in qilin lift.
 With --coverage and --dol, check that every unknown word from `qilin coverage
@@ -41,7 +41,7 @@ def main() -> int:
     ap.add_argument("cfg", help="qilin cfg --json output")
     ap.add_argument("--game", required=True, choices=list(games.GAMES))
     ap.add_argument("--plan", help="the plan (default: the game's, data/<ID>/plan.tsv)")
-    ap.add_argument("--sources", default=str(ROOT / "rp/src"))
+    ap.add_argument("--sources", default=str(ROOT / "party/src"))
     ap.add_argument("--dol", help="main.dol: also check function pointers (addresses built by lifted code, data words)")
     ap.add_argument("--coverage", type=pathlib.Path, help="qilin coverage --list output: check unknown words against the plan")
     ap.add_argument("--internal", action="append",
@@ -77,14 +77,14 @@ def main() -> int:
         provided.update(int(m, 16) for m in re.findall(r"\{0x(8[0-9A-Fa-f]{7})u?,\s*\"", source.read_text()))
     # Replacements by the SDK's name ({"name", fn} in an Hle table), at
     # the game's addresses from sdk_symbols.inc.
-    column = ["sports", "play", "resort"].index(args.game)
+    # (one column: Wii Party's.)
     addresses = {}
-    for name, *cols in re.findall(r'\{"(\w+)",\s*\{(0x[0-9A-Fa-f]+)u?,\s*(0x[0-9A-Fa-f]+)u?,\s*(0x[0-9A-Fa-f]+)u?\}\}',
-                                  (pathlib.Path(args.sources) / "sdk_symbols.inc").read_text()):
-        addresses[name] = int(cols[column], 16)
+    for name, address in re.findall(r'\{"(\w+)",\s*(0x[0-9A-Fa-f]+)u?\}',
+                                    (pathlib.Path(args.sources) / "sdk_symbols.inc").read_text()):
+        addresses[name] = int(address, 16)
     wrong = []
     # mtxtag::replacements takes the native matrix loader's address from the game's description.
-    description = (ROOT / "rp/games" / f"{game['id']}.cpp").read_text(encoding="utf-8")
+    description = (ROOT / "party/games" / f"{game['id']}.cpp").read_text(encoding="utf-8")
     for loader in re.findall(r"\.gx_load_pos_mtx_imm\s*=\s*0x([0-9A-Fa-f]+)", description):
         address = int(loader, 16)
         if address:

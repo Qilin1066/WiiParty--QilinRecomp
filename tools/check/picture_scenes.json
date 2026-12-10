@@ -1,5 +1,5 @@
 {
-  "_comment": "Scenes for tools/check/picture_check.py, a list per game's program: each is captured at `seconds` of game time from a fresh save, with `env` driving the game there (RP_INPUT presses, RP_POINTER moves; see docs/runtime.md). `max_over8` is the largest share of pixels (percent) allowed to be more than 8 of 255 off Dolphin's render of the same frame in any channel, and `max_over48` the largest share more than 48 off. Scenes marked slow are skipped unless --slow is given; scenes marked needs_save start from a copy of --save's saves (a profile), and are skipped without it.",
+  "_comment": "Scenes for tools/check/picture_check.py, a list per game's program: each is captured at `seconds` of game time from a fresh save, with `env` driving the game there (PARTY_INPUT presses, PARTY_POINTER moves; see docs/runtime.md). `max_over8` is the largest share of pixels (percent) allowed to be more than 8 of 255 off Dolphin's render of the same frame in any channel, and `max_over48` the largest share more than 48 off. Scenes marked slow are skipped unless --slow is given; scenes marked needs_save start from a copy of --save's saves (a profile), and are skipped without it.",
   "wiisports": [],
   "wiiplay": [],
   "wiisportsresort": []

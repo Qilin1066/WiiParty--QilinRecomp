@@ -13,13 +13,9 @@ namespace qilin {
 namespace {
 
 constexpr KnownBuild kKnownBuilds[] = {
-    // The USA releases, disc revision 1 of each (Redump: "Wii Sports (USA)
-    // (Rev 1)", "Wii Play (USA) (Rev 1)", "Wii Sports Resort (USA) (Rev 1)").
-    // The titles are what the launcher's game.txt names; docs/dol-analysis.md
-    // has each build's layout.
-    {"dd68fe55d6c3d558ecb5a648457ca050dda9c1f6e403c02626017c729a575354", "RSPE01", 1, "Wii Sports (USA)"},
-    {"ef8a9e3069168ac2f6f664ab5258a320dd4b748ff46d0f6142435801c1d49447", "RHAE01", 1, "Wii Play (USA)"},
-    {"95d273a31ebe1ef50fd1a1b847f75082525db970195126305dc967c119d8890e", "RZTE01", 1, "Wii Sports Resort (USA)"},
+    // Wii Party (USA), disc revision 0 (Redump: "Wii Party (USA)"). The title is what the launcher's
+    // game.txt names; docs/dol-analysis.md has the build's layout.
+    {"f8f46694f942ded88fa6952ca5f93701100d304d63407978d4c700c1bdceab6c", "SUPE01", 0, "Wii Party (USA)"},
 };
 
 constexpr size_t kHeaderSize = 0x100;
@@ -116,6 +112,27 @@ std::expected<Dol, std::string> Dol::parse(std::span<const uint8_t> file) {
     if (!entry || dol.entry % 4) return fail("the entry point " + hex32(dol.entry) + " is not an instruction in a text section");
 
     dol.sha256 = sha256_hex(file);
+    return dol;
+}
+
+std::expected<Dol, std::string> Dol::assemble(uint32_t base, std::vector<uint8_t> image, std::vector<DolSection> sections,
+                                              uint32_t entry) {
+    Dol dol;
+    std::ranges::sort(sections, {}, &DolSection::address);
+    for (size_t i = 0; i < sections.size(); ++i) {
+        const DolSection& s = sections[i];
+        if (s.address < base || uint64_t{s.address} + s.size > uint64_t{base} + image.size())
+            return fail(s.name() + " is outside the image");
+        if (i && s.address < sections[i - 1].end()) return fail(sections[i - 1].name() + " and " + s.name() + " overlap in memory");
+    }
+    dol.sections = std::move(sections);
+    dol.base_ = base;
+    dol.file_size = static_cast<uint32_t>(image.size());
+    dol.image_ = std::move(image);
+    dol.entry = entry;
+    dol.sha256 = sha256_hex(dol.image_);
+    if (entry && (!dol.text_section_at(entry) || entry % 4))
+        return fail("the entry point " + hex32(entry) + " is not an instruction in a text section");
     return dol;
 }
 

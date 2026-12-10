@@ -641,15 +641,12 @@ void test_dol() {
     CHECK(dol->file_size == 0x400);
     CHECK(dol->sha256 == sha256_hex(s.bytes));
     CHECK(known_build(dol->sha256) == nullptr);
-    // The three games, each by its title (the launcher's game.txt matches these), and not Punch-Out!!.
-    for (const auto& [sha, id, title] : {std::tuple{"dd68fe55d6c3d558ecb5a648457ca050dda9c1f6e403c02626017c729a575354", "RSPE01", "Wii Sports (USA)"},
-                                         std::tuple{"ef8a9e3069168ac2f6f664ab5258a320dd4b748ff46d0f6142435801c1d49447", "RHAE01", "Wii Play (USA)"},
-                                         std::tuple{"95d273a31ebe1ef50fd1a1b847f75082525db970195126305dc967c119d8890e", "RZTE01",
-                                                    "Wii Sports Resort (USA)"}}) {
-        const KnownBuild* b = known_build(sha);
-        CHECK(b && b->disc_id == id && b->revision == 1 && b->title == title);
+    // The game, by its title (the launcher's game.txt matches it), and not Punch-Out!!.
+    {
+        const KnownBuild* b = known_build("f8f46694f942ded88fa6952ca5f93701100d304d63407978d4c700c1bdceab6c");
+        CHECK(b && b->disc_id == "SUPE01" && b->revision == 0 && b->title == "Wii Party (USA)");
     }
-    CHECK(known_builds().size() == 3);
+    CHECK(known_builds().size() == 1);
     CHECK(known_build("6ae3388ff644758f030bb28de28f898885dc7c2da76bff082faae9eb60e66137") == nullptr);
     bool threw = false;
     try {
@@ -937,13 +934,13 @@ void test_command_line(const std::filesystem::path& qilin_exe) {
     const fs::path out = disc.dir / u8"identify \u00e9.json";
 
     // The fixture's headers name the supported disc; its main.dol is no known one: exit 3, read through.
-    disc.header("sys/boot.bin", "RHAE01", 0, "Fixture");
-    disc.header("disc/header.bin", "RHAE01", 1, "Fixture");
-    CHECK(run_program(qilin_exe, {"identify", disc.dir, "--json", "--build", "Wii Play (USA)"}, out) == 3);
+    disc.header("sys/boot.bin", "SUPE01", 1, "Fixture");
+    disc.header("disc/header.bin", "SUPE01", 0, "Fixture");
+    CHECK(run_program(qilin_exe, {"identify", disc.dir, "--json", "--build", "Wii Party (USA)"}, out) == 3);
     const std::string json = file_text(out);
-    CHECK(json.find("\"id\": \"RHAE01\"") != std::string::npos);
-    CHECK(json.find("\"version\": \"1\"") != std::string::npos);
-    CHECK(json.find("If your disc is revision 1, extract it again.") != std::string::npos);
+    CHECK(json.find("\"id\": \"SUPE01\"") != std::string::npos);
+    CHECK(json.find("\"version\": \"0\"") != std::string::npos);
+    CHECK(json.find("If your disc is revision 0, extract it again.") != std::string::npos);
     if (failures) std::println(stderr, "  qilin identify said: {}", json);
     // A name that isn't there is told apart (so the case above did find the folder).
     CHECK(run_program(qilin_exe, {"identify", disc.dir / u8"\u4fdd", "--json"}, out) == 2);

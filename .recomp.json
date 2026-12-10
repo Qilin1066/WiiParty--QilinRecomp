@@ -1,15 +1,15 @@
 {
   "$schema": "https://recomp.fyi/schema/v1.json",
-  "game": "Wii Sports",
-  "wikidata": "Q71936",
+  "game": "Wii Party",
+  "wikidata": "Q1131948",
   "system": "Wii",
   "type": "recomp",
   "original": {
     "region": "USA",
-    "revision": "1",
-    "serial": "RSPE01"
+    "revision": "0",
+    "serial": "SUPE01"
   },
-  "project": "WiiSports-WiiPlay--QilinRecomp",
+  "project": "WiiParty--QilinRecomp",
   "status": "in-progress",
   "targets": [
     "Windows",
@@ -25,25 +25,19 @@
   ],
   "links": [
     {
-      "label": "Downloads",
-      "url": "https://github.com/Qilin1066/WiiSports-WiiPlay--QilinRecomp/releases"
+      "label": "Repository",
+      "url": "https://github.com/Qilin1066/WiiParty--QilinRecomp"
     }
   ],
-  "launchers": [
-    {
-      "path": "WiiSports-WiiPlay--QilinRecomp/kit/game.txt",
-      "in": "release",
-      "format": "qilin-game.txt"
-    }
-  ],
+  "launchers": [],
   "help": [
-    "Raspberry Pi testing",
-    "Wii Remote motion and pointer input"
+    "Wii Remote pointer and motion input",
+    "Minigame testing"
   ],
   "tags": [
     "in-progress",
     "wii",
     "shared-runtime"
   ],
-  "notes": "Wii Sports, Wii Play and Wii Sports Resort share one runtime in this repository, each with its own download. The analysis and the runtime are under way; the game does not start yet. The Wii Remote's motion and pointer, and Boxing's Nunchuk, are the inputs to map."
+  "notes": "Wii Party on the QilinRecomp Wii runtime. main.dol and all the game's relocatable modules (scenes and minigames) lift; bringing the boot up is under way: the game does not play yet."
 }

@@ -1,0 +1,58 @@
+# The library plan for Wii Party (USA) (SUPE01 revision 0): which code is lifted,
+# replaced or dropped (docs/code-analysis.md).
+# Written by tools/analysis/identify_libraries.py --game party --plan-out; read by qilin lift --plan.
+# start	end	plan	library
+80004000	800043C4	replace	.init: OS start-up
+800043C4	80004744	lift	.init: EABI runtime (memcpy, __fill_mem, memset)
+80004844	80006678	drop	.init: debugger stub and interrupt vectors
+800070E0	80007228	lift	Game (the game's own code)
+80007230	800402DC	lift	NW4R (NintendoWare for Revolution: ut, ef, math, snd, g3d, lyt)
+800402E0	80076148	lift	Game (the game's own code)
+80076150	80083A24	lift	HBM (HOME Button Menu (homebuttonMiniLib, with its own nw4hbm))
+80083A30	80083B14	lift	NW4R (NintendoWare for Revolution: ut, ef, math, snd, g3d, lyt)
+80083B20	8009A108	lift	HBM (HOME Button Menu (homebuttonMiniLib, with its own nw4hbm))
+8009A110	800A441C	lift	RFL (RVLFaceLibrary (Miis); its database comes through the replaced NAND)
+800A4420	80135120	lift	NW4R (NintendoWare for Revolution: ut, ef, math, snd, g3d, lyt)
+80135120	80135340	replace	RVL/BASE (CPU registers: HID, MMCR ...)
+80135340	8014369C	replace	RVL/OS
+801436A0	80145468	replace	RVL/EXI
+80145470	80146584	replace	RVL/SI
+80146590	8014B08C	replace	RVL/VI
+8014B090	8014CA4C	lift	RVL/MTX
+8014CA50	80155A70	lift	RVL/GX (its command stream is the boundary: the runtime decodes the FIFO)
+80155A70	8015BDDC	replace	RVL/DVD (disc reads from the extracted files)
+8015BDE0	8015E478	replace	RVL/ESP (e-ticket services (IOS))
+8015E480	8015E488	replace	RVL/DVD (disc reads from the extracted files)
+8015E490	8015EA3C	lift	RVL/AI (its DMA and registers are emulated, with the DSP)
+8015EA40	80161DA0	lift	RVL/AX (NW4R's sound player drives it unchanged; the DSP runs its microcode at a high level)
+80161DA0	80168504	lift	RVL/AXFX (reverb, chorus, delay on the CPU)
+80168510	8016A1E0	lift	RVL/MEM (heaps)
+8016A1E0	8016AD28	lift	RVL/DSP (the mailboxes and the task protocol are emulated)
+8016AD30	8016EA08	replace	RVL/NAND (saves and the Mii database on the host)
+8016EA10	8016EA84	replace	RVL/DVD (disc reads from the extracted files)
+8016EA90	80170B54	replace	RVL/SC (console settings)
+80170B54	80170E2C	lift	RVL/WENC (Wii Remote speaker ADPCM encoder, pure code)
+80170E30	8017399C	replace	RVL/NWC24 (WiiConnect24 (IOS): answers as a console with WiiConnect24 off)
+801739A0	80174E48	lift	RVL/ARC (U8 archives)
+80174E50	80175470	replace	RVL/ESP (e-ticket services (IOS))
+80175470	801778FC	replace	RVL/IPC (IOS calls)
+80177900	8017902C	replace	RVL/FS (IOS file system, under NAND)
+80179030	8018FFF8	replace	RVL/WPAD (Wii Remote (with MotionPlus and the Nunchuk))
+80190000	80197C28	lift	RVL/KPAD (Wii Remote processing (pointer, acceleration, MotionPlus) over WPAD's data)
+80197C30	801993AC	replace	RVL/USB (under the Bluetooth stack: unused once WPAD is)
+801993B0	801C6B74	replace	RVL/BTE (Bluetooth stack under WPAD: unused once WPAD is)
+801C6B80	801C6DA0	lift	RVL/TPL (texture files)
+801C6DA0	801C7860	drop	NdevExi2A (development-kit link)
+801C7860	801CA36C	lift	Runtime (EABI runtime: save/restore helpers, C++ support)
+801CA370	801D7F30	lift	MSL (EABI MSL (C library))
+801D7F30	801DCFF8	drop	MetroTRK (debugger stub)
+# Exceptions: narrower ranges that override the library they sit in.
+801370F0	80137454	lift	revolution/os: OSAlloc (heaps) and OSArena (arena bounds), no hardware access
+80197AE0	80197C28	replace	revolution/os: the debug UART (QueueLength, InitializeUART), under OSReport
+80138880	80138900	lift	revolution/os: OSReport (its output through vprintf to WriteUARTN)
+801739A0	80174470	replace	RVL/NWC24 (WiiConnect24 (IOS): answers as a console with WiiConnect24 off)
+801435E0	8014369C	lift	revolution/os: __init_user, __init_cpp and exit (the EABI's constructors and destructors)
+801DB6A0	801DB708	replace	MetroTRK: __TRK_write_console, called by MSL's __write_console
+801DB638	801DB6A0	replace	MetroTRK: __read_console (stdin's read procedure)
+80154D30	80154D80	replace	revolution/gx: GXLoadPosMtxImm, natively with a tag for pictures between frames (mtxtag.cpp)
+801790C0	80179118	lift	revolution/wbc: the Balance Board library's dummy (every call answers 0)

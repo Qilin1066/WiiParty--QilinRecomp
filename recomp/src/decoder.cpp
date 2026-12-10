@@ -419,6 +419,7 @@ uint32_t field_mask(Opnd o) {
 }
 
 uint32_t Insn::branch_target(uint32_t pc) const {
+    if (far_target) return far_target;
     const int32_t disp = op == Op::b ? static_cast<int32_t>((word & 0x03FFFFFCu) << 6) >> 6
                                      : static_cast<int16_t>(word & 0xFFFCu);
     return aa() ? static_cast<uint32_t>(disp) : pc + static_cast<uint32_t>(disp);

@@ -217,7 +217,7 @@ struct Display::Impl {
     std::array<std::string, 4> selected;
     std::vector<std::string> joined;   // in the order each first had a button pressed
     std::map<std::string, std::string> last_paths;  // a controller's key: its SDL path when last opened
-    bool log_input = false;    // RP_INPUT_LOG: every change of the buttons
+    bool log_input = false;    // PARTY_INPUT_LOG: every change of the buttons
     uint32_t logged = 0;
 
     // Every controller is played with: the first SDL lists can be a virtual pad or a wheel's base.
@@ -773,7 +773,7 @@ Display::Display(const Options& options) : impl_(std::make_unique<Impl>()) {
         SDL_SetHint(SDL_HINT_APP_NAME, app_title());  // what the system's sound mixer and the like call it
         use_controller_db(SDL_GetBasePath());
         if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) die("SDL can't start: %s", SDL_GetError());
-        d.log_input = std::getenv("RP_INPUT_LOG") != nullptr;
+        d.log_input = std::getenv("PARTY_INPUT_LOG") != nullptr;
         list_controllers();
         d.open_all_pads();  // those already connected (not only the ones SDL announces later)
         const SDL_DisplayID on = display_named(options.monitor);

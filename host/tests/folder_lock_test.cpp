@@ -24,11 +24,11 @@ int main() {
     std::filesystem::remove_all(dir);
     const std::string value = dir.string();
 #if defined(_WIN32)
-    _putenv_s("RP_SAVE_DIR", value.c_str());
+    _putenv_s("PARTY_SAVE_DIR", value.c_str());
 #else
-    setenv("RP_SAVE_DIR", value.c_str(), 1);
+    setenv("PARTY_SAVE_DIR", value.c_str(), 1);
 #endif
-    check(qilin::host::user_folder() == dir, "the folder is RP_SAVE_DIR's");
+    check(qilin::host::user_folder() == dir, "the folder is PARTY_SAVE_DIR's");
     check(qilin::host::lock_user_folder(0), "the first taker gets the lock");
     check(std::filesystem::exists(dir / "wiiplay.lock"), "the lock is wiiplay.lock in the folder");
     check(!qilin::host::lock_user_folder(0), "a second taker is refused while it's held");

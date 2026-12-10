@@ -90,7 +90,7 @@ struct State {
     GuestMemory memory;
     Program program;
     std::vector<Registered> registered;  // sorted by address
-    bool trace = false;  // RP_TRACE=1: log every call into a replacement
+    bool trace = false;  // PARTY_TRACE=1: log every call into a replacement
     MmioRead mmio_read = nullptr;
     MmioWrite mmio_write = nullptr;
 };
@@ -203,7 +203,7 @@ void init(const Program& program) {
     g = new State;
     g->program = program;
     g_function_table = g->program.functions.data();
-    const char* t = std::getenv("RP_TRACE");
+    const char* t = std::getenv("PARTY_TRACE");
     g->trace = t && *t && *t != '0';
     if (!g->memory.reserve()) fatal(nullptr, "cannot reserve 4 GB of address space for the guest");
     if (!g->memory.commit(kMem1, kMem1Size) || !g->memory.commit(kMem2, kMem2Size) ||
@@ -212,6 +212,8 @@ void init(const Program& program) {
     for (size_t i = 1; i < program.functions.size(); ++i)
         if (program.functions[i - 1].address >= program.functions[i].address) fatal(nullptr, "function table isn't sorted");
 }
+
+bool commit(uint32_t address, uint32_t size) { return g && g->memory.commit(address, size); }
 
 void provide(std::span<const Provided> replacements) {
     const auto& rep = g->program.replaced;
@@ -288,7 +290,7 @@ void set_build(const char* text) { g_build.store(text, std::memory_order_release
 void set_thread_role(const char* role) {
     tl_role = role;
 #if defined(_WIN32)
-    // Also the thread's description, which debuggers and RP_PROFILE's report show
+    // Also the thread's description, which debuggers and PARTY_PROFILE's report show
     // (SetThreadDescription: Windows 10 1607 and newer).
     using SetDescription = HRESULT(WINAPI*)(HANDLE, PCWSTR);
     static const auto set_description =

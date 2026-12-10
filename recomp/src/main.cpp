@@ -1,4 +1,4 @@
-// qilin: the static recompiler for Wii Sports, Wii Play and Wii Sports Resort (Wii).
+// qilin: the static recompiler for Wii Party (Wii), from the family's Wii project.
 //
 //   qilin info    <main.dol> [--json out.json]   SHA-256, supported build, entry point, sections, BSS
 //   qilin insns   <main.dol> [-o out.txt]        every word of the text sections, decoded
@@ -11,6 +11,9 @@
 //   qilin suspects <main.dol>                    functions with problems, for review
 //   qilin lift    <main.dol> -o <dir> [--plan plan.tsv] [--files n] [--leaf-single] [--no-ps-vectors] [--full-sync]
 //                                                the game's code as C++ (--out is -o)
+//   qilin lift-rel <main.dol> --rel <folder> --module <name> -o <dir> [--plan plan.tsv] [--files n]
+//                                                one relocatable module (<folder>/<name>.rel.lz) as C++,
+//                                                lifted at its place in the module space (rel.hpp)
 //   qilin identify <extracted disc folder> --json [--build <title>]
 //                                                what the folder is, for the downloads' launcher: one
 //                                                JSON object on stdout (identify.hpp); exit 0 the
@@ -39,6 +42,7 @@
 #include "dol.hpp"
 #include "identify.hpp"
 #include "lift.hpp"
+#include "rel.hpp"
 #include "sha256.hpp"
 #include "qilin/command_line.hpp"
 #include "qilin/path.hpp"
@@ -68,6 +72,7 @@ int usage() {
                "  qilin coverage <main.dol> [--list]\n"
                "  qilin suspects <main.dol>\n"
                "  qilin lift    <main.dol> -o <dir> [--plan plan.tsv] [--files n] [--leaf-single] [--no-ps-vectors] [--full-sync]\n"
+               "  qilin lift-rel <main.dol> --rel <folder> --module <name> -o <dir> [--plan plan.tsv] [--files n]\n"
                "  qilin identify <extracted disc folder> --json [--build <title>]\n"
                "  qilin --version\n");
     return 2;
@@ -75,7 +80,7 @@ int usage() {
 
 struct Args {
     std::string command, input;
-    std::optional<std::string> out, json, plan;
+    std::optional<std::string> out, json, plan, rel, module;
     uint32_t base = 0, files = 0;
     bool list = false, leaf_single = false, full_sync = false, no_ps_vectors = false;
 };
@@ -105,6 +110,8 @@ Args parse_args(std::span<char*> argv) {
         else if (arg == "--json") a.json = value();
         else if (arg == "--base") a.base = parse_u32(value());
         else if (arg == "--plan") a.plan = value();
+        else if (arg == "--rel") a.rel = value();
+        else if (arg == "--module") a.module = value();
         else if (arg == "--files") a.files = parse_u32(value());
         else if (arg == "--list") a.list = true;
         else if (arg == "--leaf-single") a.leaf_single = true;
@@ -209,6 +216,7 @@ int cmd_profile(const Args& a) {
 int cmd_cfg(const Args& a) {
     const Dol dol = load_dol(a.input);
     Cfg cfg(dol);
+    cfg.set_shared_tails(true);  // (Wii Party's compiler shares epilogues: docs/modules.md)
     cfg.run();
     std::print("{}", cfg.summary());
     if (a.json) {
@@ -221,6 +229,7 @@ int cmd_cfg(const Args& a) {
 int cmd_coverage(const Args& a) {
     const Dol dol = load_dol(a.input);
     Cfg cfg(dol);
+    cfg.set_shared_tails(true);  // (Wii Party's compiler shares epilogues: docs/modules.md)
     cfg.run();
     uint64_t unknown = 0;
     for (const Coverage& c : cfg.coverage()) {
@@ -240,6 +249,7 @@ int cmd_coverage(const Args& a) {
 int cmd_suspects(const Args& a) {
     const Dol dol = load_dol(a.input);
     Cfg cfg(dol);
+    cfg.set_shared_tails(true);  // (Wii Party's compiler shares epilogues: docs/modules.md)
     cfg.run();
     for (const Suspect& s : cfg.suspects()) std::println("{:08X} {}", s.start, s.why);
     std::string rejected;
@@ -298,16 +308,16 @@ const char* native_memory_helper(const Dol& dol, const Function& f) {
     // Match the instructions as well as the address because the fast paths
     // reproduce each routine's exact register effects.
     static constexpr struct {
-        uint32_t addresses[3], size;
+        uint32_t addresses[4], size;
         std::string_view digest;
         const char* helper;
     } routines[] = {
         {{0x80004000u}, 0x50, "2ae30d938e412adf2364d7d2c9768f1b36c4b0bcefaf934345ec62b428b2a046", "try_native_memcpy_2007"},
-        {{0x80004000u}, 0x29C, "4b0937a77677e415129d2bd25a0e7f39d5b343260cdb65575a3044fac5bf9281", "try_native_memcpy_2009"},
-        {{0x80004050u, 0x8000429Cu}, 0xB4, "5c05dd3ef66ec373c547f7d833fbd49a94758ee85bb65eea3509074be3e9c792", "try_native_fill_mem"},
-        {{0x800B1750u, 0x800B1BD4u, 0x800071C0u}, 0x1C, "f58f7c8d679971405aab2dad8962c759a9df2175d01e58db592f9ae361e706db", "try_native_strlen"},
-        {{0x800B4F1Cu, 0x800B5420u, 0x8000AB14u}, 0x4C, "ab681fe16038d8d49dd2cb6d793333d30bdf07835454dd43af45f03296fe3bcd", "try_native_memcmp"},
-        {{0x800B8ECCu, 0x800B9414u, 0x8000E9CCu}, 0x40, "24e8c9534c8f394b64dc4a77d2b554b37dffe12239c2edb866851283eac57039", "try_native_strncmp"},
+        {{0x80004000u, 0x800043C4u}, 0x29C, "4b0937a77677e415129d2bd25a0e7f39d5b343260cdb65575a3044fac5bf9281", "try_native_memcpy_2009"},
+        {{0x80004050u, 0x8000429Cu, 0x80004660u}, 0xB4, "5c05dd3ef66ec373c547f7d833fbd49a94758ee85bb65eea3509074be3e9c792", "try_native_fill_mem"},
+        {{0x800B1750u, 0x800B1BD4u, 0x800071C0u, 0x801C7860u}, 0x1C, "f58f7c8d679971405aab2dad8962c759a9df2175d01e58db592f9ae361e706db", "try_native_strlen"},
+        {{0x800B4F1Cu, 0x800B5420u, 0x8000AB14u, 0x801CC890u}, 0x4C, "ab681fe16038d8d49dd2cb6d793333d30bdf07835454dd43af45f03296fe3bcd", "try_native_memcmp"},
+        {{0x800B8ECCu, 0x800B9414u, 0x8000E9CCu, 0x801CF62Cu}, 0x40, "24e8c9534c8f394b64dc4a77d2b554b37dffe12239c2edb866851283eac57039", "try_native_strncmp"},
     };
     for (const auto& routine : routines) {
         if (f.end - f.start == routine.size && std::ranges::find(routine.addresses, f.start) != std::end(routine.addresses) &&
@@ -321,6 +331,7 @@ int cmd_lift(const Args& a) {
     if (!a.out) throw Failure{"lift needs -o <directory>"};
     const Dol dol = load_dol(a.input);
     Cfg cfg(dol);
+    cfg.set_shared_tails(true);  // (Wii Party's compiler shares epilogues: docs/modules.md)
     cfg.run();
     const std::vector<PlanRange> plan = a.plan ? load_plan(*a.plan) : std::vector<PlanRange>{};
     auto plan_of = [&](uint32_t start) -> const PlanRange* {
@@ -447,6 +458,185 @@ int cmd_lift(const Args& a) {
     return 0;
 }
 
+// ---- Relocatable modules (rel.hpp) ----
+
+std::vector<uint8_t> read_whole(const std::filesystem::path& path) {
+    std::ifstream f(path, std::ios::binary);
+    if (!f) throw Failure{std::format("cannot read {}", utf8_path(path))};
+    return std::vector<uint8_t>(std::istreambuf_iterator<char>(f), {});
+}
+
+// A disc's modules: each <name>.rel.lz (or <name>.rel) in the folder, by name.
+std::map<std::string, std::filesystem::path> module_files(const std::string& folder) {
+    std::map<std::string, std::filesystem::path> out;
+    std::error_code ec;
+    for (const auto& e : std::filesystem::directory_iterator(native_path(folder), ec)) {
+        std::string name = utf8_path(e.path().filename());
+        if (name.ends_with(".rel.lz")) name.resize(name.size() - 7);
+        else if (name.ends_with(".rel")) name.resize(name.size() - 4);
+        else continue;
+        out[name] = e.path();
+    }
+    if (ec) throw Failure{std::format("cannot read the folder {}", folder)};
+    if (out.empty()) throw Failure{std::format("{} has no .rel.lz or .rel files", folder)};
+    return out;
+}
+
+// A module's file, decompressed if it's compressed; `limit`: its first bytes only.
+std::vector<uint8_t> module_bytes(const std::filesystem::path& path, uint32_t limit = 0xFFFFFFFFu) {
+    std::vector<uint8_t> raw = read_whole(path);
+    if (!utf8_path(path).ends_with(".lz")) {
+        if (raw.size() > limit) raw.resize(limit);
+        return raw;
+    }
+    auto out = lz11_decompress(raw, limit);
+    if (!out) throw Failure{std::format("{}: {}", utf8_path(path), out.error())};
+    return std::move(*out);
+}
+
+ModuleHead module_head(const std::filesystem::path& path) {
+    ModuleHead m;
+    std::vector<uint8_t> raw = read_whole(path);
+    const bool lz = utf8_path(path).ends_with(".lz");
+    m.size = lz ? lz11_size(raw) : static_cast<uint32_t>(raw.size());
+    auto first = [&](uint32_t n) {
+        if (!lz) return std::vector<uint8_t>(raw.begin(), raw.begin() + std::min<size_t>(n, raw.size()));
+        auto out = lz11_decompress(raw, n);
+        if (!out) throw Failure{std::format("{}: {}", utf8_path(path), out.error())};
+        return std::move(*out);
+    };
+    m.head = first(0x4C);
+    m.head = first(rel_head_size(m.head));
+    return m;
+}
+
+int cmd_lift_rel(const Args& a) {
+    if (!a.out || !a.rel || !a.module) throw Failure{"lift-rel needs --rel <folder>, --module <name> and -o <directory>"};
+    const auto files = module_files(*a.rel);
+    const auto mine = files.find(*a.module);
+    if (mine == files.end()) throw Failure{std::format("{} has no module {}", *a.rel, *a.module)};
+    std::vector<ModuleHead> heads;
+    for (const auto& [name, path] : files) heads.push_back(module_head(path));
+    auto layout = Layout::make(heads);
+    if (!layout) throw Failure{std::format("{}: {}", *a.rel, layout.error())};
+    const std::vector<uint8_t> file = module_bytes(mine->second);
+    const auto header = rel_header(file);
+    if (!header) throw Failure{std::format("{}: {}", *a.module, header.error())};
+    // Two files with one ID are one module: they must be the same file.
+    for (const auto& [name, path] : files)
+        if (name != *a.module && module_head(path).head == heads[static_cast<size_t>(std::distance(files.begin(), mine))].head &&
+            module_bytes(path) != file)
+            throw Failure{std::format("{} and {} have module ID {} but differ", name, *a.module, header->id)};
+    const ModulePlace* place = layout->find(header->id);
+    if (!place) throw Failure{"the layout has no place for the module"};
+    auto linked = link_module(file, *place, *layout);
+    if (!linked) throw Failure{std::format("{}: {}", *a.module, linked.error())};
+
+    // The module as an image from its place to its BSS's end, its sections at their addresses.
+    std::vector<uint8_t> image = std::move(linked->image);
+    image.resize(place->bss + place->bss_size - place->address, 0);
+    std::vector<DolSection> sections;
+    for (uint32_t i = 0; i < header->section_count; ++i) {
+        const uint32_t d = read_be32(file.data() + header->section_table + 8 * i);
+        const uint32_t size = read_be32(file.data() + header->section_table + 8 * i + 4);
+        if (!size) continue;
+        sections.push_back({(d & 1u) != 0, i, d & ~3u, place->sections[i], size});
+    }
+    auto module = Dol::assemble(place->address, std::move(image), std::move(sections), linked->entries[0]);
+    if (!module) throw Failure{std::format("{}: {}", *a.module, module.error())};
+    for (const auto& [at, target] : linked->far_branches) module->far_branches[at] = target;
+
+    // main.dol, whose functions the module calls.
+    const Dol dol = load_dol(a.input);
+    Cfg main_cfg(dol);
+    main_cfg.set_shared_tails(true);  // as qilin lift's
+    main_cfg.run();
+    const std::vector<PlanRange> plan = a.plan ? load_plan(*a.plan) : std::vector<PlanRange>{};
+    auto lifted_in_main = [&](uint32_t start) {
+        const PlanRange* best = nullptr;
+        for (const PlanRange& r : plan)
+            if (start >= r.start && start < r.end && (!best || r.end - r.start < best->end - best->start)) best = &r;
+        return !a.plan || (best && best->plan == "lift");
+    };
+    Cfg cfg(*module);
+    cfg.set_external([&main_cfg](uint32_t target) { return main_cfg.functions().contains(target); });
+    for (uint32_t e : {linked->entries[1], linked->entries[2]})
+        if (e) cfg.add_entry(e);
+    cfg.set_shared_tails(true);
+    cfg.run();
+
+    std::map<uint32_t, CallSummary> summaries;
+    if (!a.full_sync) {
+        for (const auto& [start, f] : main_cfg.functions())
+            if (lifted_in_main(start)) summaries[start] = summarize(lift_input(main_cfg, f));
+        for (const auto& [start, f] : cfg.functions()) summaries[start] = summarize(lift_input(cfg, f));
+    }
+    const std::map<uint32_t, RegSet> effects = close_over_calls(summaries);
+    const auto callee_regs = [&effects](uint32_t callee) {
+        const auto it = effects.find(callee);
+        return it == effects.end() ? nullptr : &it->second;
+    };
+
+    const std::filesystem::path dir = native_path(*a.out);
+    std::filesystem::create_directories(dir);
+    auto write = [&](const std::string& name, const std::string& text) {
+        {
+            std::ifstream old(dir / name, std::ios::binary);
+            if (old && std::string(std::istreambuf_iterator<char>(old), {}) == text) return;
+        }
+        std::ofstream f(dir / name, std::ios::binary);
+        if (!(f << text)) throw Failure{std::format("cannot write {}", utf8_path(dir / name))};
+    };
+    const std::string& name = *a.module;
+    std::string decls = std::format(
+        "// Generated by qilin lift-rel from the game's {}.rel: do not edit, do not commit.\n"
+        "// Module {} at {:08X} ({} bytes), BSS at {:08X} ({} bytes).\n"
+        "#pragma once\n#include \"functions.hpp\"  // main.dol's\n\nnamespace qilin::gen {{\n",
+        name, header->id, place->address, place->size, place->bss, place->bss_size);
+    std::string table = std::format("// Generated by qilin lift-rel: the module's functions, by address.\n#include \"module.hpp\"\n\n"
+                                    "namespace qilin::gen {{\nnamespace {{\nconst ::qilin::rt::FunctionEntry kModuleFunctions[] = {{\n");
+    const size_t total = cfg.functions().size();
+    const size_t files_wanted = a.files ? a.files : 1;
+    const size_t chunk_size = (total + files_wanted - 1) / files_wanted;
+    std::string chunk, unlifted;
+    size_t n = 0, written = 0, lifted = 0, stubs = 0;
+    auto flush = [&] {
+        write(std::format("lifted_{:03}.cpp", written++),
+              "// Generated by qilin lift-rel: do not edit, do not commit.\n#include \"module.hpp\"\n\n"
+              "namespace qilin::gen {\nusing namespace ::qilin::rt;\n\n" + chunk + "}  // namespace qilin::gen\n");
+        chunk.clear();
+    };
+    for (const auto& [start, f] : cfg.functions()) {
+        decls += std::format("void {}(::qilin::rt::Cpu& c);\n", fn_name(start));
+        table += std::format("    {{0x{:08X}u, {}}},\n", start, fn_name(start));
+        LiftInput input = lift_input(cfg, f);
+        input.paired_vectors = !a.no_ps_vectors;
+        input.callee_regs = callee_regs;
+        const Lifted l = lift(input);
+        if (l.ok) {
+            chunk += l.code + "\n";
+            ++lifted;
+        } else {
+            chunk += std::format("void {}(Cpu& c) {{ c.hooks->trap(c, 0x{:08X}u, \"not lifted: {} at {:08X}\"); }}\n\n",
+                                 fn_name(start), start, l.why, l.why_at);
+            unlifted += std::format("{:08X} {} at {:08X}\n", start, l.why, l.why_at);
+            ++stubs;
+        }
+        if (++n % chunk_size == 0) flush();
+    }
+    while (written < files_wanted) flush();
+    decls += "}  // namespace qilin::gen\n";
+    table += std::format("}};\n}}  // namespace\nextern const ::qilin::rt::ModuleEntry kModule_{} = {{{}u, \"{}\", \"{}\", kModuleFunctions, {}u}};\n"
+                         "}}  // namespace qilin::gen\n",
+                         name, header->id, name, sha256_hex(file), n);
+    write("module.hpp", decls);
+    write("table.cpp", table);
+    write("unlifted.txt", unlifted);
+    std::println("{}: module {} at {:08X}, {} functions: {} lifted, {} stubs; {} files", name, header->id, place->address, n, lifted,
+                 stubs, written + 2);
+    return 0;
+}
+
 // The launcher's contract (identify.hpp): JSON whatever happens, and only
 // exit codes 0, 3 and 2.
 int cmd_identify(int argc, char** argv) {
@@ -502,6 +692,7 @@ int main(int argc, char** argv) {
         if (a.command == "coverage") return cmd_coverage(a);
         if (a.command == "suspects") return cmd_suspects(a);
         if (a.command == "lift") return cmd_lift(a);
+        if (a.command == "lift-rel") return cmd_lift_rel(a);
         return usage();
     } catch (const Failure& f) {
         std::println(stderr, "qilin: {}", f.message);

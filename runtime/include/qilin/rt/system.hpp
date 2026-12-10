@@ -35,6 +35,15 @@ struct Program {
     std::span<const FunctionEntry> functions;  // sorted by address
     std::span<const ReplacedEntry> replaced;   // sorted by address
 };
+// One relocatable module lifted at its place in the module space (qilin lift-rel,
+// recomp/src/rel.hpp): its functions, and what it was lifted from.
+struct ModuleEntry {
+    uint32_t id;
+    const char* name;            // "mg100", from files/rel/mg100.rel.lz
+    const char* sha256;          // of the module's file, decompressed
+    const FunctionEntry* functions;  // sorted by address
+    unsigned function_count;
+};
 
 // A native replacement for a guest function: arguments in r3-r10 and f1-f8,
 // results in r3 (r4) or f1, as the PowerPC EABI passes them.
@@ -49,6 +58,9 @@ struct Provided {
 // MEM2 (0x90000000, 64 MB) and the locked cache (0xE0000000, 16 KB, reached
 // through the hooks like the uncached mirrors). Fails loudly.
 void init(const Program& program);
+
+// Back more of the guest address space with memory (the module space): false if it can't be.
+bool commit(uint32_t address, uint32_t size);
 
 // Register replacements. Each address must be one the program replaces or
 // drops: registering a lifted function is a mistake and stops the runtime.

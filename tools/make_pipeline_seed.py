@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Make rp/src/pipeline_seed.inc from pipelines.keys files.
+"""Make party/src/pipeline_seed.inc from pipelines.keys files.
 
 The renderer remembers every pipeline the game used in pipelines.keys (beside
 the settings) and compiles them all as the game starts. The seed is the same

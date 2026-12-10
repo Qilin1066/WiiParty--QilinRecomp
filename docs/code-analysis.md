@@ -1,6 +1,6 @@
 # Code analysis: libraries and the lifted/replaced boundary
 
-Which library every function of the three games belongs to, and whether it is lifted (recompiled with the game), replaced (native at the library's API, `rp/src`) or dropped (never runs). The plans are `data/RSPE01/plan.tsv` (Wii Sports), `data/RHAE01/plan.tsv` (Wii Play) and `data/RZTE01/plan.tsv` (Wii Sports Resort), read by `qilin lift --plan`; the narrowest range holding a function decides it.
+Which library every function of the three games belongs to, and whether it is lifted (recompiled with the game), replaced (native at the library's API, `party/src`) or dropped (never runs). The plans are `data/RSPE01/plan.tsv` (Wii Sports), `data/RHAE01/plan.tsv` (Wii Play) and `data/RZTE01/plan.tsv` (Wii Sports Resort), read by `qilin lift --plan`; the narrowest range holding a function decides it.
 
 ## How the libraries are found
 
@@ -164,4 +164,4 @@ The libraries these games have that Punch-Out!! (the base this runtime was seede
 
 ## The runtime's replacements in these games
 
-`tools/analysis/replacement_map.py --game … --symbols … --cfg … --dol … --base-dol <Punch-Out!! main.dol> --base-cfg …` lists, for each replacement `rp/src` registers (by Punch-Out!!'s address), the function of the same name in the game (or the same code), and whether the game's code is the same as Punch-Out!!'s (`same`: the same instructions with addresses masked; `layout`: the same instructions with other memory offsets; `differs`); then the replaced functions the game's lifted code calls that no entry covers. The output is derived from the games and stays out of git.
+`tools/analysis/replacement_map.py --game … --symbols … --cfg … --dol … --base-dol <Punch-Out!! main.dol> --base-cfg …` lists, for each replacement `party/src` registers (by Punch-Out!!'s address), the function of the same name in the game (or the same code), and whether the game's code is the same as Punch-Out!!'s (`same`: the same instructions with addresses masked; `layout`: the same instructions with other memory offsets; `differs`); then the replaced functions the game's lifted code calls that no entry covers. The output is derived from the games and stays out of git.

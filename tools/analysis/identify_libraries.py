@@ -67,7 +67,7 @@ SIZE_DECOMPS = [os.path.join(ROOT, "third_party", "rhf", "SOME01"),
                 os.path.join(ROOT, "third_party", "rhae", "RHAE01_01")]
 
 # What each library is and what happens to it. lift: recompiled with the game; replace: native at its
-# API (rp/src); drop: never runs. docs/code-analysis.md gives the reasons at length.
+# API (party/src); drop: never runs. docs/code-analysis.md gives the reasons at length.
 LIBS = {
     ".init: OS start-up": ("replace", "the runtime starts the game"),
     ".init: EABI runtime (memcpy, __fill_mem, memset)": ("lift", ""),
@@ -160,22 +160,34 @@ EXCEPTIONS = [
     # Code with no hardware access whose exact behaviour matters more than a native version: the
     # heap allocator decides the game's memory layout.
     ("DLInsert", "OSAllocFromMEM1ArenaLo", "lift",
-     "revolution/os: OSAlloc (heaps) and OSArena (arena bounds), no hardware access"),
+     "revolution/os: OSAlloc (heaps) and OSArena (arena bounds), no hardware access", ("sports", "play", "resort")),
+    # Wii Party's December 2009 OS has a MEM2 twin after it.
+    ("DLInsert", "OSAllocFromMEM2ArenaLo", "lift",
+     "revolution/os: OSAlloc (heaps) and OSArena (arena bounds), no hardware access", ("party",)),
+    # Wii Party links the OS's debug UART after KPAD, where its plan would lift it: OSReport's
+    # output, native (os.cpp).
+    ("QueueLength", "InitializeUART", "replace", "revolution/os: the debug UART (QueueLength, InitializeUART), under OSReport",
+     ("party",)),
+    # Wii Party's OSReport is called by the game itself: lifted, its output reaches WriteUARTN (native).
+    ("OSReport", "OSReport", "lift", "revolution/os: OSReport (its output through vprintf to WriteUARTN)", ("party",)),
+    # The last of WiiConnect24's code sits where the plan's library boundary puts ARC's start.
+    ("NWC24_801739A0", "NWC24_80174090", "replace",
+     "RVL/NWC24 (WiiConnect24 (IOS): answers as a console with WiiConnect24 off)", ("party",)),
     ("__init_user", "exit", "lift", "revolution/os: __init_user, __init_cpp and exit (the EABI's constructors and destructors)"),
     # MSL's console output goes to the debugger too, after the UART: that one MetroTRK function is
     # reached in normal running, so it's replaced (by nothing); stdin's read procedure likewise.
     ("__TRK_write_console", "__TRK_write_console", "replace", "MetroTRK: __TRK_write_console, called by MSL's __write_console"),
     ("__read_console", "__read_console", "replace", "MetroTRK: __read_console (stdin's read procedure)"),
     # GX is lifted whole but for its position-matrix loader: native, writing the same bytes, so the
-    # recorder knows who loaded each matrix (pictures between frames, rp/src/mtxtag.cpp).
+    # recorder knows who loaded each matrix (pictures between frames, party/src/mtxtag.cpp).
     ("GXLoadPosMtxImm", "GXLoadPosMtxImm", "replace",
      "revolution/gx: GXLoadPosMtxImm, natively with a tag for pictures between frames (mtxtag.cpp)"),
     ("NETGetUniversalCalendar", "NETGetUniversalCalendar", "replace",
      "RVL/NET: NETGetUniversalCalendar uses the local calendar while offline", ("sports", "play")),
-    # Wii Sports Resort links the Balance Board library's dummy (each function `li r3,0; blr`: no
+    # Wii Sports Resort and Wii Party link the Balance Board library's dummy (each function `li r3,0; blr`: no
     # board) just after WPAD's first functions, as Punch-Out!! linked the real one: pure code, lifted.
     ("WBCSetupCalibration", "WBCGetTGCWeight", "lift", "revolution/wbc: the Balance Board library's dummy (every call answers 0)",
-     ("resort",)),
+     ("resort", "party")),
 ]
 
 PRIVILEGED = {"rfi", "mfmsr", "mtmsr", "mtsr", "mtsrin", "mfsr", "mfsrin", "tlbie", "tlbsync", "dcbi"}
@@ -603,14 +615,30 @@ def analyse(qilin, dol_path, game, refs=()):
             if lib in LIBS and labels[i] != lib:
                 print(f"CHECK: {funcs[i][0]:08X} loads {lib}'s banner but the decomp puts it in {labels[i]}")
 
+    # A game whose evidence names libraries it doesn't link (Wii Party's own engine, by NDcube,
+    # looks like RP and EGG by size and RTTI): those labels are the game's.
+    for i, lib in enumerate(labels):
+        if lib in g.get("not_linked", ()):
+            labels[i] = GAME
+    # Names the code evidence gets wrong in a game (two functions with the same code).
+    for i, (s, e) in enumerate(funcs):
+        if s in g.get("names", {}):
+            names[i] = g["names"][s]
+
     # .init: the debugger stub's code, its name string and its interrupt vectors (each ends in
     # rfi), then the start-up code; and anywhere in it (at its very start in these games) the
     # EABI runtime's memcpy (a byte copy, forwards or backwards), __fill_mem and memset (0xB4 and
     # 0x30 bytes, in a row), which lifted code calls.
     vectors_end = max((e for s, e in funcs[:first_text]
                        if any(insns.get(a, (0, ""))[1] == "rfi" for a in range(s, e, 4))), default=0)
+    # (Wii Party's .init has the start-up code first, then the stub and the vectors: its
+    # description gives the start-up's range.)
+    startup = g.get("init_startup")
     for i in range(first_text):
-        labels[i] = ".init: debugger stub and interrupt vectors" if funcs[i][0] < vectors_end else ".init: OS start-up"
+        if startup:
+            labels[i] = ".init: OS start-up" if startup[0] <= funcs[i][0] < startup[1] else ".init: debugger stub and interrupt vectors"
+        else:
+            labels[i] = ".init: debugger stub and interrupt vectors" if funcs[i][0] < vectors_end else ".init: OS start-up"
     runtime = ".init: EABI runtime (memcpy, __fill_mem, memset)"
     for i in range(1, first_text - 1):
         if funcs[i][1] - funcs[i][0] == 0xB4 and funcs[i + 1][1] - funcs[i + 1][0] == 0x30:
