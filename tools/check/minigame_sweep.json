@@ -1,0 +1,449 @@
+{
+ "_about": "Free Play's minigames by where their tiles are: type (4p, 13 = 1 vs 3, 11 = 1 vs 1, pair), page of the list, row and column. module: the module the tile links (files/rel/<module>.rel.lz). mii: where the 'Point at your Mii, then press A' icon is, for the minigames that ask. extra: more buttons after the scene's. expect 'plays': the minigame runs but needs a player to end (mg112 takes turns with the player). Measured 2026-12-10: every 4 Player minigame (35), the five 1 vs 3, ten of eleven 1 vs 1 and the first five Pair tiles ran to their results; Pair's other tiles (and the party modes' minigames, mg445, mg446, mg5xx) are not in the list yet.",
+ "tiles": [
+  {
+   "type": "4p",
+   "page": 0,
+   "row": 0,
+   "col": 0,
+   "module": "mg400"
+  },
+  {
+   "type": "4p",
+   "page": 0,
+   "row": 0,
+   "col": 1,
+   "module": "mg404"
+  },
+  {
+   "type": "4p",
+   "page": 0,
+   "row": 0,
+   "col": 2,
+   "module": "mg402"
+  },
+  {
+   "type": "4p",
+   "page": 0,
+   "row": 0,
+   "col": 3,
+   "module": "mg406"
+  },
+  {
+   "type": "4p",
+   "page": 0,
+   "row": 1,
+   "col": 0,
+   "module": "mg215",
+   "mii": [
+    0,
+    0.056
+   ]
+  },
+  {
+   "type": "4p",
+   "page": 0,
+   "row": 1,
+   "col": 1,
+   "module": "mg405"
+  },
+  {
+   "type": "4p",
+   "page": 0,
+   "row": 1,
+   "col": 2,
+   "module": "mg423",
+   "mii": [
+    0,
+    0.056
+   ]
+  },
+  {
+   "type": "4p",
+   "page": 0,
+   "row": 1,
+   "col": 3,
+   "module": "mg407"
+  },
+  {
+   "type": "4p",
+   "page": 0,
+   "row": 2,
+   "col": 0,
+   "module": "mg430"
+  },
+  {
+   "type": "4p",
+   "page": 0,
+   "row": 2,
+   "col": 1,
+   "module": "mg110"
+  },
+  {
+   "type": "4p",
+   "page": 0,
+   "row": 2,
+   "col": 2,
+   "module": "mg401"
+  },
+  {
+   "type": "4p",
+   "page": 0,
+   "row": 2,
+   "col": 3,
+   "module": "mg437"
+  },
+  {
+   "type": "4p",
+   "page": 1,
+   "row": 0,
+   "col": 0,
+   "module": "mg440"
+  },
+  {
+   "type": "4p",
+   "page": 1,
+   "row": 0,
+   "col": 1,
+   "module": "mg424",
+   "mii": [
+    0,
+    0.056
+   ]
+  },
+  {
+   "type": "4p",
+   "page": 1,
+   "row": 0,
+   "col": 2,
+   "module": "mg420"
+  },
+  {
+   "type": "4p",
+   "page": 1,
+   "row": 0,
+   "col": 3,
+   "module": "mg414"
+  },
+  {
+   "type": "4p",
+   "page": 1,
+   "row": 1,
+   "col": 0,
+   "module": "mg416"
+  },
+  {
+   "type": "4p",
+   "page": 1,
+   "row": 1,
+   "col": 1,
+   "module": "mg426"
+  },
+  {
+   "type": "4p",
+   "page": 1,
+   "row": 1,
+   "col": 2,
+   "module": "mg415"
+  },
+  {
+   "type": "4p",
+   "page": 1,
+   "row": 1,
+   "col": 3,
+   "module": "mg422"
+  },
+  {
+   "type": "4p",
+   "page": 1,
+   "row": 2,
+   "col": 0,
+   "module": "mg436"
+  },
+  {
+   "type": "4p",
+   "page": 1,
+   "row": 2,
+   "col": 1,
+   "module": "mg421"
+  },
+  {
+   "type": "4p",
+   "page": 1,
+   "row": 2,
+   "col": 2,
+   "module": "mg410",
+   "mii": [
+    -0.375,
+    0.5
+   ]
+  },
+  {
+   "type": "4p",
+   "page": 1,
+   "row": 2,
+   "col": 3,
+   "module": "mg103"
+  },
+  {
+   "type": "4p",
+   "page": 2,
+   "row": 0,
+   "col": 0,
+   "module": "mg433"
+  },
+  {
+   "type": "4p",
+   "page": 2,
+   "row": 0,
+   "col": 1,
+   "module": "mg428"
+  },
+  {
+   "type": "4p",
+   "page": 2,
+   "row": 0,
+   "col": 2,
+   "module": "mg427"
+  },
+  {
+   "type": "4p",
+   "page": 2,
+   "row": 0,
+   "col": 3,
+   "module": "mg431"
+  },
+  {
+   "type": "4p",
+   "page": 2,
+   "row": 1,
+   "col": 0,
+   "module": "mg432"
+  },
+  {
+   "type": "4p",
+   "page": 2,
+   "row": 1,
+   "col": 1,
+   "module": "mg438"
+  },
+  {
+   "type": "4p",
+   "page": 2,
+   "row": 1,
+   "col": 2,
+   "module": "mg434"
+  },
+  {
+   "type": "4p",
+   "page": 2,
+   "row": 1,
+   "col": 3,
+   "module": "mg419"
+  },
+  {
+   "type": "4p",
+   "page": 2,
+   "row": 2,
+   "col": 0,
+   "module": "mg441"
+  },
+  {
+   "type": "4p",
+   "page": 2,
+   "row": 2,
+   "col": 1,
+   "module": "mg412"
+  },
+  {
+   "type": "4p",
+   "page": 2,
+   "row": 2,
+   "col": 2,
+   "module": "mg439"
+  },
+  {
+   "type": "13",
+   "page": 0,
+   "row": 0,
+   "col": 0,
+   "module": "mg302"
+  },
+  {
+   "type": "13",
+   "page": 0,
+   "row": 0,
+   "col": 1,
+   "module": "mg301"
+  },
+  {
+   "type": "13",
+   "page": 0,
+   "row": 0,
+   "col": 2,
+   "module": "mg300"
+  },
+  {
+   "type": "13",
+   "page": 0,
+   "row": 0,
+   "col": 3,
+   "module": "mg303"
+  },
+  {
+   "type": "13",
+   "page": 0,
+   "row": 1,
+   "col": 0,
+   "module": "mg304",
+   "mii": [
+    0,
+    0.056
+   ]
+  },
+  {
+   "type": "11",
+   "page": 0,
+   "row": 0,
+   "col": 0,
+   "module": "mg100"
+  },
+  {
+   "type": "11",
+   "page": 0,
+   "row": 0,
+   "col": 1,
+   "module": "mg101"
+  },
+  {
+   "type": "11",
+   "page": 0,
+   "row": 0,
+   "col": 2,
+   "module": "mg102"
+  },
+  {
+   "type": "11",
+   "page": 0,
+   "row": 0,
+   "col": 3,
+   "module": "mg108",
+   "extra": [
+    "A@334",
+    "A@337",
+    "A@340",
+    "A@343",
+    "A@346",
+    "A@349",
+    "A@352",
+    "A@355",
+    "A@358",
+    "A@361",
+    "A@364",
+    "A@367",
+    "A@370"
+   ]
+  },
+  {
+   "type": "11",
+   "page": 0,
+   "row": 1,
+   "col": 0,
+   "module": "mg106",
+   "mii": [
+    0,
+    0.056
+   ]
+  },
+  {
+   "type": "11",
+   "page": 0,
+   "row": 1,
+   "col": 1,
+   "module": "mg107"
+  },
+  {
+   "type": "11",
+   "page": 0,
+   "row": 1,
+   "col": 2,
+   "module": "mg111",
+   "mii": [
+    0,
+    0.056
+   ]
+  },
+  {
+   "type": "11",
+   "page": 0,
+   "row": 1,
+   "col": 3,
+   "module": "mg109"
+  },
+  {
+   "type": "11",
+   "page": 0,
+   "row": 2,
+   "col": 0,
+   "module": "mg110"
+  },
+  {
+   "type": "11",
+   "page": 0,
+   "row": 2,
+   "col": 1,
+   "module": "mg104"
+  },
+  {
+   "type": "11",
+   "page": 0,
+   "row": 2,
+   "col": 2,
+   "module": "mg112",
+   "expect": "plays"
+  },
+  {
+   "type": "pair",
+   "page": 0,
+   "row": 0,
+   "col": 0,
+   "module": "mg202"
+  },
+  {
+   "type": "pair",
+   "page": 0,
+   "row": 0,
+   "col": 1,
+   "module": "mg203",
+   "mii": [
+    0,
+    0.056
+   ]
+  },
+  {
+   "type": "pair",
+   "page": 0,
+   "row": 0,
+   "col": 2,
+   "module": "mg208"
+  },
+  {
+   "type": "pair",
+   "page": 0,
+   "row": 0,
+   "col": 3,
+   "module": "mg204",
+   "mii": [
+    0,
+    0.056
+   ]
+  },
+  {
+   "type": "pair",
+   "page": 0,
+   "row": 1,
+   "col": 0,
+   "module": "mg205"
+  }
+ ]
+}
