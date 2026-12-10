@@ -28,6 +28,7 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <mutex>
 #include <span>
 #include <thread>
 #include <string>
@@ -219,6 +220,12 @@ static void start_watchdog() {
                 frames = f, game_still = 0;
             } else if (++game_still == 10) {
                 rt::log("watchdog: the game has drawn no new frame for 10 s (stuck, or a long load)");
+                if (party::replay())
+                    for (int i = 0; i < 3; ++i) {  // (PARTY_REPLAY: whether its clock moves, and where the game is)
+                        rt::log("watchdog: guest clock %.6f s, %s", double(party::replay_clock()) / double(party::kTimerHz),
+                                party::describe_running_thread().c_str());
+                        std::this_thread::sleep_for(std::chrono::milliseconds(700));
+                    }
             }
             const uint64_t p = g_main_passes.load(std::memory_order_relaxed);
             if (p != passes) {
@@ -230,6 +237,53 @@ static void start_watchdog() {
         }
     }).detach();
 }
+
+// PARTY_PICTURE_HASHES=<file> (--offscreen; the family's MKDD_PICTURE_HASHES): each frame's own
+// picture, read back as drawn, and the sound of each retrace, hashed (FNV-1a, by 64-bit words) into the file by
+// retrace number, to compare two runs byte for byte; with PARTY_REPLAY (os.hpp) a run gives the
+// same file every time (tools/replay.py). "1": into the log instead. The lines come from two
+// threads (pictures from this one, sound from the guest's), so a file is compared sorted.
+class HashLog {
+public:
+    explicit HashLog(const char* where) : to_log_(std::strcmp(where, "1") == 0) {
+        if (!to_log_) out_.open(where, std::ios::trunc);
+        if (!to_log_ && !out_) qilin::rt::fatal(nullptr, "PARTY_PICTURE_HASHES: cannot write %s", where);
+    }
+    void picture(uint32_t retrace, uint64_t serial, std::span<const uint8_t> rgba) {
+        line("%08u picture %06llu %016llX", retrace, static_cast<unsigned long long>(serial), static_cast<unsigned long long>(fnv(kStart, rgba)));
+    }
+    // The guest's thread: the sound since the last retrace, hashed as it comes, written at the next.
+    void sound(std::span<const int16_t> lr) {
+        sound_ = fnv(sound_, {reinterpret_cast<const uint8_t*>(lr.data()), lr.size_bytes()});
+        sound_frames_ += lr.size() / 2;
+    }
+    void retrace(uint32_t retrace) {
+        if (sound_frames_) line("%08u sound %llu %016llX", retrace - 1, static_cast<unsigned long long>(sound_frames_), static_cast<unsigned long long>(sound_));
+        sound_ = kStart, sound_frames_ = 0;
+    }
+
+private:
+    static constexpr uint64_t kStart = 0xCBF29CE484222325ull;
+    static uint64_t fnv(uint64_t h, std::span<const uint8_t> bytes) {  // (eight bytes a step: a picture is 3.7 MB)
+        size_t i = 0;
+        for (uint64_t w; i + 8 <= bytes.size(); i += 8) std::memcpy(&w, bytes.data() + i, 8), h = (h ^ w) * 0x100000001B3ull;
+        for (; i < bytes.size(); ++i) h = (h ^ bytes[i]) * 0x100000001B3ull;
+        return h;
+    }
+    template <class... A>
+    void line(const char* format, A... a) {
+        char text[96];
+        std::snprintf(text, sizeof text, format, a...);
+        if (to_log_) return qilin::rt::log("hash %s", text);
+        const std::lock_guard l(lock_);
+        out_ << text << '\n';
+        out_.flush();
+    }
+    bool to_log_;
+    std::ofstream out_;
+    std::mutex lock_;
+    uint64_t sound_ = kStart, sound_frames_ = 0;  // (the guest's thread alone)
+};
 
 // The F3 readout's details (each second) and the timing log (each 5 s).
 // PARTY_WAV's file: 16-bit stereo at the game's rate, its sizes written as it grows (a killed run
@@ -688,20 +742,44 @@ int main(int argc, char** argv) {
             static_cast<qilin::host::AudioOut*>(out)->push(lr, frames, rate);
         }, audio.get());
     }
-    // PARTY_WAV=<file>: with no sound device (headless or offscreen), the game's sound to a WAV file, to check it.
-    std::unique_ptr<WavWriter> wav;
-    if (!audio)
-        if (const char* path = std::getenv("PARTY_WAV")) {
-            wav = std::make_unique<WavWriter>(path);
-            party::set_audio_sink([](const int16_t* lr, size_t frames, unsigned rate, void* out) {
-                static_cast<WavWriter*>(out)->write(lr, frames, rate);
-            }, wav.get());
-        }
-    party::run_on_host_thread([](void*) { party::start_game(); }, nullptr);
+    // PARTY_WAV=<file>: with no sound device (headless or offscreen), the game's sound to a WAV file, to check it;
+    // PARTY_PICTURE_HASHES (offscreen), its hashes (HashLog).
+    static std::unique_ptr<WavWriter> wav;
+    static std::unique_ptr<HashLog> hashes;
+    if (const char* where = offscreen ? std::getenv("PARTY_PICTURE_HASHES") : nullptr) hashes = std::make_unique<HashLog>(where);
+    if (!audio) {
+        if (const char* path = std::getenv("PARTY_WAV")) wav = std::make_unique<WavWriter>(path);
+        if (wav || hashes)
+            party::set_audio_sink([](const int16_t* lr, size_t frames, unsigned rate, void*) {
+                if (wav) wav->write(lr, frames, rate);
+                if (hashes) hashes->sound({lr, frames * 2});
+            }, nullptr);
+    }
 
     // The players' controls (controls.hpp), with each key's name looked up once (again when the menu changes them).
+    // PARTY_REPLAY (os.hpp): only the scripted input, sampled at each retrace on the guest's thread
+    // (the same point of the game every run), at the game time then, as without it (see the top).
     party::Controls controls;
     controls.look_up(settings, display.get());
+    // PARTY_REPLAY_RETRACES=n: the run ends at retrace n: the game stops there, every frame it
+    // drew before is shown (and hashed), and the program exits (the same end every time).
+    static std::atomic<bool> replay_ended{false};
+    static const uint32_t replay_end = [] {
+        const char* e = std::getenv("PARTY_REPLAY_RETRACES");
+        return e ? static_cast<uint32_t>(std::strtoul(e, nullptr, 10)) : 0u;
+    }();
+    if (party::replay() || hashes)
+        party::g_on_retrace = [&controls, &settings](uint32_t retrace) {
+            if (party::replay()) controls.update(settings, nullptr, party::frame_count() / 60.0);
+            if (hashes) hashes->retrace(retrace);
+            if (replay_end && retrace >= replay_end) {
+                rt::log("PARTY_REPLAY_RETRACES: retrace %u, the end", retrace);
+                replay_ended.store(true, std::memory_order_release);
+                for (;;) std::this_thread::sleep_for(std::chrono::seconds(1));  // (the main thread exits)
+            }
+        };
+    if (party::replay()) rt::log("PARTY_REPLAY: guest time, as fast as it runs; the scripted input sampled at each retrace");
+    party::run_on_host_thread([](void*) { party::start_game(); }, nullptr);
 
     const char* dump = offscreen ? std::getenv("PARTY_DUMP") : nullptr;
     std::ofstream dump_index;
@@ -820,7 +898,7 @@ int main(int argc, char** argv) {
         }
         party::g_speakers_on = settings.speaker;  // (read by the guest's sound thread: a bool, set from here alone)
         // The players' Wii Remotes (without a display, --headless: the scripted presses and pointer alone).
-        controls.update(settings, display.get(), party::frame_count() / 60.0);  // (game time: see the top)
+        if (!party::replay()) controls.update(settings, display.get(), party::frame_count() / 60.0);  // (game time: see the top)
         if (!renderer) {  // headless: nothing shows the frames, so they're only waited for, not converted
             if (audio) report_timing(nullptr, nullptr, audio.get());  // (PARTY_AUDIO: the sound queue's numbers)
             uint32_t xfb, w, h;
@@ -841,7 +919,7 @@ int main(int argc, char** argv) {
         if (party::interp::supported()) party::interp::set_frame_rate(settings.frame_rate, present_hz);
         // (At the display's rate on a display no faster than the game there is nothing to put
         // between: the frames as they come, with no tick of latency added.)
-        const bool between = party::interp::between_frames() && (party::interp::unlimited() || present_hz > 60.5);
+        const bool between = !party::replay() && party::interp::between_frames() && (party::interp::unlimited() || present_hz > 60.5);
         if (between != was_between) {
             renderer->discard_held();
             arrived_ns = next_present_ns = 0;
@@ -871,6 +949,16 @@ int main(int argc, char** argv) {
                     continue;
                 }
                 renderer->render(*f);
+                if (hashes && display) {  // PARTY_PICTURE_HASHES: each frame's own picture (its last copy to an XFB)
+                    const party::gx::Copy* last = nullptr;
+                    for (const auto& c : f->copies)
+                        if (c.to_xfb) last = &c;
+                    if (const qilin::host::Image* x = last ? renderer->xfb(last->dest) : nullptr) {
+                        renderer->set_shown(x);
+                        display->present_image(x->image, x->view, x->width, x->height, aspect_for(last->dest), x->height / renderer_scale);
+                        hashes->picture(f->retrace, f->serial, display->read_back());
+                    }
+                }
                 if (f->captured && display) {  // PARTY_DFF: our picture of the captured frame, beside it
                     for (const auto& c : f->copies)
                         if (const qilin::host::Image* x = c.to_xfb ? renderer->xfb(c.dest) : nullptr) {
@@ -890,6 +978,13 @@ int main(int argc, char** argv) {
                 party::gx::recycle_frame(std::move(f));
             }
             else break;
+        if (replay_ended.load(std::memory_order_acquire)) {  // the frames drawn before the end, then out
+            if ((waiting_frame = party::gx::next_frame(500))) continue;
+            rt::log("PARTY_REPLAY_RETRACES: every frame shown");
+            party::before_exit();
+            std::fflush(nullptr);
+            std::_Exit(0);
+        }
         // Every second: the retrace rate follows the display (it may have moved, or changed mode).
         if (display) {
             static auto next_match = std::chrono::steady_clock::time_point{};
