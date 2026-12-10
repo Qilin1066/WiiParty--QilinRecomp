@@ -1,5 +1,5 @@
 {
- "_about": "Free Play's minigames by where their tiles are: type (4p, 13 = 1 vs 3, 11 = 1 vs 1, pair), page of the list, row and column. module: the module the tile links (files/rel/<module>.rel.lz). mii: where the 'Point at your Mii, then press A' icon is, for the minigames that ask. extra: more buttons after the scene's. expect 'plays': the minigame runs but needs a player to end (mg112 takes turns with the player). Measured 2026-12-10: every 4 Player minigame (35), the five 1 vs 3, ten of eleven 1 vs 1 and the first five Pair tiles ran to their results; Pair's other tiles (and the party modes' minigames, mg445, mg446, mg5xx) are not in the list yet.",
+ "_about": "Free Play's minigames by where their tiles are: type (4p, 13 = 1 vs 3, 11 = 1 vs 1, pair), page of the list, row and column. module: the module the tile links (files/rel/<module>.rel.lz). mii: where the 'Point at your Mii, then press A' icon is when not at the middle (the sweep points there for every tile). optional: a place not yet known to hold a minigame. extra: more buttons after the scene's. expect 'plays': the minigame runs but needs a player to end (mg112 takes turns with the player). Measured 2026-12-10: every 4 Player minigame (35), the five 1 vs 3, ten of eleven 1 vs 1 and the first five Pair tiles ran to their results; Pair's other tiles are listed without their modules (optional); the party modes' minigames (mg445, mg446, mg5xx) are not reached from Free Play.",
  "tiles": [
   {
    "type": "4p",
@@ -34,11 +34,7 @@
    "page": 0,
    "row": 1,
    "col": 0,
-   "module": "mg215",
-   "mii": [
-    0,
-    0.056
-   ]
+   "module": "mg215"
   },
   {
    "type": "4p",
@@ -52,11 +48,7 @@
    "page": 0,
    "row": 1,
    "col": 2,
-   "module": "mg423",
-   "mii": [
-    0,
-    0.056
-   ]
+   "module": "mg423"
   },
   {
    "type": "4p",
@@ -105,11 +97,7 @@
    "page": 1,
    "row": 0,
    "col": 1,
-   "module": "mg424",
-   "mii": [
-    0,
-    0.056
-   ]
+   "module": "mg424"
   },
   {
    "type": "4p",
@@ -295,11 +283,7 @@
    "page": 0,
    "row": 1,
    "col": 0,
-   "module": "mg304",
-   "mii": [
-    0,
-    0.056
-   ]
+   "module": "mg304"
   },
   {
    "type": "11",
@@ -349,11 +333,7 @@
    "page": 0,
    "row": 1,
    "col": 0,
-   "module": "mg106",
-   "mii": [
-    0,
-    0.056
-   ]
+   "module": "mg106"
   },
   {
    "type": "11",
@@ -367,11 +347,7 @@
    "page": 0,
    "row": 1,
    "col": 2,
-   "module": "mg111",
-   "mii": [
-    0,
-    0.056
-   ]
+   "module": "mg111"
   },
   {
    "type": "11",
@@ -414,11 +390,7 @@
    "page": 0,
    "row": 0,
    "col": 1,
-   "module": "mg203",
-   "mii": [
-    0,
-    0.056
-   ]
+   "module": "mg203"
   },
   {
    "type": "pair",
@@ -432,11 +404,7 @@
    "page": 0,
    "row": 0,
    "col": 3,
-   "module": "mg204",
-   "mii": [
-    0,
-    0.056
-   ]
+   "module": "mg204"
   },
   {
    "type": "pair",
@@ -444,6 +412,139 @@
    "row": 1,
    "col": 0,
    "module": "mg205"
+  },
+  {
+   "type": "pair",
+   "page": 0,
+   "row": 1,
+   "col": 1,
+   "optional": true
+  },
+  {
+   "type": "pair",
+   "page": 0,
+   "row": 1,
+   "col": 2,
+   "optional": true
+  },
+  {
+   "type": "pair",
+   "page": 0,
+   "row": 1,
+   "col": 3,
+   "optional": true
+  },
+  {
+   "type": "pair",
+   "page": 0,
+   "row": 2,
+   "col": 0,
+   "optional": true
+  },
+  {
+   "type": "pair",
+   "page": 0,
+   "row": 2,
+   "col": 1,
+   "optional": true
+  },
+  {
+   "type": "pair",
+   "page": 0,
+   "row": 2,
+   "col": 2,
+   "optional": true
+  },
+  {
+   "type": "pair",
+   "page": 0,
+   "row": 2,
+   "col": 3,
+   "optional": true
+  },
+  {
+   "type": "pair",
+   "page": 1,
+   "row": 0,
+   "col": 0,
+   "optional": true
+  },
+  {
+   "type": "pair",
+   "page": 1,
+   "row": 0,
+   "col": 1,
+   "optional": true
+  },
+  {
+   "type": "pair",
+   "page": 1,
+   "row": 0,
+   "col": 2,
+   "optional": true
+  },
+  {
+   "type": "pair",
+   "page": 1,
+   "row": 0,
+   "col": 3,
+   "optional": true
+  },
+  {
+   "type": "pair",
+   "page": 1,
+   "row": 1,
+   "col": 0,
+   "optional": true
+  },
+  {
+   "type": "pair",
+   "page": 1,
+   "row": 1,
+   "col": 1,
+   "optional": true
+  },
+  {
+   "type": "pair",
+   "page": 1,
+   "row": 1,
+   "col": 2,
+   "optional": true
+  },
+  {
+   "type": "pair",
+   "page": 1,
+   "row": 1,
+   "col": 3,
+   "optional": true
+  },
+  {
+   "type": "pair",
+   "page": 1,
+   "row": 2,
+   "col": 0,
+   "optional": true
+  },
+  {
+   "type": "pair",
+   "page": 1,
+   "row": 2,
+   "col": 1,
+   "optional": true
+  },
+  {
+   "type": "pair",
+   "page": 1,
+   "row": 2,
+   "col": 2,
+   "optional": true
+  },
+  {
+   "type": "pair",
+   "page": 1,
+   "row": 2,
+   "col": 3,
+   "optional": true
   }
  ]
 }

@@ -8,8 +8,10 @@ For each tile in minigame_sweep.json (beside this script): from the title
 screen, Free Play, the minigame type, the list's page and the tile, then the
 buttons of the Derby Dash scene (replay_scenes.json: the instructions, Start,
 shaking), with PARTY_REPLAY=1 so every run is the same. A tile whose minigame
-first asks each player to point at their Mii and press A (the "mii" point) gets
-that too, and `extra` adds buttons. A run passes when the module the tile names is linked, and later
+points at the Mii icon and presses A after the start, as minigames that first
+ask each player to point at their Mii need (the tile's "mii" point where the
+icon is elsewhere, null for none), and `extra` adds buttons. A tile marked
+"optional" (a place in a list not yet known to hold one) may be empty. A run passes when the module the tile names is linked, and later
 unlinked with the instructions' module (inst) linked again: the minigame ran
 to its results (a tile marked `"expect": "plays"` only has to link and run).
 --jobs runs that many games at once (each takes about two
@@ -37,6 +39,7 @@ TYPES = {"4p": (-0.28, 0.28), "13": (0.28, 0.28), "11": (-0.28, -0.26), "pair": 
 COLUMNS = (-0.5625, -0.1875, 0.1875, 0.5625)
 ROWS = (0.417, 0.056, -0.306)
 NEXT_PAGE = (0.83, 0.056)  # the list's right arrow
+MII = (0, 0.056)  # where most minigames show "Point at your Mii, then press A"
 
 
 def split_events(text: str) -> list[tuple[float, str]]:
@@ -59,8 +62,9 @@ def script(tile: dict, derby: dict) -> tuple[str, str]:
     buttons += [f"A@{229 + 3 * k}" for k in range(page)]
     buttons += [f"A@{228 + 3 * page + 4}", f"A@{236 + 3 * page + 4}"]
     buttons += [e for at, e in split_events(derby["input"]) if at >= 246]
-    if "mii" in tile:  # point at your Mii and press A
-        pointer.append(f"{tile['mii'][0]},{tile['mii'][1]}@290")
+    mii = tile.get("mii", MII)
+    if mii:  # point at your Mii and press A (where a minigame asks; harmless elsewhere, it's after the start)
+        pointer.append(f"{mii[0]},{mii[1]}@290")
         buttons += ["A@292", "A@294"]
     buttons += tile.get("extra", [])
     return ";".join(pointer), ",".join(buttons)
@@ -81,6 +85,8 @@ def play(args, tile: dict, derby: dict) -> str:
     text = log.read_text(encoding="utf-8", errors="replace")
     linked = re.findall(r"modules: (m[gs]\d+) \((\d+)\) linked", text)
     if not linked:
+        if tile.get("optional"):  # a place in a list that may be empty
+            return f"ok   {name}: no minigame there"
         return f"FAIL {name}: no minigame linked (exit {code})"
     module, ident = linked[0]
     ended = re.search(rf"unlinked \(module {ident}\)\n[^\n]*inst \(106\) linked", text) is not None
