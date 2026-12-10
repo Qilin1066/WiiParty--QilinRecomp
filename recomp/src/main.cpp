@@ -11,7 +11,7 @@
 //   qilin suspects <main.dol>                    functions with problems, for review
 //   qilin lift    <main.dol> -o <dir> [--plan plan.tsv] [--files n] [--leaf-single] [--no-ps-vectors] [--full-sync]
 //                                                the game's code as C++ (--out is -o)
-//   qilin lift-rel <main.dol> --rel <folder> --module <name> -o <dir> [--plan plan.tsv] [--files n]
+//   qilin lift-rel <main.dol> --rel <folder> --module <name|all> -o <dir> [--plan plan.tsv] [--files n]
 //                                                one relocatable module (<folder>/<name>.rel.lz) as C++
 //                                                (<name>_lifted_NNN.cpp, <name>_table.cpp: names unique
 //                                                across modules, so MSBuild compiles them side by side),
@@ -24,19 +24,23 @@
 // Listings are one line per word: address, word, text ("8000310c 4e800020 bclr 20,lt,0").
 // Exit status is non-zero on any error; nothing fails silently.
 #include <algorithm>
+#include <atomic>
 #include <charconv>
 #include <cstdio>
+#include <exception>
 #include <filesystem>
 #include <format>
 #include <fstream>
 #include <iterator>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <print>
 #include <span>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 #include "cfg.hpp"
@@ -74,7 +78,7 @@ int usage() {
                "  qilin coverage <main.dol> [--list]\n"
                "  qilin suspects <main.dol>\n"
                "  qilin lift    <main.dol> -o <dir> [--plan plan.tsv] [--files n] [--leaf-single] [--no-ps-vectors] [--full-sync]\n"
-               "  qilin lift-rel <main.dol> --rel <folder> --module <name> -o <dir> [--plan plan.tsv] [--files n]\n"
+               "  qilin lift-rel <main.dol> --rel <folder> --module <name|all> -o <dir> [--plan plan.tsv] [--files n]\n"
                "  qilin identify <extracted disc folder> --json [--build <title>]\n"
                "  qilin --version\n");
     return 2;
@@ -513,42 +517,16 @@ ModuleHead module_head(const std::filesystem::path& path) {
 }
 
 int cmd_lift_rel(const Args& a) {
-    if (!a.out || !a.rel || !a.module) throw Failure{"lift-rel needs --rel <folder>, --module <name> and -o <directory>"};
+    if (!a.out || !a.rel || !a.module) throw Failure{"lift-rel needs --rel <folder>, --module <name> (or all) and -o <directory>"};
     const auto files = module_files(*a.rel);
-    const auto mine = files.find(*a.module);
-    if (mine == files.end()) throw Failure{std::format("{} has no module {}", *a.rel, *a.module)};
+    const bool all = *a.module == "all";
+    if (!all && !files.contains(*a.module)) throw Failure{std::format("{} has no module {}", *a.rel, *a.module)};
     std::vector<ModuleHead> heads;
     for (const auto& [name, path] : files) heads.push_back(module_head(path));
     auto layout = Layout::make(heads);
     if (!layout) throw Failure{std::format("{}: {}", *a.rel, layout.error())};
-    const std::vector<uint8_t> file = module_bytes(mine->second);
-    const auto header = rel_header(file);
-    if (!header) throw Failure{std::format("{}: {}", *a.module, header.error())};
-    // Two files with one ID are one module: they must be the same file.
-    for (const auto& [name, path] : files)
-        if (name != *a.module && module_head(path).head == heads[static_cast<size_t>(std::distance(files.begin(), mine))].head &&
-            module_bytes(path) != file)
-            throw Failure{std::format("{} and {} have module ID {} but differ", name, *a.module, header->id)};
-    const ModulePlace* place = layout->find(header->id);
-    if (!place) throw Failure{"the layout has no place for the module"};
-    auto linked = link_module(file, *place, *layout);
-    if (!linked) throw Failure{std::format("{}: {}", *a.module, linked.error())};
 
-    // The module as an image from its place to its BSS's end, its sections at their addresses.
-    std::vector<uint8_t> image = std::move(linked->image);
-    image.resize(place->bss + place->bss_size - place->address, 0);
-    std::vector<DolSection> sections;
-    for (uint32_t i = 0; i < header->section_count; ++i) {
-        const uint32_t d = read_be32(file.data() + header->section_table + 8 * i);
-        const uint32_t size = read_be32(file.data() + header->section_table + 8 * i + 4);
-        if (!size) continue;
-        sections.push_back({(d & 1u) != 0, i, d & ~3u, place->sections[i], size});
-    }
-    auto module = Dol::assemble(place->address, std::move(image), std::move(sections), linked->entries[0]);
-    if (!module) throw Failure{std::format("{}: {}", *a.module, module.error())};
-    for (const auto& [at, target] : linked->far_branches) module->far_branches[at] = target;
-
-    // main.dol, whose functions the module calls.
+    // main.dol, whose functions the modules call.
     const Dol dol = load_dol(a.input);
     Cfg main_cfg(dol);
     main_cfg.set_shared_tails(true);  // as qilin lift's
@@ -560,82 +538,179 @@ int cmd_lift_rel(const Args& a) {
             if (start >= r.start && start < r.end && (!best || r.end - r.start < best->end - best->start)) best = &r;
         return !a.plan || (best && best->plan == "lift");
     };
-    Cfg cfg(*module);
-    cfg.set_external([&main_cfg](uint32_t target) { return main_cfg.functions().contains(target); });
-    for (uint32_t e : {linked->entries[1], linked->entries[2]})
-        if (e) cfg.add_entry(e);
-    cfg.set_shared_tails(true);
-    cfg.run();
-
-    std::map<uint32_t, CallSummary> summaries;
-    if (!a.full_sync) {
+    std::map<uint32_t, CallSummary> main_summaries;
+    if (!a.full_sync)
         for (const auto& [start, f] : main_cfg.functions())
-            if (lifted_in_main(start)) summaries[start] = summarize(lift_input(main_cfg, f));
-        for (const auto& [start, f] : cfg.functions()) summaries[start] = summarize(lift_input(cfg, f));
-    }
-    const std::map<uint32_t, RegSet> effects = close_over_calls(summaries);
-    const auto callee_regs = [&effects](uint32_t callee) {
-        const auto it = effects.find(callee);
-        return it == effects.end() ? nullptr : &it->second;
+            if (lifted_in_main(start)) main_summaries[start] = summarize(lift_input(main_cfg, f));
+
+    // One module, from its file, into its folder; what it lifted, as a line.
+    auto lift_module = [&](const std::string& name, const std::filesystem::path& path, size_t index, size_t files_wanted,
+                           const std::filesystem::path& dir) {
+        const std::vector<uint8_t> file = module_bytes(path);
+        const auto header = rel_header(file);
+        if (!header) throw Failure{std::format("{}: {}", name, header.error())};
+        // Two files with one ID are one module: they must be the same file.
+        for (const auto& [other, other_path] : files)
+            if (other != name && module_head(other_path).head == heads[index].head && module_bytes(other_path) != file)
+                throw Failure{std::format("{} and {} have module ID {} but differ", other, name, header->id)};
+        const ModulePlace* place = layout->find(header->id);
+        if (!place) throw Failure{"the layout has no place for the module"};
+        auto linked = link_module(file, *place, *layout);
+        if (!linked) throw Failure{std::format("{}: {}", name, linked.error())};
+
+        // The module as an image from its place to its BSS's end, its sections at their addresses.
+        std::vector<uint8_t> image = std::move(linked->image);
+        image.resize(place->bss + place->bss_size - place->address, 0);
+        std::vector<DolSection> sections;
+        for (uint32_t i = 0; i < header->section_count; ++i) {
+            const uint32_t d = read_be32(file.data() + header->section_table + 8 * i);
+            const uint32_t size = read_be32(file.data() + header->section_table + 8 * i + 4);
+            if (!size) continue;
+            sections.push_back({(d & 1u) != 0, i, d & ~3u, place->sections[i], size});
+        }
+        auto module = Dol::assemble(place->address, std::move(image), std::move(sections), linked->entries[0]);
+        if (!module) throw Failure{std::format("{}: {}", name, module.error())};
+        for (const auto& [at, target] : linked->far_branches) module->far_branches[at] = target;
+
+        Cfg cfg(*module);
+        cfg.set_external([&main_cfg](uint32_t target) { return main_cfg.functions().contains(target); });
+        for (uint32_t e : {linked->entries[1], linked->entries[2]})
+            if (e) cfg.add_entry(e);
+        cfg.set_shared_tails(true);
+        cfg.run();
+
+        std::map<uint32_t, CallSummary> summaries = main_summaries;
+        if (!a.full_sync)
+            for (const auto& [start, f] : cfg.functions()) summaries[start] = summarize(lift_input(cfg, f));
+        const std::map<uint32_t, RegSet> effects = close_over_calls(summaries);
+        const auto callee_regs = [&effects](uint32_t callee) {
+            const auto it = effects.find(callee);
+            return it == effects.end() ? nullptr : &it->second;
+        };
+
+        std::filesystem::create_directories(dir);
+        auto write = [&dir](const std::string& file_name, const std::string& text) {
+            {
+                std::ifstream old(dir / file_name, std::ios::binary);
+                if (old && std::string(std::istreambuf_iterator<char>(old), {}) == text) return;
+            }
+            std::ofstream f(dir / file_name, std::ios::binary);
+            if (!(f << text)) throw Failure{std::format("cannot write {}", utf8_path(dir / file_name))};
+        };
+        std::string decls = std::format(
+            "// Generated by qilin lift-rel from the game's {}.rel: do not edit, do not commit.\n"
+            "// Module {} at {:08X} ({} bytes), BSS at {:08X} ({} bytes).\n"
+            "#pragma once\n#include \"functions.hpp\"  // main.dol's\n\nnamespace qilin::gen {{\n",
+            name, header->id, place->address, place->size, place->bss, place->bss_size);
+        std::string table = std::format("// Generated by qilin lift-rel: the module's functions, by address.\n#include \"module.hpp\"\n\n"
+                                        "namespace qilin::gen {{\nnamespace {{\nconst ::qilin::rt::FunctionEntry kModuleFunctions[] = {{\n");
+        const size_t total = cfg.functions().size();
+        const size_t chunk_size = (total + files_wanted - 1) / files_wanted;
+        std::string chunk, unlifted;
+        size_t n = 0, written = 0, lifted = 0, stubs = 0;
+        auto flush = [&] {
+            write(std::format("{}_lifted_{:03}.cpp", name, written++),
+                  "// Generated by qilin lift-rel: do not edit, do not commit.\n#include \"module.hpp\"\n\n"
+                  "namespace qilin::gen {\nusing namespace ::qilin::rt;\n\n" + chunk + "}  // namespace qilin::gen\n");
+            chunk.clear();
+        };
+        for (const auto& [start, f] : cfg.functions()) {
+            decls += std::format("void {}(::qilin::rt::Cpu& c);\n", fn_name(start));
+            table += std::format("    {{0x{:08X}u, {}}},\n", start, fn_name(start));
+            LiftInput input = lift_input(cfg, f);
+            input.paired_vectors = !a.no_ps_vectors;
+            input.callee_regs = callee_regs;
+            const Lifted l = lift(input);
+            if (l.ok) {
+                chunk += l.code + "\n";
+                ++lifted;
+            } else {
+                chunk += std::format("void {}(Cpu& c) {{ c.hooks->trap(c, 0x{:08X}u, \"not lifted: {} at {:08X}\"); }}\n\n",
+                                     fn_name(start), start, l.why, l.why_at);
+                unlifted += std::format("{:08X} {} at {:08X}\n", start, l.why, l.why_at);
+                ++stubs;
+            }
+            if (++n % chunk_size == 0) flush();
+        }
+        while (written < files_wanted) flush();
+        decls += "}  // namespace qilin::gen\n";
+        table += std::format("}};\n}}  // namespace\nextern const ::qilin::rt::ModuleEntry kModule_{} = {{{}u, \"{}\", \"{}\", kModuleFunctions, {}u}};\n"
+                             "}}  // namespace qilin::gen\n",
+                             name, header->id, name, sha256_hex(file), n);
+        write("module.hpp", decls);
+        write(name + "_table.cpp", table);
+        write("unlifted.txt", unlifted);
+        return std::format("{}: module {} at {:08X}, {} functions: {} lifted, {} stubs; {} files", name, header->id, place->address, n, lifted,
+                           stubs, written + 2);
     };
 
-    const std::filesystem::path dir = native_path(*a.out);
-    std::filesystem::create_directories(dir);
-    auto write = [&](const std::string& name, const std::string& text) {
-        {
-            std::ifstream old(dir / name, std::ios::binary);
-            if (old && std::string(std::istreambuf_iterator<char>(old), {}) == text) return;
+    const std::filesystem::path out = native_path(*a.out);
+    if (!all) {
+        size_t index = 0;
+        for (const auto& [name, path] : files) {
+            if (name == *a.module) {
+                std::println("{}", lift_module(name, path, index, a.files ? a.files : 1, out));
+                break;
+            }
+            ++index;
         }
-        std::ofstream f(dir / name, std::ios::binary);
-        if (!(f << text)) throw Failure{std::format("cannot write {}", utf8_path(dir / name))};
-    };
-    const std::string& name = *a.module;
-    std::string decls = std::format(
-        "// Generated by qilin lift-rel from the game's {}.rel: do not edit, do not commit.\n"
-        "// Module {} at {:08X} ({} bytes), BSS at {:08X} ({} bytes).\n"
-        "#pragma once\n#include \"functions.hpp\"  // main.dol's\n\nnamespace qilin::gen {{\n",
-        name, header->id, place->address, place->size, place->bss, place->bss_size);
-    std::string table = std::format("// Generated by qilin lift-rel: the module's functions, by address.\n#include \"module.hpp\"\n\n"
-                                    "namespace qilin::gen {{\nnamespace {{\nconst ::qilin::rt::FunctionEntry kModuleFunctions[] = {{\n");
-    const size_t total = cfg.functions().size();
-    const size_t files_wanted = a.files ? a.files : 1;
-    const size_t chunk_size = (total + files_wanted - 1) / files_wanted;
-    std::string chunk, unlifted;
-    size_t n = 0, written = 0, lifted = 0, stubs = 0;
-    auto flush = [&] {
-        write(std::format("{}_lifted_{:03}.cpp", name, written++),
-              "// Generated by qilin lift-rel: do not edit, do not commit.\n#include \"module.hpp\"\n\n"
-              "namespace qilin::gen {\nusing namespace ::qilin::rt;\n\n" + chunk + "}  // namespace qilin::gen\n");
-        chunk.clear();
-    };
-    for (const auto& [start, f] : cfg.functions()) {
-        decls += std::format("void {}(::qilin::rt::Cpu& c);\n", fn_name(start));
-        table += std::format("    {{0x{:08X}u, {}}},\n", start, fn_name(start));
-        LiftInput input = lift_input(cfg, f);
-        input.paired_vectors = !a.no_ps_vectors;
-        input.callee_regs = callee_regs;
-        const Lifted l = lift(input);
-        if (l.ok) {
-            chunk += l.code + "\n";
-            ++lifted;
-        } else {
-            chunk += std::format("void {}(Cpu& c) {{ c.hooks->trap(c, 0x{:08X}u, \"not lifted: {} at {:08X}\"); }}\n\n",
-                                 fn_name(start), start, l.why, l.why_at);
-            unlifted += std::format("{:08X} {} at {:08X}\n", start, l.why, l.why_at);
-            ++stubs;
-        }
-        if (++n % chunk_size == 0) flush();
+        return 0;
     }
-    while (written < files_wanted) flush();
-    decls += "}  // namespace qilin::gen\n";
-    table += std::format("}};\n}}  // namespace\nextern const ::qilin::rt::ModuleEntry kModule_{} = {{{}u, \"{}\", \"{}\", kModuleFunctions, {}u}};\n"
-                         "}}  // namespace qilin::gen\n",
-                         name, header->id, name, sha256_hex(file), n);
-    write("module.hpp", decls);
-    write(name + "_table.cpp", table);
-    write("unlifted.txt", unlifted);
-    std::println("{}: module {} at {:08X}, {} functions: {} lifted, {} stubs; {} files", name, header->id, place->address, n, lifted,
-                 stubs, written + 2);
+    // Every module, each into a folder of its own named after it, side by side; a file that is a
+    // copy of another (Wii Party's mg408 is mg215, and eight more: one module ID, one place) once,
+    // as CMakeLists.txt does. modules.cpp lists them for the runtime (qilin::gen::kModules).
+    struct Job {
+        std::string name;
+        std::filesystem::path path;
+        size_t index;
+    };
+    std::vector<Job> jobs;
+    std::vector<std::string> seen;
+    size_t index = 0;
+    for (const auto& [name, path] : files) {
+        std::string hash = sha256_hex(read_whole(path));
+        if (std::ranges::find(seen, hash) == seen.end()) jobs.push_back({name, path, index}), seen.push_back(std::move(hash));
+        ++index;
+    }
+    std::vector<std::string> lines(jobs.size());
+    std::atomic<size_t> next{0};
+    std::mutex failed_lock;
+    std::exception_ptr failed;
+    auto worker = [&] {
+        for (size_t j; (j = next.fetch_add(1)) < jobs.size();) {
+            try {
+                // (The files: about 1.5 MB of compressed module each, as CMakeLists.txt's.)
+                const size_t wanted = a.files ? a.files : std::filesystem::file_size(jobs[j].path) < 65536 ? 1 : 8;
+                lines[j] = lift_module(jobs[j].name, jobs[j].path, jobs[j].index, wanted, out / native_path(jobs[j].name));
+            } catch (...) {
+                const std::lock_guard hold(failed_lock);
+                if (!failed) failed = std::current_exception();
+                next = jobs.size();
+            }
+        }
+    };
+    {
+        std::vector<std::jthread> pool;
+        for (unsigned t = std::max(1u, std::thread::hardware_concurrency()); t-- > 0;) pool.emplace_back(worker);
+    }
+    if (failed) std::rethrow_exception(failed);
+    std::string decls, list;
+    for (const Job& j : jobs) {
+        decls += std::format("extern const ::qilin::rt::ModuleEntry kModule_{};\n", j.name);
+        list += std::format("    &kModule_{},\n", j.name);
+    }
+    const std::string modules = "// Generated by qilin lift-rel --module all: the modules built into the program.\n#include \"qilin/rt/system.hpp\"\n\n"
+                                "namespace qilin::gen {\n" + decls + "extern const ::qilin::rt::ModuleEntry* const kModules[] = {\n" + list +
+                                "    nullptr,\n};\n}  // namespace qilin::gen\n";
+    {
+        std::ifstream old(out / "modules.cpp", std::ios::binary);
+        if (!old || std::string(std::istreambuf_iterator<char>(old), {}) != modules) {
+            std::ofstream f(out / "modules.cpp", std::ios::binary);
+            if (!(f << modules)) throw Failure{std::format("cannot write {}", utf8_path(out / "modules.cpp"))};
+        }
+    }
+    for (const std::string& line : lines) std::println("{}", line);
+    std::println("{} modules ({} files, {} copies of another)", jobs.size(), files.size(), files.size() - jobs.size());
     return 0;
 }
 
