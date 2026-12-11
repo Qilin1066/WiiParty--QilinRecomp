@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <memory>
 
 #if defined(__SANITIZE_ADDRESS__)
 #define QILIN_ASAN 1
@@ -136,7 +137,11 @@ namespace qilin::rt {
 
 namespace {
 thread_local Fiber* t_current = nullptr;
+#if defined(QILIN_ASAN)
 thread_local Fiber* t_from = nullptr;  // the fiber the last switch left
+#endif
+// The thread's own stack's fiber, made on first use and freed when the thread ends.
+thread_local std::unique_ptr<Fiber> t_own;
 
 // AddressSanitizer must be told of every switch, with the bounds of the stack
 // switched to. Those of the thread's own stack are learnt the first time it
@@ -196,7 +201,10 @@ void Fiber::start(void* self) {
 }
 
 Fiber& Fiber::current() {
-    if (!t_current) t_current = new Fiber();  // the thread's own stack; lives as long as the thread
+    if (!t_current) {
+        t_own.reset(new Fiber());  // the thread's own stack; lives as long as the thread
+        t_current = t_own.get();
+    }
     return *t_current;
 }
 
@@ -291,7 +299,9 @@ void Fiber::switch_to() {
     Fiber& from = current();
     if (&from == this) return;
     t_current = this;
+#if defined(QILIN_ASAN)
     t_from = &from;
+#endif
 #if defined(_WIN32)
     const Tib t = tib();
     from.tib_base_ = *t.base, from.tib_limit_ = *t.limit, from.tib_dealloc_ = *t.dealloc;
