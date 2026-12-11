@@ -177,11 +177,11 @@ class BuildTests(unittest.TestCase):
         exe = Path(args[0]).stem
         if exe == "qilin":
             self.assertIn(args[1], ("lift", "lift-rel"))
-            self.assertEqual(Path(args[2]), self.disc / "sys/main.dol")  # a folder with spaces, one argument
-            self.assertEqual(Path(args[args.index("--plan") + 1]), self.work / "plans/SUPE01.tsv")
+            self.assertEqual(Path(args[2]).resolve(), (self.disc / "sys/main.dol").resolve())  # a folder with spaces, one argument
+            self.assertEqual(Path(args[args.index("--plan") + 1]).resolve(), (self.work / "plans/SUPE01.tsv").resolve())
             out = Path(args[args.index("-o") + 1])
             if args[1] == "lift-rel":  # the modules, after main.dol's code, in their own folders
-                self.assertEqual(Path(args[args.index("--rel") + 1]), self.disc / "files/rel")
+                self.assertEqual(Path(args[args.index("--rel") + 1]).resolve(), (self.disc / "files/rel").resolve())
                 self.assertTrue((out.parent / "functions.hpp").is_file())
                 (out / "mg001").mkdir(parents=True); (out / "mg001/module.hpp").write_text("fixture"); (out / "modules.cpp").write_text("fixture")
             else:
