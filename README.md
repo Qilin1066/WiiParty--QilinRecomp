@@ -47,7 +47,7 @@ What the runtime offers (from the family's Wii runtime; each still to be checked
 - **Sound device:** the output chosen in the menu.
 - **Save protection:** up to five earlier copies of each changed save, restored from the menu.
 - **Settings menu:** in the game (F1 or Esc), pausing it, for every option above.
-- **Platforms:** Windows, Linux on x86-64 and ARM64, macOS on Apple silicon and Intel, and iPad through the Mac download.
+- **Platforms:** Windows, Linux on x86-64 and ARM64, macOS on Apple silicon and Intel, iPad through the Mac download, and experimental Android (ARM64) through a personal APK built on your PC.
 
 ## Playing
 
@@ -58,6 +58,12 @@ For a real Wii Remote on desktop, connect it through the operating system's Blue
 ### The downloads
 
 Not yet: the player downloads and the launcher are still the base project's and will be adapted once the game plays. Until then, build it from the source (below), or on Windows double-click **`Play Wii Party.bat`** (it needs Visual Studio 2022 with "Desktop development with C++"), and on Linux or macOS run `./party.sh party`.
+
+### Android
+
+An experimental Android download (as Mario Kart: Double Dash!! QilinRecomp's), `WiiParty--QilinRecomp-<version>-android-setup-windows-x64.zip`, builds a personal app from your own extracted disc on a Windows PC: extract it, open **Set up Wii Party for Android.exe**, choose the disc's folder (the one holding `sys` and `files`) and click **Create Android app**. The setup downloads Python, Java and the Android build tools it needs from their official sources, lifts `main.dol` and every module in `files/rel` with the game's plan, and builds `WiiParty-Android.apk`. Copy it and the disc's folder to the phone, install it, choose that folder in the app and tap **Play**. `...-android-arm64.zip` builds the same on Windows, Linux or macOS by hand ([Android instructions](tools/player-kit/android/README.txt)). No game code or playable app is in the downloads.
+
+**Android disclaimer:** the phone needs a GPU driver with **Vulkan 1.3**. This ARM64 build is experimental and has not been tested on a physical Android device by the maintainer. The touch controls can be switched off in the app, for a controller. A touch on the picture points the Wii Remote there and presses A (the overlay's **Tap** switches to pointing only). The overlay has the remote's A, B, 1, 2, −, Home and +, a stick that is the remote's cross pad (the Nunchuk's, with C, Z and its thrust, when the Nunchuk is set to always), and the desktop's motion keys: **Swing** (drag the way to swing, let go to strike), **Tilt** (hold to twist or tilt), Thrust, Flick, Shake, Sideways and Recentre. **Settings** opens the settings menu, which takes touch. One player plays by touch; others need controllers. The game's reset and restoring a save close the app; open it again.
 
 ### Controls
 
@@ -147,7 +153,7 @@ build/qilin --version
 | `data/SUPE01/` | `plan.tsv`: the lift / replace / drop plan for each library range |
 | `tools/check/` | Decoder, picture and timing checks; the ARM64 cross-build |
 | `tools/analysis/` | Library identification, hardware access, replacement checks, profiling and FIFO-log tools |
-| `tools/player-kit/` | The Windows, Linux and macOS downloads, and the iOS kit the Mac download carries: packaging, checks, README templates; `launcher/` is the players' launcher |
+| `tools/player-kit/` | The Windows, Linux and macOS downloads, the iOS kit the Mac download carries, and the experimental Android kit (`android/`, `android-builder/`): packaging, checks, README templates; `launcher/` is the players' launcher |
 | `third_party/rhf/` | The Rhythm Heaven Fever decomp's symbols and splits (CC0), for the libraries the games share with it |
 | `docs/` | Roadmap and design targets, prior art, naming, analysis and status notes |
 

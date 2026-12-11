@@ -53,6 +53,9 @@ std::filesystem::path user_data_base() {
     // Wide: a narrow getenv gives it in the ANSI code page, which can't hold
     // every user name (Japanese on an English Windows, say).
     if (const wchar_t* p = _wgetenv(L"LOCALAPPDATA"); p && *p) return p;
+#elif defined(QILIN_ANDROID)
+    // The app's own files (internal storage): its launcher exports the log from there.
+    if (const char* p = SDL_GetAndroidInternalStoragePath(); p && *p) return std::filesystem::path(reinterpret_cast<const char8_t*>(p));
 #elif defined(QILIN_IOS)
     // The app's Documents, which the Files app shows (UIFileSharingEnabled):
     // the player can copy saves in and out, and backups include them.

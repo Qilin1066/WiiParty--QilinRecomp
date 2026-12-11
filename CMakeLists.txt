@@ -63,6 +63,17 @@ if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
 else()
     set(QILIN_IOS OFF)
 endif()
+# Android (the NDK's toolchain file, arm64-v8a; tools/player-kit/android.cmake):
+# the game's runtime only (the Android kit), as Mario Kart: Double Dash!!'s.
+# QILIN_ANDROID is defined for every compile: the host layer's Android side
+# (the app's files, the background), SDL_main and the touch controls (party/src).
+if(ANDROID)
+    if(NOT CMAKE_ANDROID_ARCH_ABI STREQUAL "arm64-v8a")
+        message(FATAL_ERROR "the experimental Android kit supports arm64-v8a only")
+    endif()
+    set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+    add_compile_definitions(QILIN_ANDROID=1)
+endif()
 
 # Floating point is bit-exact with the guest: the host compiler must not fuse
 # a multiply and an add on its own (Broadway's fmadd family is fused, and is
@@ -207,6 +218,10 @@ if(QILIN_HOST)
         set(SDL_OPENGLES OFF CACHE BOOL "" FORCE)
         set(SDL_CAMERA OFF CACHE BOOL "" FORCE)
         set(SDL_HIDAPI OFF CACHE BOOL "" FORCE)
+    elseif(ANDROID)
+        # Not used on Android: OpenGL ES (the game draws with Vulkan) and the camera.
+        set(SDL_OPENGLES OFF CACHE BOOL "" FORCE)
+        set(SDL_CAMERA OFF CACHE BOOL "" FORCE)
     endif()
     FetchContent_Declare(SDL3 GIT_REPOSITORY https://github.com/libsdl-org/SDL GIT_TAG release-3.4.20 GIT_SHALLOW ON)
     FetchContent_Declare(VulkanHeaders GIT_REPOSITORY https://github.com/KhronosGroup/Vulkan-Headers
@@ -359,7 +374,9 @@ if(QILIN_HOST)
     # The downloads' launcher, `Play <game>` (Windows: .exe; macOS: the
     # app's program), which reads kit/game.txt (tools/player-kit/launcher).
     find_package(Threads REQUIRED)
-    qilin_launcher_program(IMGUI_DIR ${imgui_SOURCE_DIR} LIBRARIES qilin_imgui qilin_volk SDL3::SDL3-static Threads::Threads)
+    if(NOT ANDROID)  # (Android's is the app's own, tools/player-kit/android)
+        qilin_launcher_program(IMGUI_DIR ${imgui_SOURCE_DIR} LIBRARIES qilin_imgui qilin_volk SDL3::SDL3-static Threads::Threads)
+    endif()
     if(WIN32)
         # The launcher's icon for the game too, which the player's PC links
         # (the player kit's icon.o; QILIN_WINDOWS_RESOURCES is launcher.cmake's).
@@ -374,8 +391,11 @@ endif()
 
 # The macOS download's CMake side (the universal kit): tools/player-kit/macos.cmake.
 # The iOS kit (iPadOS and iOS, a device or the Simulator) is the Mac
-# download's too, but built for iOS: tools/player-kit/ios.cmake.
-if(QILIN_IOS)
+# download's too, but built for iOS: tools/player-kit/ios.cmake. Android's
+# kit is its own download: tools/player-kit/android.cmake.
+if(ANDROID)
+    include(tools/player-kit/android.cmake)
+elseif(QILIN_IOS)
     include(tools/player-kit/ios.cmake)
 elseif(APPLE)
     include(tools/player-kit/macos.cmake)
@@ -580,6 +600,9 @@ set(party_runtime_sources party/src/save_history.cpp party/src/mii_db.cpp party/
     party/src/renderer.cpp party/src/settings.cpp party/src/restart.cpp party/src/profile.cpp party/src/menu.cpp party/src/mii_editor.cpp party/src/priority.cpp
     party/src/motion.cpp party/src/controls.cpp party/src/rom_font.cpp party/src/exec.cpp party/src/modules.cpp party/src/sdk_party.cpp
     party/src/coroutines.cpp)
+if(ANDROID)
+    list(APPEND party_runtime_sources party/src/android_touch.cpp)  # the app's touch controls and their JNI natives
+endif()
 # The games' descriptions (game.hpp): data only, in the runtime and in the tests.
 set(party_game_descriptions party/games/SUPE01.cpp)
 # The games: program name, the name of its description in party::games, its
@@ -684,7 +707,7 @@ function(party_game exe description id title lift_files dol_variable)
         set(dol "")
     endif()
     if(NOT dol)
-        if(NOT QILIN_IOS)
+        if(NOT QILIN_IOS AND NOT ANDROID)
             # The selector is compiled into the program, not linked from party_game_<exe>:
             # party_runtime calls game(), and GNU ld reads static libraries in order.
             add_executable(${exe}_link_check tools/player-kit/link_check.cpp party/games/select.cpp)
@@ -851,6 +874,14 @@ target_link_libraries(party_motion_test PRIVATE qilin_warnings)
 qilin_tool(party_motion_test)
 add_test(NAME party_motion_test COMMAND party_motion_test)
 
+# Android's touch controls: the overlay's buttons and stick as the player's controls, and the
+# Settings button, without Android (party/src/android_touch.cpp, touch.hpp).
+add_executable(party_touch_test party/tests/touch_test.cpp party/src/android_touch.cpp)
+target_include_directories(party_touch_test PRIVATE party/src host/include runtime/include)
+target_link_libraries(party_touch_test PRIVATE qilin_warnings)
+qilin_tool(party_touch_test)
+add_test(NAME party_touch_test COMMAND party_touch_test)
+
 # The strokes it draws through the games' own recognisers (Tennis, Boxing, Bowling, Charge!).
 add_executable(party_gesture_test party/tests/gesture_test.cpp party/src/motion.cpp)
 target_include_directories(party_gesture_test PRIVATE party/src)
@@ -877,6 +908,14 @@ endif()
 
 if(Python3_FOUND)
     add_test(NAME party_timing_check_test COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tools/tests/timing_check_test.py)
+    # The Android setup's scripts (downloads, the SDK Manager's prompts, recovery), without downloading anything.
+    add_test(NAME party_android_builder_test COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tools/tests/android_builder_test.py)
+    # The Android overlay's own pointer handling and layout, on a desktop Java where there is one.
+    find_package(Java QUIET COMPONENTS Runtime Development)
+    if(Java_FOUND)
+        add_test(NAME party_android_touch_layout_test COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tools/tests/android_touch_test.py
+                 --java ${Java_JAVA_EXECUTABLE} --javac ${Java_JAVAC_EXECUTABLE})
+    endif()
 endif()
 if(Python3_FOUND AND UNIX)
     add_test(NAME party_launcher_test COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tools/tests/launcher_test.py)
