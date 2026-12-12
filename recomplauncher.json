@@ -1,0 +1,108 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Wii Party",
+  "repo": "Qilin1066/WiiParty--QilinRecomp",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Wii Party (SUPE01, revision 0) — USA",
+      "help": "Select the extracted Wii disc folder containing sys and files. Keep it for play and updates.",
+      "role": "game",
+      "formats": [
+        {
+          "type": "folder"
+        }
+      ],
+      "check": {
+        "ids": [
+          "SUPE01"
+        ]
+      }
+    }
+  ],
+  "start": {
+    "program": [
+      "Play Wii Party.exe",
+      "Play Wii Party",
+      "Wii Party.app"
+    ],
+    "args": [
+      "--recomplauncher-play",
+      "--save-env=PARTY_SAVE_DIR"
+    ]
+  },
+  "prepare": {
+    "program": [
+      "Play Wii Party.exe",
+      "Play Wii Party",
+      "Wii Party.app"
+    ],
+    "args": [
+      "--recomplauncher-prepare",
+      "--save-env=PARTY_SAVE_DIR",
+      "--disc=game:{input:game}"
+    ],
+    "label": "Build the recomp from your game files",
+    "done": [
+      "{data}/wiiparty/work/built-with.txt",
+      "{data}/wiiparty/launcher-disc.txt"
+    ]
+  },
+  "config": [
+    {
+      "id": "main",
+      "format": "ini",
+      "file": [
+        {
+          "path": "{data}/wiiparty/wiiparty.ini"
+        }
+      ]
+    }
+  ],
+  "settings": [
+    {
+      "id": "fullscreen",
+      "label": "Fullscreen",
+      "in": "main",
+      "defaults": {
+        "display/fullscreen": "false"
+      },
+      "choices": [
+        {
+          "label": "Windowed",
+          "set": {
+            "display/fullscreen": "false"
+          }
+        },
+        {
+          "label": "Fullscreen",
+          "set": {
+            "display/fullscreen": "true"
+          }
+        }
+      ]
+    },
+    {
+      "id": "volume",
+      "label": "Volume",
+      "in": "main",
+      "slider": {
+        "key": "sound/volume",
+        "min": 0,
+        "max": 100,
+        "step": 1
+      }
+    }
+  ],
+  "saves": [
+    "{data}/wiiparty/nand"
+  ],
+  "folders": {
+    "logs": [
+      {
+        "path": "{data}/wiiparty"
+      }
+    ]
+  }
+}

@@ -135,7 +135,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ env.PACKAGE }}-${{ env.VERSION }}-macos
-          path: ${{ env.PACKAGE }}-${{ env.VERSION }}-macos.dmg
+          path: |
+            ${{ env.PACKAGE }}-${{ env.VERSION }}-macos.dmg
+            ${{ env.PACKAGE }}-${{ env.VERSION }}-macos-universal.zip
           retention-days: 14
 
   # The same download on an Intel Mac: the x86_64 half, and Apple clang's
@@ -187,13 +189,15 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           dmg="$PACKAGE-$VERSION-macos.dmg"
+          zip="$PACKAGE-$VERSION-macos-universal.zip"
+          test -f "$zip" || exit 1
           attach() {
             # The Windows and Linux workflows attach theirs to the same release,
             # with the same notes: whichever comes first creates it.
             if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-              gh release upload "$GITHUB_REF_NAME" "$dmg" --clobber
+              gh release upload "$GITHUB_REF_NAME" "$dmg" "$zip" --clobber
             else
-              gh release create "$GITHUB_REF_NAME" "$dmg" --title "Wii Party QilinRecomp $VERSION" \
+              gh release create "$GITHUB_REF_NAME" "$dmg" "$zip" --title "Wii Party QilinRecomp $VERSION" \
                 --notes "$(tools/player-kit/release-notes.sh "$VERSION")"
             fi
           }
