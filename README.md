@@ -49,6 +49,8 @@ What the runtime offers (from the family's Wii runtime; each still to be checked
 - **Settings menu:** in the game (F1 or Esc), pausing it, for every option above.
 - **Platforms:** Windows, Linux on x86-64 and ARM64, macOS on Apple silicon and Intel, iPad through the Mac download, and experimental Android (ARM64) through a personal APK built on your PC.
 
+In F1, tick **Original** to compare the original picture with your current display settings. Untick it to restore your settings.
+
 ## Playing
 
 On a gamepad, the right stick turns the virtual Wii Remote. The left stick controls the Nunchuk. The Recentre binding resets the remote's direction and can be assigned to a controller button in F1. The Nunchuk checkbox plugs or unplugs the virtual attachment when the menu closes.
@@ -74,7 +76,7 @@ The Wii Remote's pointer and motion are mapped to what you have: the mouse and k
 F1 or Esc (on a controller, Back and Start together) opens the settings menu over the paused game; closing it saves.
 
 - **Controls:** every input of the Wii Remote and Nunchuk, rebound by pressing it; controller assignments per player; stick and trigger thresholds, pointer dead zone, rumble strength, volume and background muting, and the sound device (from the next start).
-- **Display:** full screen (also F11 or Alt+Enter) and which display; picture size, smooth or sharp, SMAA, AMD FSR 1 with its sharpness, plain or a CRT look; vsync; internal resolution, anisotropic filtering, MSAA anti-aliasing (off, 2x, 4x or 8x), true colour; the graphics device; texture packs. F3 shows the frame rate, F9 captures the next frames for a bug report.
+- **Display:** full screen (also F11 or Alt+Enter) and which display; picture size, smooth or sharp, SMAA, AMD FSR 1 with its sharpness, plain or a CRT look; vsync; internal resolution, anisotropic filtering, MSAA anti-aliasing (off, 2x, 4x or 8x); the graphics device; texture packs. F3 shows the frame rate, F9 captures the next frames for a bug report. 24-bit colour is enabled by default.
 - **Game:** the Wii settings the game reads (language, widescreen or 4:3, mono or stereo). Previous saves lists up to five earlier copies of each changed save file ([recovery details](docs/reliability-and-recovery.md)).
 
 The settings (`wiiparty.ini`, editable by hand), the saves (`nand/`), the pipeline cache and the log live in `qilin/wiiparty` in your per-user application data (Windows: `%LOCALAPPDATA%\qilin\wiiparty`). Send a capture (F9) or `wiiparty.log` with any bug report.
@@ -122,7 +124,7 @@ sudo apt install git cmake g++-14 libx11-dev libxext-dev libwayland-dev libxkbco
 git clone https://github.com/Qilin1066/WiiParty--QilinRecomp && cd WiiParty--QilinRecomp
 ```
 
-then build as above. Use the `low-end` or `original` preset (both draw the console's own picture), keep vsync on, and play full screen (F11). `tools/check/arm64_build.sh` cross-builds everything for the Pi's Cortex-A72.
+then build as above. Set the internal resolution to 1?, keep vsync on, and play full screen (F11). `tools/check/arm64_build.sh` cross-builds everything for the Pi's Cortex-A72.
 
 ## Using the recompiler
 
