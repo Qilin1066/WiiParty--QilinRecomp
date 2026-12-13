@@ -11,6 +11,7 @@
 #include "game.hpp"
 #include "input.hpp"
 #include "qilin/host/display.hpp"
+#include "qilin/rt/options.hpp"
 #include "qilin/rt/system.hpp"
 #if defined(QILIN_ANDROID)
 #include "android_touch.hpp"
@@ -42,7 +43,7 @@ Controls::Controls() {
     // PARTY_INPUT="A@12,Start@20.5": each pad button held for a fifth of a second at that many seconds of game time;
     // "B@12+1.5" holds it a second and a half. A Wii Remote control by its settings name ("swing_up@14+0.3",
     // "thrust@20", "sideways@3") is held as if its binding were: a stroke drawn back while held, struck when let go.
-    const auto presses = [](const char* text) {
+    const auto presses = [](const char* variable) {
         static constexpr struct {
             const char* name;
             uint32_t bit;
@@ -52,23 +53,23 @@ Controls::Controls() {
                       {"RB", host::kPadRB},     {"LT", host::kPadLT},     {"RT", host::kPadRT},     {"L3", host::kPadL3},
                       {"R3", host::kPadR3}};
         std::vector<Press> out;
+        const char* text = std::getenv(variable);
         const std::string all = text ? text : "";
         size_t at = 0;
         while (at < all.size()) {
             const size_t end = std::min(all.find(',', at), all.size());
             const std::string item = all.substr(at, end - at);
             const size_t sep = item.find('@');
-            if (sep == std::string::npos) rt::fatal(nullptr, "PARTY_INPUT: expected name@seconds at \"%s\"", item.c_str());
+            if (sep == std::string::npos) rt::fatal(nullptr, "%s: expected name@seconds at \"%s\"", variable, item.c_str());
             const std::string name = item.substr(0, sep);
-            char* rest = nullptr;
-            Press p{std::strtod(item.c_str() + sep + 1, &rest), 0.2, 0, 0};
-            if (*rest == '+') p.length = std::strtod(rest + 1, &rest);
-            if (*rest) rt::fatal(nullptr, "PARTY_INPUT: unexpected \"%s\" in \"%s\"", rest, item.c_str());
+            const auto timing = rt::parse_press_timing(std::string_view(item).substr(sep + 1));
+            if (!timing) rt::fatal(nullptr, "%s: invalid press start or duration in \"%s\"", variable, item.c_str());
+            Press p{timing->start, timing->duration, 0, 0};
             for (const auto& n : kNames)
                 if (name == n.name) p.button = n.bit;
             for (unsigned c = 0; c < kControlCount; ++c)
                 if (name == control_name(static_cast<Control>(c))) p.controls = bit(static_cast<Control>(c));
-            if (!p.button && !p.controls) rt::fatal(nullptr, "PARTY_INPUT: no pad button or control called \"%s\"", name.c_str());
+            if (!p.button && !p.controls) rt::fatal(nullptr, "%s: no pad button or control called \"%s\"", variable, name.c_str());
             out.push_back(p);
             at = end + 1;
         }
@@ -88,6 +89,8 @@ Controls::Controls() {
                 if (std::sscanf(at + 1, "%lf%n", &pt.at, &used) != 1) rt::fatal(nullptr, "%s: expected seconds after @", variable);
                 at += 1 + used;
             }
+            if (!std::isfinite(pt.x) || !std::isfinite(pt.y) || !std::isfinite(pt.at) || pt.at < 0.0)
+                rt::fatal(nullptr, "%s: coordinates and times must be finite, with nonnegative times", variable);
             if (!out.empty() && pt.at < out.back().at) rt::fatal(nullptr, "%s: times must increase", variable);
             out.push_back(pt);
             if (*at == ';') ++at;
@@ -95,8 +98,8 @@ Controls::Controls() {
         }
         return out;
     };
-    presses_[0] = presses(std::getenv("PARTY_INPUT"));
-    presses_[1] = presses(std::getenv("PARTY_INPUT2"));
+    presses_[0] = presses("PARTY_INPUT");
+    presses_[1] = presses("PARTY_INPUT2");
     scripted_second_ = std::getenv("PARTY_INPUT2") != nullptr;  // (the second Wii Remote is there from the start)
     points_[0] = points("PARTY_POINTER");
     points_[1] = points("PARTY_POINTER2");

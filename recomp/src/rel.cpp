@@ -27,7 +27,7 @@ void put_be32(uint8_t* p, uint32_t v) {
 }
 void put_be16(uint8_t* p, uint32_t v) { p[0] = static_cast<uint8_t>(v >> 8), p[1] = static_cast<uint8_t>(v); }
 
-uint32_t align_up(uint32_t v, uint32_t a) { return (v + a - 1) & ~(a - 1); }
+uint64_t align_up(uint64_t v, uint64_t a) { return (v + a - 1) & ~(a - 1); }
 
 // The relocation types OSLink applies (PowerPC EABI, and Nintendo's three of its own).
 enum : uint8_t {
@@ -143,7 +143,7 @@ ModulePlace place_module(const RelHeader& h, std::span<const uint8_t> head, uint
     p.address = address;
     p.size = size;
     p.bss_size = h.bss_size;
-    p.bss = align_up(address + p.size, std::max(h.bss_align, kPlaceAlign));
+    p.bss = static_cast<uint32_t>(align_up(uint64_t{address} + p.size, std::max(h.bss_align, kPlaceAlign)));
     p.sections.resize(h.section_count);
     p.executable.resize(h.section_count);
     for (uint32_t i = 0; i < h.section_count; ++i) {
@@ -176,17 +176,17 @@ std::expected<Layout, std::string> Layout::make(std::span<const ModuleHead> modu
     }
     std::ranges::sort(entries, {}, [](const Entry& e) { return e.h.id; });
     Layout out;
-    uint32_t at = kModuleSpace;
+    uint64_t at = kModuleSpace;
     for (const Entry& e : entries) {
         at = align_up(at, std::max(e.h.align, kPlaceAlign));
-        ModulePlace p = place_module(e.h, e.m->head, e.m->size, at);
-        const uint32_t end = align_up(p.bss + p.bss_size, kPlaceAlign);
-        if (uint64_t{end} > uint64_t{kModuleSpace} + kModuleSpaceSize)
+        const uint64_t bss = align_up(at + e.m->size, std::max(e.h.bss_align, kPlaceAlign));
+        const uint64_t end = align_up(bss + e.h.bss_size, kPlaceAlign);
+        if (end > uint64_t{kModuleSpace} + kModuleSpaceSize)
             return std::unexpected(say("the modules don't fit the module space (%llu bytes)", kModuleSpaceSize));
-        out.modules_.push_back(std::move(p));
+        out.modules_.push_back(place_module(e.h, e.m->head, e.m->size, static_cast<uint32_t>(at)));
         at = end;
     }
-    out.end_ = at;
+    out.end_ = static_cast<uint32_t>(at);
     return out;
 }
 
@@ -247,12 +247,10 @@ std::expected<LinkedModule, std::string> link_module(std::span<const uint8_t> fi
             at += step;
             if (type == R_PPC_NONE || type == R_DOLPHIN_NOP || type == R_DOLPHIN_MRKREF) continue;
             if (!section) return std::unexpected(say("REL %llu: a relocation before any section (record at %llu)", h.id, r));
-            if (!fits(at, type == R_PPC_ADDR32 || type == R_PPC_ADDR24 || type == R_PPC_REL24 || type == R_PPC_ADDR14 ||
-                                  type == R_PPC_ADDR14_BRTAKEN || type == R_PPC_ADDR14_BRNTAKEN || type == R_PPC_REL14 ||
-                                  type == R_PPC_REL14_BRTAKEN || type == R_PPC_REL14_BRNTAKEN
-                              ? 4
-                              : 2,
-                      size[section]))
+            const bool full_word = type == R_PPC_ADDR32 || type == R_PPC_ADDR24 || type == R_PPC_REL24 || type == R_PPC_ADDR14 ||
+                type == R_PPC_ADDR14_BRTAKEN || type == R_PPC_ADDR14_BRNTAKEN || type == R_PPC_REL14 ||
+                type == R_PPC_REL14_BRTAKEN || type == R_PPC_REL14_BRNTAKEN;
+            if (!fits(at, full_word ? 4 : 2, size[section]))
                 return std::unexpected(say("REL %llu: a relocation outside section %llu (record at %llu)", h.id, section, r));
             uint32_t target = addend;
             if (target_module) {
@@ -262,7 +260,7 @@ std::expected<LinkedModule, std::string> link_module(std::span<const uint8_t> fi
             }
             uint8_t* p = image + offset[section] + at;
             const uint32_t where = place.sections[section] + static_cast<uint32_t>(at);
-            const uint32_t word = read_be32(p);
+            const uint32_t word = full_word ? read_be32(p) : 0;
             switch (type) {
             case R_PPC_ADDR32: put_be32(p, target); break;
             case R_PPC_ADDR24: put_be32(p, (word & ~0x03FFFFFCu) | (target & 0x03FFFFFCu)); break;

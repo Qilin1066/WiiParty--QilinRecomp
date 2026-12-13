@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -43,7 +44,7 @@ constexpr uint32_t kModuleListHead = 0x800030C8u, kModuleListTail = 0x800030CCu,
 struct Modules {
     qilin::Layout layout;
     std::vector<std::string> names;  // by the layout's order: the file each module came from
-    std::vector<rt::FunctionEntry> table;  // main.dol's functions and every built module's
+    std::map<uint32_t, uint32_t> linked_headers;  // guest header address to active module ID
 };
 std::optional<Modules> g_modules;
 
@@ -68,7 +69,15 @@ std::vector<uint8_t> read_all(const std::filesystem::path& path) {
 // OSLink(module, bss) -> BOOL
 void OSLink(Cpu& c) {
     const uint32_t m = c.r[3], game_bss = c.r[4];
+    if (!g_modules || g_modules->linked_headers.contains(m)) {
+        c.r[3] = 0;
+        return;
+    }
     const uint32_t id = rt::peek32(m);
+    if (std::ranges::any_of(g_modules->linked_headers, [id](const auto& entry) { return entry.second == id; })) {
+        c.r[3] = 0;
+        return;
+    }
     const qilin::ModulePlace* place = g_modules->layout.find(id);
     if (!place) rt::fatal(&c, "OSLink: module %u at %08X isn't one of the disc's", id, m);
     const auto index = static_cast<size_t>(place - g_modules->layout.modules().data());
@@ -82,6 +91,7 @@ void OSLink(Cpu& c) {
         rt::fatal(&c, "module %s as the game loaded it at %08X isn't the one this program was built from", name, m);
     auto linked = qilin::link_module(file, *place, g_modules->layout);
     if (!linked) rt::fatal(&c, "module %s: %s", name, linked.error().c_str());
+    g_modules->linked_headers.emplace(m, id);
     std::memcpy(rt::guest_ptr(place->address), linked->image.data(), linked->image.size());
     std::memset(rt::guest_ptr(place->bss), 0, place->bss_size);
 
@@ -121,6 +131,10 @@ void OSLink(Cpu& c) {
 // was linked against every other at its place.
 void OSUnlink(Cpu& c) {
     const uint32_t m = c.r[3];
+    if (!g_modules || !g_modules->linked_headers.erase(m)) {
+        c.r[3] = 0;
+        return;
+    }
     const uint32_t next = rt::peek32(m + 4), prev = rt::peek32(m + 8);
     if (next) rt::poke32(next + 8, prev);
     else rt::poke32(kModuleListTail, prev);
@@ -153,23 +167,27 @@ void modules_init(const std::filesystem::path& disc) {
     const std::filesystem::path folder = disc / "files" / "rel";
     std::vector<qilin::ModuleHead> heads;
     std::vector<std::string> names;
+    std::map<std::string, std::filesystem::path> files;
     std::error_code ec;
     for (const auto& e : std::filesystem::directory_iterator(folder, ec)) {
         std::string name = qilin::utf8_path(e.path().filename());
-        if (!name.ends_with(".rel.lz")) continue;
+        if (!name.ends_with(".rel.lz") || !e.is_regular_file()) continue;
         name.resize(name.size() - 7);
-        const std::vector<uint8_t> raw = read_all(e.path());
+        if (!name.empty()) files.emplace(std::move(name), e.path());
+    }
+    if (ec || files.empty()) rt::fatal(nullptr, "the disc has no modules in %s", qilin::utf8_path(folder).c_str());
+    for (const auto& [name, path] : files) {
+        const std::vector<uint8_t> raw = read_all(path);
         qilin::ModuleHead h;
         h.size = qilin::lz11_size(raw);
         auto first = qilin::lz11_decompress(raw, 0x4C);
-        if (!first) rt::fatal(nullptr, "%s: %s", qilin::utf8_path(e.path()).c_str(), first.error().c_str());
+        if (!first) rt::fatal(nullptr, "%s: %s", qilin::utf8_path(path).c_str(), first.error().c_str());
         auto head = qilin::lz11_decompress(raw, qilin::rel_head_size(*first));
-        if (!head) rt::fatal(nullptr, "%s: %s", qilin::utf8_path(e.path()).c_str(), head.error().c_str());
+        if (!head) rt::fatal(nullptr, "%s: %s", qilin::utf8_path(path).c_str(), head.error().c_str());
         h.head = std::move(*head);
         heads.push_back(std::move(h));
-        names.push_back(std::move(name));
+        names.push_back(name);
     }
-    if (ec || heads.empty()) rt::fatal(nullptr, "the disc has no modules in %s", qilin::utf8_path(folder).c_str());
     auto layout = qilin::Layout::make(heads);
     if (!layout) rt::fatal(nullptr, "the disc's modules: %s", layout.error().c_str());
     Modules m{std::move(*layout), {}, {}};
