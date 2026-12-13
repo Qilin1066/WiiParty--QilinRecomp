@@ -182,6 +182,10 @@ unsigned import_drops(const std::filesystem::path& data_folder, const std::files
 // start (its flash copy is refreshed then).
 std::vector<uint8_t> load_shared(const std::filesystem::path& shared_dir);
 bool save_shared(const std::filesystem::path& shared_dir, std::span<const uint8_t> db, std::string& error);
+// Save only the slots changed since opening the editor. On success, edited is
+// refreshed with the committed database. A conflict leaves it untouched.
+bool save_shared_edits(const std::filesystem::path& shared_dir, std::span<const uint8_t> original,
+                       std::vector<uint8_t>& edited, std::string& error);
 // The shared database written as <dir>/export/RFL_DB.dat, a whole file a Wii
 // or Dolphin takes (Dolphin: Wii/shared2/menu/FaceLib/RFL_DB.dat).
 bool export_shared(const std::filesystem::path& shared_dir, std::filesystem::path& written, std::string& error);

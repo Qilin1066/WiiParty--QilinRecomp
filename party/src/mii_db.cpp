@@ -2,15 +2,22 @@
 #include "mii_db.hpp"
 
 #include <algorithm>
-#include <atomic>
+#include <chrono>
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <mutex>
 #include <string>
 #include <system_error>
+#include <thread>
 #if defined(_WIN32)
-#include <process.h>
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
 #else
+#include <fcntl.h>
+#include <sys/file.h>
 #include <unistd.h>
 #endif
 
@@ -41,9 +48,11 @@ void put32(std::span<uint8_t> d, size_t at, uint32_t v) {
     d[at] = uint8_t(v >> 24), d[at + 1] = uint8_t(v >> 16), d[at + 2] = uint8_t(v >> 8), d[at + 3] = uint8_t(v);
 }
 size_t slot_at(unsigned i) { return 4 + size_t{kMiiSize} * i; }
+bool has_slot(std::span<const uint8_t> db, unsigned i) { return i < kSlots && slot_at(i + 1) <= db.size(); }
 }  // namespace
 
 void seal(std::span<uint8_t> db) {
+    if (db.size() < kDatabaseSize) return;
     db[kDatabaseSize - 2] = db[kDatabaseSize - 1] = 0;
     const uint16_t crc = crc16(db.first(kDatabaseSize));
     db[kDatabaseSize - 2] = uint8_t(crc >> 8), db[kDatabaseSize - 1] = uint8_t(crc);
@@ -77,6 +86,7 @@ bool valid_database(std::span<const uint8_t> d, std::string& why) {
 }
 
 bool slot_used(std::span<const uint8_t> db, unsigned i) {
+    if (!has_slot(db, i)) return false;
     const size_t id = slot_at(i) + 0x18;
     for (size_t k = 0; k < 8; ++k)
         if (db[id + k]) return true;
@@ -85,7 +95,7 @@ bool slot_used(std::span<const uint8_t> db, unsigned i) {
 
 unsigned count_miis(std::span<const uint8_t> d) {
     unsigned n = 0;
-    for (unsigned i = 0; i < kSlots && slot_at(i + 1) <= d.size(); ++i) n += slot_used(d, i);
+    for (unsigned i = 0; has_slot(d, i); ++i) n += slot_used(d, i);
     return n;
 }
 
@@ -172,7 +182,7 @@ void put_text(Raw& m, unsigned at, std::u16string_view s) {
     // Through a zeroed field-sized copy: GCC 14 takes a bounds test inside one
     // loop over the whole field for a read past a short literal (-Warray-bounds).
     std::array<char16_t, kNameLength> field{};
-    s.copy(field.data(), std::min<std::size_t>(s.size(), kNameLength));
+    s.copy(field.data(), std::min<std::size_t>(s.find(u'\0'), kNameLength));
     for (unsigned i = 0; i < kNameLength; ++i) {
         m[at + 2 * i] = uint8_t(field[i] >> 8), m[at + 2 * i + 1] = uint8_t(field[i]);
     }
@@ -202,7 +212,8 @@ std::u16string from_utf8(std::string_view s) {
             ok = (t & 0xC0) == 0x80;
             cp = cp << 6 | (t & 0x3F);
         }
-        out += ok && cp < 0x10000 && (cp < 0xD800 || cp > 0xDFFF) ? char16_t(cp) : u'?';
+        constexpr uint32_t minimum[] = {0, 0, 0x80, 0x800, 0x10000};
+        out += ok && cp >= minimum[n] && cp < 0x10000 && (cp < 0xD800 || cp > 0xDFFF) ? char16_t(cp) : u'?';
         i += ok ? n : 1;
     }
     return out;
@@ -260,9 +271,10 @@ bool rfl_accepts(const Raw& m, std::string* why) {
 
 CreateId new_create_id(std::span<const uint8_t> db, int64_t unix_seconds) {
     constexpr int64_t k2006 = 1136073600;  // 2006-01-01 00:00 UTC
-    uint32_t t = uint32_t(std::max<int64_t>(unix_seconds - k2006, 0) / 4) & 0x0FFFFFFFu;
+    const int64_t elapsed = unix_seconds > k2006 ? unix_seconds - k2006 : 0;
+    uint32_t t = uint32_t(elapsed / 4) & 0x0FFFFFFFu;
     const auto taken = [&](const CreateId& id) {
-        for (unsigned i = 0; i < kSlots; ++i)
+        for (unsigned i = 0; has_slot(db, i); ++i)
             if (std::equal(id.begin(), id.end(), db.data() + slot_at(i) + kCreateIdAt)) return true;
         if (db.size() >= kDatabaseSize)
             for (unsigned i = 0; i < kHiddenEntries; ++i)
@@ -279,14 +291,18 @@ CreateId new_create_id(std::span<const uint8_t> db, int64_t unix_seconds) {
 
 // ---- slots
 Raw slot(std::span<const uint8_t> db, unsigned i) {
-    Raw m;
-    std::copy_n(db.data() + slot_at(i), kMiiSize, m.begin());
+    Raw m{};
+    if (has_slot(db, i)) std::copy_n(db.data() + slot_at(i), kMiiSize, m.begin());
     return m;
 }
-void put_slot(std::span<uint8_t> db, unsigned i, const Raw& m) { std::copy(m.begin(), m.end(), db.data() + slot_at(i)); }
-void clear_slot(std::span<uint8_t> db, unsigned i) { std::fill_n(db.data() + slot_at(i), kMiiSize, uint8_t{0}); }
+void put_slot(std::span<uint8_t> db, unsigned i, const Raw& m) {
+    if (has_slot(db, i)) std::copy(m.begin(), m.end(), db.data() + slot_at(i));
+}
+void clear_slot(std::span<uint8_t> db, unsigned i) {
+    if (has_slot(db, i)) std::fill_n(db.data() + slot_at(i), kMiiSize, uint8_t{0});
+}
 int first_free_slot(std::span<const uint8_t> db) {
-    for (unsigned i = 0; i < kSlots; ++i)
+    for (unsigned i = 0; has_slot(db, i); ++i)
         if (!slot_used(db, i)) return int(i);
     return -1;
 }
@@ -482,37 +498,20 @@ Raw random_mii(std::span<const uint8_t> db, std::mt19937& rng, int64_t unix_seco
 
 // ---- files
 bool read_all(const fs::path& p, std::vector<uint8_t>& out) {
-    out.clear();
     FILE* f = qilin::rt::open_file(p, "rb");
     if (!f) return false;
+    std::vector<uint8_t> loaded;
     uint8_t buf[65536];
-    for (size_t n; (n = std::fread(buf, 1, sizeof buf, f)) > 0;) out.insert(out.end(), buf, buf + n);
-    const bool ok = !std::ferror(f);
-    std::fclose(f);
+    for (size_t n; (n = std::fread(buf, 1, sizeof buf, f)) > 0;) loaded.insert(loaded.end(), buf, buf + n);
+    bool ok = !std::ferror(f);
+    ok = std::fclose(f) == 0 && ok;
+    if (ok) out.swap(loaded);
     return ok;
 }
 
 bool write_all(const fs::path& p, std::span<const uint8_t> data) {
-    // The copy's name is this process's own: two of the games running at once share the Miis'
-    // folder (each its own data folder and lock), and with one name for both, each would write
-    // into the other's copy and one rename could make a mix of the two the database.
-    static std::atomic<unsigned> serial{0};
-#if defined(_WIN32)
-    const int pid = _getpid();
-#else
-    const int pid = static_cast<int>(getpid());
-#endif
-    fs::path tmp = p;
-    tmp += ".new." + std::to_string(pid) + "." + std::to_string(serial.fetch_add(1));
-    FILE* f = qilin::rt::open_file(tmp, "wb");
-    if (!f) return false;
-    bool ok = std::fwrite(data.data(), 1, data.size(), f) == data.size();
-    ok = qilin::rt::sync_file(f) && ok;
-    ok = std::fclose(f) == 0 && ok;
-    std::error_code ec;
-    if (ok) qilin::rt::rename_file(tmp, p, ec);
-    if (!ok || ec) fs::remove(tmp, ec);
-    return ok && !ec;
+    const auto bytes = data.empty() ? std::string_view{} : std::string_view(reinterpret_cast<const char*>(data.data()), data.size());
+    return qilin::rt::write_file_atomically(p, bytes);
 }
 
 fs::path shared_folder() {
@@ -531,6 +530,62 @@ namespace {
 std::mutex g_lock;  // the shared file, between the game's thread and the menu's
 fs::path g_shared_dir, g_nand;
 
+class SharedWriteLock {
+public:
+    explicit SharedWriteLock(const fs::path& dir) {
+        std::error_code ec;
+        fs::create_directories(dir, ec);
+        if (ec) return;
+        const fs::path file = dir / "database.lock";
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+#if !defined(_WIN32)
+        const int fd = open(file.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+        if (fd < 0) return;
+#endif
+        do {
+#if defined(_WIN32)
+            handle_ = CreateFileW(file.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (handle_ != INVALID_HANDLE_VALUE) return;
+            const DWORD error = GetLastError();
+            if (error != ERROR_SHARING_VIOLATION && error != ERROR_LOCK_VIOLATION) break;
+#else
+            if (flock(fd, LOCK_EX | LOCK_NB) == 0) {
+                handle_ = fd;
+                return;
+            }
+            if (errno != EWOULDBLOCK && errno != EAGAIN && errno != EINTR) break;
+#endif
+            std::this_thread::sleep_for(std::chrono::milliseconds(25));
+        } while (std::chrono::steady_clock::now() < deadline);
+#if !defined(_WIN32)
+        close(fd);
+#endif
+    }
+    ~SharedWriteLock() {
+#if defined(_WIN32)
+        if (*this) CloseHandle(handle_);
+#else
+        if (*this) close(handle_);
+#endif
+    }
+    SharedWriteLock(const SharedWriteLock&) = delete;
+    SharedWriteLock& operator=(const SharedWriteLock&) = delete;
+    explicit operator bool() const {
+#if defined(_WIN32)
+        return handle_ != INVALID_HANDLE_VALUE;
+#else
+        return handle_ >= 0;
+#endif
+    }
+
+private:
+#if defined(_WIN32)
+    HANDLE handle_ = INVALID_HANDLE_VALUE;
+#else
+    int handle_ = -1;
+#endif
+};
+
 // A whole file: at least kFileSize bytes (RFL writes hidden Miis after the database).
 std::vector<uint8_t> whole(std::vector<uint8_t> d) {
     if (d.size() < kFileSize) d.resize(kFileSize, 0);
@@ -540,6 +595,9 @@ bool read_valid(const fs::path& p, std::vector<uint8_t>& d) {
     std::string why;
     std::error_code ec;
     return fs::is_regular_file(p, ec) && read_all(p, d) && valid_database(d, why);
+}
+bool has_database_header(std::span<const uint8_t> db) {
+    return db.size() >= kDatabaseSize && be32(db, 0) == 0x524E4F44u && be32(db, kHiddenAt) == 0x524E4844u;
 }
 // Replaces the shared database, the one before kept in <dir>/save-backups.
 bool replace_shared(const fs::path& dir, std::span<const uint8_t> d, std::string& error) {
@@ -589,12 +647,22 @@ unsigned import_drops_locked(const fs::path& data_folder, const fs::path& shared
 
 unsigned import_drops(const fs::path& data_folder, const fs::path& shared_dir, const Log& log) {
     std::lock_guard hold(g_lock);
+    const SharedWriteLock lock(shared_dir);
+    if (!lock) {
+        log("Miis: the shared database could not be locked for import");
+        return 0;
+    }
     return import_drops_locked(data_folder, shared_dir, log);
 }
 
 void prepare(const fs::path& nand, const fs::path& data_folder, const fs::path& shared_dir, const Log& log) {
     std::lock_guard hold(g_lock);
     g_nand = nand, g_shared_dir = shared_dir;
+    const SharedWriteLock lock(shared_dir);
+    if (!lock) {
+        log("Miis: the shared database could not be locked; this game's copy is unchanged");
+        return;
+    }
     const fs::path file = shared_file(shared_dir), target = nand / kDatabasePath;
     std::error_code ec;
     fs::create_directories(file.parent_path(), ec);
@@ -612,9 +680,10 @@ void prepare(const fs::path& nand, const fs::path& data_folder, const fs::path& 
         if (fs::exists(file, ec)) {
             fs::path aside = file;
             aside += ".damaged";
-            fs::remove(aside, ec);
-            qilin::rt::rename_file(file, aside, ec);
-            if (ec) {
+            if (!fs::is_regular_file(file, ec)) {
+                in_the_way = true;
+                log("Miis: " + qilin::utf8_path(file) + " isn't a database file: left as it is");
+            } else if (qilin::rt::rename_file(file, aside, ec); ec) {
                 in_the_way = true;
                 log("Miis: " + qilin::utf8_path(file) + " can't be read and can't be set aside (" + ec.message() +
                     "): left as it is, and this game plays with its own Miis this time");
@@ -649,13 +718,16 @@ void prepare(const fs::path& nand, const fs::path& data_folder, const fs::path& 
 
     // 4. Into the game's flash. A copy there holding other Miis (an import of an
     // earlier version) goes to the game's save history first.
+    shared = whole(std::move(shared));
     std::vector<uint8_t> own;
     const bool have = fs::is_regular_file(target, ec) && read_all(target, own);
     if (!have || own != shared) {
         std::string error;
         if (have && count_miis(own) > 0 && !std::equal(own.data(), own.data() + std::min<size_t>(own.size(), kHiddenAt), shared.data()) &&
-            !backup_save(nand, target, error))
+            !backup_save(nand, target, error)) {
             log("Miis: the game's own copy couldn't be kept in the save history (" + error + ")");
+            return;
+        }
         if (!write_all(target, shared)) log("Miis: " + qilin::utf8_path(target) + " couldn't be written");
     }
 }
@@ -663,6 +735,11 @@ void prepare(const fs::path& nand, const fs::path& data_folder, const fs::path& 
 void game_wrote(const Log& log) {
     std::lock_guard hold(g_lock);
     if (g_nand.empty()) return;
+    const SharedWriteLock lock(g_shared_dir);
+    if (!lock) {
+        log("Miis: the shared database could not be locked to share the game's changes");
+        return;
+    }
     std::vector<uint8_t> game, shared;
     std::string why;
     if (!read_all(g_nand / kDatabasePath, game) || !valid_database(game, why)) {
@@ -691,8 +768,13 @@ std::vector<uint8_t> load_shared(const fs::path& shared_dir) {
 
 bool save_shared(const fs::path& shared_dir, std::span<const uint8_t> db, std::string& error) {
     std::lock_guard hold(g_lock);
-    if (db.size() < kDatabaseSize) {
+    if (!has_database_header(db)) {
         error = "not a database";
+        return false;
+    }
+    const SharedWriteLock lock(shared_dir);
+    if (!lock) {
+        error = "the shared database could not be locked";
         return false;
     }
     std::vector<uint8_t> out;
@@ -703,6 +785,40 @@ bool save_shared(const fs::path& shared_dir, std::span<const uint8_t> db, std::s
     std::vector<uint8_t> now;
     if (read_all(shared_file(shared_dir), now) && now == out) return true;
     return replace_shared(shared_dir, out, error);
+}
+
+bool save_shared_edits(const fs::path& shared_dir, std::span<const uint8_t> original,
+                       std::vector<uint8_t>& edited, std::string& error) {
+    if (!has_database_header(original) || !has_database_header(edited)) {
+        error = "not a database";
+        return false;
+    }
+    std::lock_guard hold(g_lock);
+    const SharedWriteLock lock(shared_dir);
+    if (!lock) {
+        error = "the shared database could not be locked";
+        return false;
+    }
+    std::vector<uint8_t> current;
+    if (!read_valid(shared_file(shared_dir), current)) current = starter_database();
+    current = whole(std::move(current));
+    auto merged = current;
+    for (unsigned i = 0; i < kSlots; ++i) {
+        const Raw before = slot(original, i), local = slot(edited, i), remote = slot(current, i);
+        if (before == local || local == remote) continue;
+        if (before != remote) {
+            error = "Mii slot " + std::to_string(i + 1) + " changed in another editor";
+            return false;
+        }
+        put_slot(merged, i, local);
+    }
+    if (merged != current) {
+        seal(merged);
+        if (!replace_shared(shared_dir, merged, error)) return false;
+    }
+    edited.swap(merged);
+    error.clear();
+    return true;
 }
 
 bool export_shared(const fs::path& shared_dir, fs::path& written, std::string& error) {

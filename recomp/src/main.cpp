@@ -24,6 +24,7 @@
 // Listings are one line per word: address, word, text ("8000310c 4e800020 bclr 20,lt,0").
 // Exit status is non-zero on any error; nothing fails silently.
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <charconv>
 #include <cstdio>
@@ -37,6 +38,7 @@
 #include <mutex>
 #include <optional>
 #include <print>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -152,9 +154,24 @@ public:
     Output& operator=(const Output&) = delete;
     std::FILE* get() const { return file_ ? file_ : stdout; }
 
+    void finish() {
+        std::FILE* out = get();
+        const bool ok = std::ferror(out) == 0;
+        const int result = file_ ? std::fclose(out) : std::fflush(out);
+        file_ = nullptr;
+        if (result != 0 || !ok) throw Failure{"cannot finish writing the listing"};
+    }
+
 private:
     std::FILE* file_ = nullptr;
 };
+
+void write_text_file(const std::filesystem::path& path, std::string_view text) {
+    std::ofstream f(path, std::ios::binary);
+    f << text;
+    f.close();
+    if (!f) throw Failure{std::format("cannot write {}", utf8_path(path))};
+}
 
 void list_words(std::FILE* out, std::span<const uint8_t> bytes, uint32_t base) {
     for (size_t i = 0; i + 4 <= bytes.size(); i += 4) {
@@ -168,8 +185,7 @@ int cmd_info(const Args& a) {
     const Dol dol = load_dol(a.input);
     const std::string json = to_json(dol);
     if (a.json) {
-        std::ofstream f(native_path(*a.json), std::ios::binary);
-        if (!(f << json)) throw Failure{std::format("cannot write {}", *a.json)};
+        write_text_file(native_path(*a.json), json);
     } else {
         std::print("{}", json);
     }
@@ -181,16 +197,41 @@ int cmd_insns(const Args& a) {
     Output out(a.out);
     for (const DolSection& s : dol.sections)
         if (s.text) list_words(out.get(), dol.image().subspan(s.address - dol.base(), s.size), s.address);
+    out.finish();
     return 0;
 }
 
 int cmd_disasm(const Args& a) {
-    std::ifstream f(native_path(a.input), std::ios::binary);
+    if (a.base % 4 != 0) throw Failure{"the disassembly base must be a multiple of 4"};
+    const auto input = native_path(a.input);
+    std::ifstream f(input, std::ios::binary);
     if (!f) throw Failure{std::format("cannot open {}", a.input)};
-    const std::vector<uint8_t> bytes{std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>()};
-    if (bytes.size() % 4) throw Failure{std::format("{}: size is not a multiple of 4", a.input)};
+    std::error_code ec;
+    const auto measured = std::filesystem::file_size(input, ec);
+    const bool known_size = !ec;
+    constexpr uint64_t address_space = uint64_t{1} << 32;
+    if (known_size && measured % 4) throw Failure{std::format("{}: size is not a multiple of 4", a.input)};
+    if (known_size && measured > address_space - a.base)
+        throw Failure{std::format("{}: input extends beyond the 32-bit address space", a.input)};
+    if (a.out && std::filesystem::equivalent(input, native_path(*a.out), ec))
+        throw Failure{"the disassembly input and listing must be different files"};
+
     Output out(a.out);
-    list_words(out.get(), bytes, a.base);
+    std::array<uint8_t, 16 * 1024> bytes;
+    uint64_t address = a.base;
+    do {
+        f.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+        if (f.bad() || (f.fail() && !f.eof())) throw Failure{std::format("cannot read {}", a.input)};
+        const auto count = static_cast<size_t>(f.gcount());
+        if (count % 4) throw Failure{std::format("{}: size is not a multiple of 4", a.input)};
+        if (count > address_space - address)
+            throw Failure{std::format("{}: input extends beyond the 32-bit address space", a.input)};
+        if (count) list_words(out.get(), std::span(bytes).first(count), static_cast<uint32_t>(address));
+        address += count;
+    } while (!f.eof());
+    if (known_size && address - a.base != measured)
+        throw Failure{std::format("{} changed during disassembly", a.input)};
+    out.finish();
     return 0;
 }
 
@@ -203,7 +244,13 @@ int cmd_profile(const Args& a) {
         for (uint32_t pc = s.address; pc < s.end(); pc += 4, ++words) ++counts[ppc::decode(dol.u32(pc)).op];
     }
     std::vector<std::pair<ppc::Op, uint64_t>> sorted(counts.begin(), counts.end());
-    std::ranges::sort(sorted, [](const auto& x, const auto& y) { return x.second > y.second; });
+    const auto label = [](ppc::Op op) -> std::string_view {
+        return op == ppc::Op::invalid ? "(not an instruction)" : ppc::spec(op).name;
+    };
+    std::ranges::sort(sorted, [&](const auto& x, const auto& y) {
+        if (x.second != y.second) return x.second > y.second;
+        return label(x.first) < label(y.first);
+    });
     std::println("{} words in text sections, {} distinct instructions", words,
                  sorted.size() - (counts.contains(ppc::Op::invalid) ? 1 : 0));
     uint64_t paired = 0, privileged = 0, floating = 0;
@@ -212,8 +259,7 @@ int cmd_profile(const Args& a) {
         if (s.flags & ppc::kPaired) paired += n;
         if (s.flags & ppc::kPrivileged) privileged += n;
         if (s.flags & ppc::kFloat) floating += n;
-        std::println("{:>10} {:6.3f}%  {}", n, 100.0 * double(n) / double(words),
-                     op == ppc::Op::invalid ? std::string_view("(not an instruction)") : s.name);
+        std::println("{:>10} {:6.3f}%  {}", n, 100.0 * double(n) / double(words), label(op));
     }
     std::println("floating point {}, paired single {}, privileged {}", floating, paired, privileged);
     return 0;
@@ -226,8 +272,7 @@ int cmd_cfg(const Args& a) {
     cfg.run();
     std::print("{}", cfg.summary());
     if (a.json) {
-        std::ofstream f(native_path(*a.json), std::ios::binary);
-        if (!(f << cfg.to_json())) throw Failure{std::format("cannot write {}", *a.json)};
+        write_text_file(native_path(*a.json), cfg.to_json());
     }
     return 0;
 }
@@ -274,11 +319,14 @@ struct PlanRange {
     std::string plan, library;
 };
 std::vector<PlanRange> load_plan(const std::string& path) {
-    std::ifstream f(native_path(path));
+    std::ifstream f(native_path(path), std::ios::binary);
     if (!f) throw Failure{std::format("cannot read {}", path)};
     std::vector<PlanRange> out;
     std::string line;
     for (unsigned n = 1; std::getline(f, line); ++n) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.find('\0') != std::string::npos)
+            throw Failure{std::format("{}:{}: embedded NUL in plan", path, n)};
         if (line.empty() || line[0] == '#') continue;
         std::vector<std::string> col;
         for (size_t i = 0;;) {
@@ -291,11 +339,15 @@ std::vector<PlanRange> load_plan(const std::string& path) {
             throw Failure{std::format("{}:{}: expected start, end, lift|replace|drop, library", path, n)};
         PlanRange r{parse_u32("0x" + col[0]), parse_u32("0x" + col[1]), col[2], col[3]};
         if (r.end <= r.start) throw Failure{std::format("{}:{}: empty range", path, n)};
-        for (const PlanRange& o : out)  // disjoint, or one inside the other
+        for (const PlanRange& o : out) {  // disjoint, or one inside the other
+            if (r.start == o.start && r.end == o.end && (r.plan != o.plan || r.library != o.library))
+                throw Failure{std::format("{}:{}: {:08X}-{:08X} has conflicting plan rows", path, n, r.start, r.end)};
             if (r.start < o.end && o.start < r.end && !(r.start >= o.start && r.end <= o.end) && !(o.start >= r.start && o.end <= r.end))
                 throw Failure{std::format("{}:{}: {:08X}-{:08X} overlaps {:08X}-{:08X} without nesting", path, n, r.start, r.end, o.start, o.end)};
+        }
         out.push_back(std::move(r));
     }
+    if (!f.eof() || f.bad()) throw Failure{std::format("cannot read the complete plan {}", path)};
     return out;
 }
 
@@ -333,6 +385,29 @@ const char* native_memory_helper(const Dol& dol, const Function& f) {
     return nullptr;
 }
 
+constexpr std::string_view kLiftedBanner = "// Generated by qilin lift: do not edit, do not commit.\n";
+
+void remove_old_chunks(const std::filesystem::path& dir, size_t files) {
+    std::vector<std::filesystem::path> obsolete;
+    for (const auto& entry : std::filesystem::directory_iterator(dir)) {
+        const std::string name = utf8_path(entry.path().filename());
+        if (!name.starts_with("lifted_") || !name.ends_with(".cpp")) continue;
+        const auto number = std::string_view(name).substr(7, name.size() - 11);
+        size_t index = 0;
+        const auto [end, ec] = std::from_chars(number.data(), number.data() + number.size(), index);
+        if (ec != std::errc{} || end != number.data() + number.size() ||
+            index < files || name != std::format("lifted_{:03}.cpp", index)) continue;
+        if (entry.symlink_status().type() != std::filesystem::file_type::regular) continue;
+        std::ifstream old(entry.path(), std::ios::binary);
+        std::array<char, kLiftedBanner.size()> header;
+        old.read(header.data(), static_cast<std::streamsize>(header.size()));
+        const bool generated = old && std::string_view(header.data(), header.size()) == kLiftedBanner;
+        old.close();
+        if (generated) obsolete.push_back(entry.path());
+    }
+    for (const auto& path : obsolete) std::filesystem::remove(path);
+}
+
 int cmd_lift(const Args& a) {
     if (!a.out) throw Failure{"lift needs -o <directory>"};
     const Dol dol = load_dol(a.input);
@@ -357,8 +432,7 @@ int cmd_lift(const Args& a) {
             std::ifstream old(dir / name, std::ios::binary);
             if (old && std::string(std::istreambuf_iterator<char>(old), {}) == text) return;
         }
-        std::ofstream f(dir / name, std::ios::binary);
-        if (!(f << text)) throw Failure{std::format("cannot write {}", utf8_path(dir / name))};
+        write_text_file(dir / name, text);
     };
 
     const size_t total = cfg.functions().size();
@@ -395,7 +469,7 @@ int cmd_lift(const Args& a) {
     auto flush = [&] {
         if (chunk.empty() && !a.files) return;
         write(std::format("lifted_{:03}.cpp", files++),
-              std::string("// Generated by qilin lift: do not edit, do not commit.\n#include \"functions.hpp\"\n") +
+              std::string(kLiftedBanner) + "#include \"functions.hpp\"\n" +
                   (chunk_has_native ? "#include \"qilin/rt/native_memory.hpp\"\n" : "") +
                   "\nnamespace qilin::gen {\nusing namespace ::qilin::rt;\n\n" + chunk + "}  // namespace qilin::gen\n");
         chunk.clear();
@@ -445,6 +519,7 @@ int cmd_lift(const Args& a) {
     write("functions.hpp", header);
     write("table.cpp", table);
     write("unlifted.txt", unlifted);
+    remove_old_chunks(dir, files);
 
     size_t insns = 0;
     for (const auto& [start, f] : cfg.functions()) insns += f.insns.size();
@@ -467,9 +542,19 @@ int cmd_lift(const Args& a) {
 // ---- Relocatable modules (rel.hpp) ----
 
 std::vector<uint8_t> read_whole(const std::filesystem::path& path) {
-    std::ifstream f(path, std::ios::binary);
+    std::ifstream f(path, std::ios::binary | std::ios::ate);
     if (!f) throw Failure{std::format("cannot read {}", utf8_path(path))};
-    return std::vector<uint8_t>(std::istreambuf_iterator<char>(f), {});
+    const std::streamoff size = f.tellg();
+    if (size < 0) throw Failure{std::format("cannot measure {}", utf8_path(path))};
+    if (size > static_cast<std::streamoff>(UINT32_MAX))
+        throw Failure{std::format("{} exceeds the 32-bit REL file size", utf8_path(path))};
+    std::vector<uint8_t> bytes(static_cast<size_t>(size));
+    f.seekg(0);
+    if (size) f.read(reinterpret_cast<char*>(bytes.data()), size);
+    if (!f) throw Failure{std::format("cannot read the complete REL file {}", utf8_path(path))};
+    if (f.peek() != std::char_traits<char>::eof() || f.bad())
+        throw Failure{std::format("{} changed during the read", utf8_path(path))};
+    return bytes;
 }
 
 // A disc's modules: each <name>.rel.lz (or <name>.rel) in the folder, by name.
@@ -478,10 +563,14 @@ std::map<std::string, std::filesystem::path> module_files(const std::string& fol
     std::error_code ec;
     for (const auto& e : std::filesystem::directory_iterator(native_path(folder), ec)) {
         std::string name = utf8_path(e.path().filename());
-        if (name.ends_with(".rel.lz")) name.resize(name.size() - 7);
+        const bool compressed = name.ends_with(".rel.lz");
+        if (compressed) name.resize(name.size() - 7);
         else if (name.ends_with(".rel")) name.resize(name.size() - 4);
         else continue;
-        out[name] = e.path();
+        if (!e.is_regular_file()) continue;
+        if (name.empty()) throw Failure{"a REL file needs a module name before its extension"};
+        // Prefer the disc's compressed module when both representations are present.
+        if (compressed || !out.contains(name)) out[name] = e.path();
     }
     if (ec) throw Failure{std::format("cannot read the folder {}", folder)};
     if (out.empty()) throw Failure{std::format("{} has no .rel.lz or .rel files", folder)};
@@ -514,6 +603,14 @@ ModuleHead module_head(const std::filesystem::path& path) {
     m.head = first(0x4C);
     m.head = first(rel_head_size(m.head));
     return m;
+}
+
+std::string module_symbol(std::string_view name, uint32_t id) {
+    const bool identifier = !name.empty() && name.front() != '_' && name.find("__") == name.npos &&
+        std::ranges::all_of(name, [](char c) {
+            return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_';
+        });
+    return identifier ? std::format("kModule_{}", name) : std::format("kModuleById_{}", id);
 }
 
 int cmd_lift_rel(const Args& a) {
@@ -550,9 +647,12 @@ int cmd_lift_rel(const Args& a) {
         const auto header = rel_header(file);
         if (!header) throw Failure{std::format("{}: {}", name, header.error())};
         // Two files with one ID are one module: they must be the same file.
-        for (const auto& [other, other_path] : files)
-            if (other != name && module_head(other_path).head == heads[index].head && module_bytes(other_path) != file)
+        size_t other_index = 0;
+        for (const auto& [other, other_path] : files) {
+            const auto& candidate = heads[other_index++];
+            if (other != name && candidate.head == heads[index].head && module_bytes(other_path) != file)
                 throw Failure{std::format("{} and {} have module ID {} but differ", other, name, header->id)};
+        }
         const ModulePlace* place = layout->find(header->id);
         if (!place) throw Failure{"the layout has no place for the module"};
         auto linked = link_module(file, *place, *layout);
@@ -590,18 +690,18 @@ int cmd_lift_rel(const Args& a) {
 
         std::filesystem::create_directories(dir);
         auto write = [&dir](const std::string& file_name, const std::string& text) {
+            const auto output = dir / native_path(file_name);
             {
-                std::ifstream old(dir / file_name, std::ios::binary);
+                std::ifstream old(output, std::ios::binary);
                 if (old && std::string(std::istreambuf_iterator<char>(old), {}) == text) return;
             }
-            std::ofstream f(dir / file_name, std::ios::binary);
-            if (!(f << text)) throw Failure{std::format("cannot write {}", utf8_path(dir / file_name))};
+            write_text_file(output, text);
         };
         std::string decls = std::format(
-            "// Generated by qilin lift-rel from the game's {}.rel: do not edit, do not commit.\n"
+            "// Generated by qilin lift-rel from the game's module {}: do not edit, do not commit.\n"
             "// Module {} at {:08X} ({} bytes), BSS at {:08X} ({} bytes).\n"
             "#pragma once\n#include \"functions.hpp\"  // main.dol's\n\nnamespace qilin::gen {{\n",
-            name, header->id, place->address, place->size, place->bss, place->bss_size);
+            cpp_string(name), header->id, place->address, place->size, place->bss, place->bss_size);
         std::string table = std::format("// Generated by qilin lift-rel: the module's functions, by address.\n#include \"module.hpp\"\n\n"
                                         "namespace qilin::gen {{\nnamespace {{\nconst ::qilin::rt::FunctionEntry kModuleFunctions[] = {{\n");
         const size_t total = cfg.functions().size();
@@ -634,9 +734,9 @@ int cmd_lift_rel(const Args& a) {
         }
         while (written < files_wanted) flush();
         decls += "}  // namespace qilin::gen\n";
-        table += std::format("}};\n}}  // namespace\nextern const ::qilin::rt::ModuleEntry kModule_{} = {{{}u, \"{}\", \"{}\", kModuleFunctions, {}u}};\n"
+        table += std::format("}};\n}}  // namespace\nextern const ::qilin::rt::ModuleEntry {} = {{{}u, {}, \"{}\", kModuleFunctions, {}u}};\n"
                              "}}  // namespace qilin::gen\n",
-                             name, header->id, name, sha256_hex(file), n);
+                             module_symbol(name, header->id), header->id, cpp_string(name), sha256_hex(file), n);
         write("module.hpp", decls);
         write(name + "_table.cpp", table);
         write("unlifted.txt", unlifted);
@@ -665,11 +765,12 @@ int cmd_lift_rel(const Args& a) {
         size_t index;
     };
     std::vector<Job> jobs;
-    std::vector<std::string> seen;
+    std::set<uint32_t> seen;
     size_t index = 0;
     for (const auto& [name, path] : files) {
-        std::string hash = sha256_hex(read_whole(path));
-        if (std::ranges::find(seen, hash) == seen.end()) jobs.push_back({name, path, index}), seen.push_back(std::move(hash));
+        // Layout checked the headers. Each selected module checks that its aliases' decoded payloads agree.
+        const uint32_t id = read_be32(heads[index].head.data());
+        if (seen.insert(id).second) jobs.push_back({name, path, index});
         ++index;
     }
     std::vector<std::string> lines(jobs.size());
@@ -692,14 +793,24 @@ int cmd_lift_rel(const Args& a) {
     {
         // (std::thread, joined here: the Intel Macs' Apple Clang has no std::jthread.)
         std::vector<std::thread> pool;
-        for (unsigned t = std::max(1u, std::thread::hardware_concurrency()); t-- > 0;) pool.emplace_back(worker);
+        const size_t workers = std::min(jobs.size(), static_cast<size_t>(std::max(1u, std::thread::hardware_concurrency())));
+        pool.reserve(workers);
+        for (size_t t = 0; t < workers; ++t) {
+            try {
+                pool.emplace_back(worker);
+            } catch (const std::system_error&) {
+                worker();
+                break;
+            }
+        }
         for (std::thread& t : pool) t.join();
     }
     if (failed) std::rethrow_exception(failed);
     std::string decls, list;
     for (const Job& j : jobs) {
-        decls += std::format("extern const ::qilin::rt::ModuleEntry kModule_{};\n", j.name);
-        list += std::format("    &kModule_{},\n", j.name);
+        const std::string symbol = module_symbol(j.name, read_be32(heads[j.index].head.data()));
+        decls += std::format("extern const ::qilin::rt::ModuleEntry {};\n", symbol);
+        list += std::format("    &{},\n", symbol);
     }
     const std::string modules = "// Generated by qilin lift-rel --module all: the modules built into the program.\n#include \"qilin/rt/system.hpp\"\n\n"
                                 "namespace qilin::gen {\n" + decls + "extern const ::qilin::rt::ModuleEntry* const kModules[] = {\n" + list +
@@ -707,8 +818,7 @@ int cmd_lift_rel(const Args& a) {
     {
         std::ifstream old(out / "modules.cpp", std::ios::binary);
         if (!old || std::string(std::istreambuf_iterator<char>(old), {}) != modules) {
-            std::ofstream f(out / "modules.cpp", std::ios::binary);
-            if (!(f << modules)) throw Failure{std::format("cannot write {}", utf8_path(out / "modules.cpp"))};
+            write_text_file(out / "modules.cpp", modules);
         }
     }
     for (const std::string& line : lines) std::println("{}", line);
