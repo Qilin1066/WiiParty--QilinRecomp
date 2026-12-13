@@ -28,8 +28,8 @@ set -- "$scratch"/unpacked/*
 [ $# -eq 1 ] && [ -d "$1" ] || fail "the download should hold one folder"
 top=$1
 kit="$top/kit"
-title=$(sed -n 's/^title=//p' "$kit/game.txt")
-games=$(sed -n 's/^games=//p' "$kit/game.txt" | tr ';' ' ')
+title=$(smoke_flag_value title "$kit/game.txt" || true)
+games=$(smoke_flag_value games "$kit/game.txt" | tr ';,' '  ')
 [ -n "$title" ] && [ -n "$games" ] || fail "kit/game.txt has no title or games"
 grep -qx 'compiler=toolchain/zig/zig' "$kit/game.txt" && grep -qx 'compiler_args=c++' "$kit/game.txt" || fail "game.txt doesn't name zig as the compiler"
 grep -qx 'input=folder' "$kit/game.txt" || fail "game.txt's input isn't a folder"
@@ -42,7 +42,7 @@ for f in "Play $title" kit/qilin kit/toolchain/zig/zig; do [ -x "$top/$f" ] || f
 for game in $games; do
     def="$kit/games/$game.txt"
     [ -f "$def" ] || fail "no kit/games/$game.txt"
-    exe=$(sed -n 's/^exe=//p' "$def")
+    exe=$(smoke_flag_value exe "$def" || true)
     [ "$exe" = "$game" ] || fail "games/$game.txt's exe is $exe, not $game (no .exe on Linux)"
     [ -f "$kit/lib/lib$game.a" ] || fail "no kit/lib/lib$game.a"
     plan=$(sed -n 's|^step\.1=.*--plan {kit}/\([^ ]*\).*|\1|p' "$def")
@@ -150,7 +150,9 @@ done
 echo "recompiler: ok"
 
 # Nothing newer than the oldest glibc, and only the system's own libraries.
-for f in "$top/Play $title" "$kit/qilin" $(for game in $games; do echo "$scratch/$game"; done); do
+set -- "$top/Play $title" "$kit/qilin"
+for game in $games; do set -- "$@" "$scratch/$game"; done
+for f do
     symbols=$(objdump -T "$f") || fail "can't read dynamic symbols from $f"
     newest=$(printf '%s\n' "$symbols" | grep -o 'GLIBC_[0-9][0-9.]*' | sed 's/GLIBC_//' | sort -uV | tail -1)
     [ "$(printf '%s\n%s\n' "$newest" "$floor" | sort -V | tail -1)" = "$floor" ] || fail "$(basename "$f") needs glibc $newest (newer than $floor)"
