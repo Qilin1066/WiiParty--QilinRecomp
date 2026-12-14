@@ -5,6 +5,10 @@
 #include <iterator>
 #include <cstdio>
 #include <random>
+#ifdef _WIN32
+#define NOMINMAX
+#include <windows.h>
+#endif
 namespace fs = std::filesystem;
 int main() {
     fs::path folder = fs::temp_directory_path() / u8"wiiplay-history-セーブ-é-";  // a name outside the code page
@@ -64,6 +68,52 @@ int main() {
         fs::remove_all(folder / "save-backups/title/00010000");
         fs::remove_all(nand / "title/00010000");
     }
+    const auto check_retention = [&](const char* fixture, bool restore) {
+        const auto home = folder / fixture;
+        const auto root = home / "nand";
+        const auto live = root / "title/game/shared.dat";
+        fs::create_directories(live.parent_path());
+        const auto write_live = [&](const std::string& data) { std::ofstream(live, std::ios::binary) << data; };
+        const std::string prefix(16401, 'a');
+        bool saved = true;
+        for (int i = 0; i < 5; ++i) {
+            write_live(prefix + std::to_string(i));
+            saved = party::backup_save(root, live, error) && saved;
+        }
+        const auto original = party::save_backups(home);
+        check(saved && original.size() == 5 && read(original.back().file) == prefix + "0",
+              "distinct saves spanning multiple comparison chunks fill the history");
+        if (original.size() != 5) return;
+        const auto selected = original.back().file;
+        if (!restore) {
+            for (int i = 0; i < 7; ++i)
+                saved = party::backup_save(root, live, error) && saved;
+            const auto kept = party::save_backups(home);
+            check(saved && kept.size() == 5 && read(selected) == prefix + "0",
+                  "identical writes preserve distinct restore points");
+            return;
+        }
+#ifdef _WIN32
+        write_live("current save before refused restore");
+        check(party::request_save_restore(home, selected, error), "queue the oldest backup before a refused restore");
+        const HANDLE locked = CreateFileW(live.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                          nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        check(locked != INVALID_HANDLE_VALUE, "lock the restore destination without delete sharing");
+        if (locked != INVALID_HANDLE_VALUE) {
+            check(!party::apply_save_restore(home, error) && error.find("cannot restore save") != std::string::npos,
+                  "locked destination makes restore fail at replacement");
+            CloseHandle(locked);
+            check(read(live) == "current save before refused restore" &&
+                  read(selected) == prefix + "0" && party::save_backups(home).size() == 5,
+                  "a failed restore preserves the live save and all previous restore points");
+        }
+#endif
+    };
+    check_retention("repeat-fixture", false);
+#ifdef _WIN32
+    check_retention("restore-fixture", true);
+#endif
+
     const auto selected = backups.back().file; // oldest retained: exercises pruning during restore
     const std::string selected_data = read(selected);
     write("current save");
