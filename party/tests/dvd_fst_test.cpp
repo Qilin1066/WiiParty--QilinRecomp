@@ -165,6 +165,20 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "FAIL a read past a file's end: not the next file's bytes\n");
         ++failures;
     }
+    // The requested range is wholly in the padding after a.dat. Its bytes
+    // come from b.dat even when the nominal file is not present.
+    fs::remove(folder / "files" / "a.dat");
+    bool tail_ok = false;
+    try {
+        tail_ok = party::read_file(cpu, 0x10, buffer, 8, 8) == 8 &&
+                  std::memcmp(qilin::rt::guest_ptr(buffer), "BBBBBBBB", 8) == 0;
+    } catch (const std::runtime_error&) {}
+    if (!tail_ok) {
+        std::fprintf(stderr, "FAIL a padding-only read still needed the nominal file\n");
+        ++failures;
+    }
+    { std::ofstream file(folder / "files" / "a.dat", std::ios::binary); file.write("AAAAA", 5); }
+
     cpu.r[3] = 1, cpu.r[4] = fi;
     party::DVDFastOpen(cpu);
     if (cpu.r[3] != 1 || qilin::rt::peek32(fi + 0x20) != 0) {
