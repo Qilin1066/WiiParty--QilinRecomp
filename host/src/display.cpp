@@ -220,7 +220,7 @@ struct Display::Impl {
         bool rumbling = false;
         bool pressed = false;  // a button seen since it was opened (said once; it has joined)
         uint64_t used = 0;     // when last in use (SDL_GetTicksNS; 0: not yet)
-        RemoteRest rest;       // a real Wii Remote: where it last lay still
+        RemoteRest rest;       // where the motion controller last lay still
         WiiRemoteState::Dot aimed;  // and where it last pointed
     };
     std::vector<Pad> pads;                // every controller, as opened
@@ -833,9 +833,20 @@ MergedControllers merge_controllers(const std::vector<MergingPad>& pads, uint64_
     }
     if (m.leads) m.motion = m.remote;
     else
-        for (size_t i = 0; i < pads.size() && m.motion < 0; ++i)
-            if (!pads[i].remote && pads[i].motion) m.motion = int(i);
+        for (size_t i = 0; i < pads.size(); ++i)
+            if (!pads[i].remote && pads[i].motion && (m.motion < 0 || pads[i].used > pads[size_t(m.motion)].used))
+                m.motion = static_cast<int>(i);
     return m;
+}
+
+bool remote_pointing(WiiRemoteState::Dot& aimed, const WiiRemoteState::Dot& dot) {
+    if (!dot.size) {
+        aimed = {};
+        return false;
+    }
+    const bool moved = !aimed.size || std::abs(int(dot.x) - int(aimed.x)) > 24 || std::abs(int(dot.y) - int(aimed.y)) > 24;
+    if (moved) aimed = dot;
+    return moved;
 }
 
 void mouse_off_window(float& x, float& y, float w, float h, float pic_w, float pic_h) {
@@ -996,6 +1007,7 @@ bool Display::poll() {
             pad.pending = {};
             pad.accel_ready = false;
             pad.rest = {};
+            pad.aimed = {};
             pad.wii = WiiRemoteState{.present = pad.wii.present, .nunchuk = pad.wii.nunchuk, .motion_plus = pad.wii.motion_plus};
         }
         d.wheel = 0;
@@ -1060,7 +1072,7 @@ bool Display::poll() {
                     pad.accel_ready = true;
                 }
                 if (e.gsensor.sensor == SDL_SENSOR_GYRO) std::copy(e.gsensor.data, e.gsensor.data + 3, r.gyro);
-                if (pad.wii.present && pad.accel_ready && (e.gsensor.sensor == SDL_SENSOR_ACCEL || e.gsensor.sensor == SDL_SENSOR_GYRO) &&
+                if (pad.accel_ready && (e.gsensor.sensor == SDL_SENSOR_ACCEL || e.gsensor.sensor == SDL_SENSOR_GYRO) &&
                     remote_moving(pad.rest, r))
                     pad.used = d.polled;  // (the poll's time, as every other use: none of them later than another in one poll)
                 if (e.gsensor.sensor == SDL_SENSOR_ACCEL_L)
@@ -1180,11 +1192,7 @@ bool Display::poll() {
             if (pad.wii.buttons & 0x2000) held |= kPadLT;
             pad.buttons = pad.state.buttons = held;
             pad.state.stick_buttons = 0;
-            // (Pointed somewhere else: the camera's first dot moved well past its jitter from where it last was.)
-            const WiiRemoteState::Dot& dot = pad.wii.dots[0];
-            const WiiRemoteState::Dot& aimed = pad.aimed;
-            const bool pointed = aimed.size && dot.size && (std::abs(int(dot.x) - int(aimed.x)) > 24 || std::abs(int(dot.y) - int(aimed.y)) > 24);
-            if (dot.size && (pointed || !aimed.size)) pad.aimed = dot;
+            const bool pointed = remote_pointing(pad.aimed, pad.wii.dots[0]);
             if (pad.wii.buttons || pad.wii.stick_x != 0 || pad.wii.stick_y != 0 || pointed) pad.used = d.polled;
         } else if (held || pad.state.left_x != 0 || pad.state.left_y != 0 || pad.stick_x != 0 || pad.stick_y != 0) {
             pad.used = d.polled;

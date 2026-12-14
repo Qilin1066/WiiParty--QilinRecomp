@@ -199,7 +199,7 @@ struct MergingPad { bool remote = false; uint64_t used = 0; bool motion = false;
 struct MergedControllers {
     int remote = -1;     // the real Wii Remote used last (-1: none)
     bool leads = false;  // and it's played
-    int motion = -1;     // whose motion is read: the remote played, else the first other with sensors
+    int motion = -1;     // whose motion is read: the remote played, else the last-used other pad with sensors
 };
 MergedControllers merge_controllers(const std::vector<MergingPad>& pads, uint64_t others_used, uint64_t now);
 // A real Wii Remote's sensors show it in hand: turning faster than about 30 degrees a second, or its
@@ -207,6 +207,8 @@ MergedControllers merge_controllers(const std::vector<MergingPad>& pads, uint64_
 // One at rest reads under both, with its sensors' noise.
 struct RemoteRest { bool known = false; float accel[3] = {0, 0, 0}; };
 bool remote_moving(RemoteRest& rest, const MotionReading& now);
+// A newly visible infrared dot or one that moved beyond the camera's jitter.
+bool remote_pointing(WiiRemoteState::Dot& aimed, const WiiRemoteState::Dot& dot);
 
 // The mouse left a w x h window (pixels) from (x, y): it's taken to point past the window's edge
 // nearest that, by a quarter of the picture's size (pic_w x pic_h) more, so off the picture

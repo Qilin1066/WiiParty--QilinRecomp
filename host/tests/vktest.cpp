@@ -177,6 +177,23 @@ int merge_test() {
         expect({{true, t, true}, {false, t, true}}, t, t, 0, true, 0, "both used each poll");
         expect({{true, t - 1000, true}, {false, t, true}}, t, t, 0, true, 0, "both used each poll, the pad stamped later");
     }
+    expect({{true, s, true}, {false, 2 * s, true}, {false, 10 * s, true}}, 0, 10 * s, 0, false, 2,
+           "the last-used motion pad takes over from an idle remote");
+    expect({{false, 2 * s, true}, {false, 10 * s, false}, {false, 6 * s, true}}, 0, 10 * s, -1, false, 2,
+           "the last-used pad with motion wins over newer input without sensors");
+
+    qilin::host::WiiRemoteState::Dot aimed{};
+    using qilin::host::remote_pointing;
+    const bool acquired = remote_pointing(aimed, {500, 300, 1});
+    const bool jitter = remote_pointing(aimed, {501, 298, 1});
+    const bool moved = remote_pointing(aimed, {533, 300, 1});
+    const bool disappeared = remote_pointing(aimed, {});
+    const bool reacquired = remote_pointing(aimed, {533, 300, 1});
+    if (!acquired || jitter || !moved || disappeared || !reacquired) {
+        std::printf("vktest: remote pointing must detect acquisition, movement and reacquisition\n");
+        ++failures;
+    }
+
     // A remote at rest, with its sensors' noise, isn't in use; tipped or turned, it is.
     qilin::host::RemoteRest rest;
     const auto moving = [&](float ax, float ay, float az, float turn) {
