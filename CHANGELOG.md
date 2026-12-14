@@ -60,6 +60,12 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 - **A signalling NaN keeps its bits when a single becomes a double** (from Billy Hatcher QilinRecomp): `to_d` tests the bits for a NaN instead of comparing the float with itself, which can quiet it.
 - **With MSAA on, dots of the wrong colour along texture seams** (from Mario Kart: Double Dash QilinRecomp). A partly covered pixel was shaded at its centre, which can lie past the triangle's edge, so its texture coordinates ran past the edge. Multisampled draws now interpolate their colours and texture coordinates at the centroid (a SPIR-V decoration added as the shader modules are made); with MSAA off the shaders are byte for byte as before. `party_render_test` checks a texture seam (196 wrong pixels at 4x without the fix, none with).
 
+## [0.1.1] - 2026-12-14
+
+### Fixed
+
+- Fixed Windows launchers reporting a complete player kit as incomplete when opening the icon object or another file with an extended-length path.
+
 ## [0.2.4] - 2026-12-08
 
 ### Fixed
