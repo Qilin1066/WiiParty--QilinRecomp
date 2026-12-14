@@ -60,6 +60,34 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 - **A signalling NaN keeps its bits when a single becomes a double** (from Billy Hatcher QilinRecomp): `to_d` tests the bits for a NaN instead of comparing the float with itself, which can quiet it.
 - **With MSAA on, dots of the wrong colour along texture seams** (from Mario Kart: Double Dash QilinRecomp). A partly covered pixel was shaded at its centre, which can lie past the triangle's edge, so its texture coordinates ran past the edge. Multisampled draws now interpolate their colours and texture coordinates at the centroid (a SPIR-V decoration added as the shader modules are made); with MSAA off the shaders are byte for byte as before. `party_render_test` checks a texture seam (196 wrong pixels at 4x without the fix, none with).
 
+## [0.1.2] - 2026-12-14
+
+- Fix Windows launchers reporting a complete player kit as incomplete
+- Fix a compiler error in the desktop launcher build
+- Keep guest clock readings consistent across pauses
+- Preserve Wii audio DMA timing across rate changes
+- Keep Wii Remote speaker playback synchronized
+- Guard deferred Wii Remote interrupts across disconnects
+- Keep Nintendo save restores verifiable and retryable
+- Handle long Windows launcher input and tool paths
+- Fix Windows launcher reopening player kit files
+- Publish display state only after a successful present
+- Recover playback across audio device and queue changes
+- Keep Nintendo save restores from replaying after a committed replacement
+- Keep the active Android game intact until its replacement is ready
+- Recover Android on-device builds and serialize game imports
+- Preserve offscreen frame dump runs and validate capture output
+- Record diagnostics only for successfully presented frames
+- Preserve pending F9 reports on exit and track accepted presents
+- Finish F9 reports with the readable frames collected
+- Keep settings navigation in focus and consume picture preview presses
+- Route Escape to active settings widgets and reset menu state between visits
+- Track settings shortcuts in event order and honor binding deadlines
+- Keep settings menus usable after resizing, reopening and controller changes
+- Fix Vulkan settings menu initialization and format recovery
+- Select a compute-capable Vulkan queue from complete device lists
+- Use FSR only for supported viewport upscaling
+
 ## [0.1.1] - 2026-12-14
 
 ### Fixed
