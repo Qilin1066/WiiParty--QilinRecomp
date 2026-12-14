@@ -706,6 +706,7 @@ int main(int argc, char** argv) {
         qilin::host::Display::Options o;
         o.title = party::game().title;
         o.headless = offscreen;
+        if (!offscreen) o.controller_history = data / "controller-paths";
         o.fullscreen = settings.fullscreen;
         o.monitor = settings.monitor;
         o.picture = party::picture_of(settings);
