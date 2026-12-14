@@ -59,6 +59,7 @@ public:
     void set_player_controllers(const std::array<std::string, 4>& keys);
     void reset_player_order();
     bool pad_connected(int place) const;
+    uint32_t player_controller_instance(int place) const;
     std::string player_controller_name(int place) const;
     bool focused() const;
     // iPadOS and iOS: the app isn't in front (the system's "will enter the
@@ -80,7 +81,8 @@ public:
     bool wii_remote_leads() const;
     // A place's motion readings since the last call (its accelerometer and gyroscope, turned on
     // when it has them), oldest first; -1: the real Wii Remote played, else the first other controller with them.
-    std::vector<MotionReading> take_motion(int place);
+    // If requested, report the connection that supplied these samples (zero if none).
+    std::vector<MotionReading> take_motion(int place, uint32_t* controller_instance = nullptr);
     // The mouse wheel's notches turned since the last call (away from the player: positive).
     float take_wheel();
     // A key by its SDL name ("X", "Space", "Left Shift"): a code for key_down,

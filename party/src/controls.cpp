@@ -209,7 +209,10 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
         // Every controller together: a real remote lying idle doesn't take the others' pointer, stick and motion.
         if (at == -1 && wii.present && !display->wii_remote_leads()) wii = {};
         r.present = i == 0 || (i == 1 && scripted_second_) || (display && at >= 0 && display->pad_connected(at));
-        if (!r.present || focus_lost) pl.wind[0] = pl.wind[1] = {};
+        const uint32_t controller_instance = display && at >= 0 ? display->player_controller_instance(at) : 0;
+        const bool controller_changed = pl.controller_instance != controller_instance;
+        pl.controller_instance = controller_instance;
+        if (!r.present || focus_lost || controller_changed) pl.wind[0] = pl.wind[1] = {};
         if (!r.present) {  // (a controller gone: what it held is let go of, and a stroke it drew back dropped)
             pl.held_before = 0;
             continue;
@@ -293,16 +296,25 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
 
         // A motion controller: its sensors are the remote's (turned into the remote's axes as it's held:
         // pointing ahead, or sideways), and its turning points.
-        pl.real = false;
-        if ((s.motion_controls || wii.present) && ps.motion && display && at != -2 &&
-            (!display->sdl_window() || display->focused())) {
-            pl.real = true;
-            for (const host::MotionReading& m : display->take_motion(at)) {
+        const bool read_motion = (s.motion_controls || wii.present) && ps.motion && display && at != -2 && focused;
+        uint32_t motion_instance = 0;
+        const auto readings = read_motion ? display->take_motion(at, &motion_instance) : std::vector<host::MotionReading>{};
+        if (pl.motion_instance != motion_instance) {
+            pl.motion_instance = motion_instance;
+            pl.real_ns = 0;
+            pl.real_due = 0;
+            pl.real_force = {0, 0, 1};
+            pl.real_rate = {};
+            pl.real_roll = 0;
+        }
+        pl.real = motion_instance != 0;
+        if (pl.real) {
+            for (const host::MotionReading& m : readings) {
                 const motion::Vec3 a{m.accel[0], m.accel[1], m.accel[2]}, g{m.gyro[0], m.gyro[1], m.gyro[2]};
                 const auto remote = [&](motion::Vec3 v) {
                     return pl.sideways && !wii.present ? motion::Vec3{-v.z, -v.x, v.y} : motion::Vec3{v.x, -v.z, v.y};
                 };
-                const double step = pl.real_ns ? std::clamp((m.ns - pl.real_ns) * 1e-9, 0.0, 0.05) : 0.0;
+                const double step = pl.real_ns && m.ns > pl.real_ns ? std::min((m.ns - pl.real_ns) * 1e-9, 0.05) : 0.0;
                 pl.real_ns = m.ns;
                 pl.real_force = remote(a) * (1 / motion::kGravity);
                 pl.real_rate = remote(g);

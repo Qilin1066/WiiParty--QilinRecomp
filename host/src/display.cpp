@@ -1266,10 +1266,11 @@ PadState Display::pad_state(int place) const {
     all.motion = merged.motion >= 0 && impl_->pads[size_t(merged.motion)].state.motion;
     return all;
 }
-std::vector<MotionReading> Display::take_motion(int place) {
+std::vector<MotionReading> Display::take_motion(int place, uint32_t* controller_instance) {
     Impl::Pad* p = place >= 0 ? impl_->pad_at(place) : nullptr;
     if (place < 0)
         if (const int motion = impl_->merged().motion; motion >= 0) p = &impl_->pads[size_t(motion)];
+    if (controller_instance) *controller_instance = p ? p->id : 0;
     std::vector<MotionReading> out;
     if (p) out.swap(p->motion);
     // (The others' are dropped: only one player reads each controller.)
@@ -1297,6 +1298,10 @@ void Display::reset_player_order() {
     impl_->update_player_lights();
 }
 bool Display::pad_connected(int place) const { return impl_->pad_at(place) != nullptr; }
+uint32_t Display::player_controller_instance(int place) const {
+    const auto* pad = impl_->pad_at(place);
+    return pad ? pad->id : 0;
+}
 std::string Display::player_controller_name(int place) const {
     const Impl::Pad* pad = impl_->pad_at(place);
     const char* name = pad ? SDL_GetGamepadName(pad->pad) : nullptr;

@@ -60,6 +60,7 @@ private:
         float point_x = 0, point_y = 0;
         float wheel_twist = 0;
         bool sideways = false;
+        uint32_t controller_instance = 0;
         uint32_t held_before = 0;     // the controls held at the last update
         uint32_t recentre_seq = 0;
         motion::GestureCommand wind[2];
@@ -67,6 +68,7 @@ private:
         motion::GestureCommand strike[2];
         // A motion controller: its readings turned to 200 a second, the pointer's turning, and
         // its tilt (from gravity) for the twist.
+        uint32_t motion_instance = 0;
         uint64_t real_ns = 0;
         double real_due = 0;
         motion::Vec3 real_force{0, 0, 1}, real_rate;
