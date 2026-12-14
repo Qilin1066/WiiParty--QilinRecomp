@@ -170,6 +170,7 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
     const bool focused = !display || !display->sdl_window() || display->focused();
     const bool focus_lost = focused_ && !focused;
     focused_ = focused;
+    if (focus_lost) release_all(display);
     // Which controller (a place in the order they joined, display.hpp) is whose: -1 every one, -2 none.
     int place[4] = {-2, -2, -2, -2};
     if (display) {
@@ -196,9 +197,14 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
     const bool mouse_moved = display && display->mouse_moved(mx, my);
     const float wheel = display ? display->take_wheel() : 0;
 
+    // The merged read discards every controller's queue, including
+    // samples generated while the menu held the game paused.
+    if (wait_release_ && display) display->take_motion(-1);
+
     std::array<RemoteInput, kRemotes> out;
     std::array<std::vector<RealSample>, kRemotes> real_out;
     std::array<bool, kRemotes> discard_real{};
+    bool analog_held = false;
     uint32_t any_held = 0;
     for (size_t i = 0; i < kRemotes; ++i) {
         Player& pl = players_[i];
@@ -234,7 +240,7 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
 #if defined(QILIN_ANDROID)
         // The touch controls (android_touch.hpp): player one's, as the keyboard's keys. A touch on
         // the picture is the mouse (SDL's), aiming, and clicking unless the overlay's Tap says aim only.
-        const TouchHeld touch = keyboard ? android_touch::held(r.nunchuk) : TouchHeld{};
+        TouchHeld touch = keyboard ? android_touch::held(r.nunchuk) : TouchHeld{};
         if (keyboard) pad |= android_touch::tap_clicks() ? mouse : mouse & ~host::kPadClick;
         uint32_t held = controls_held(bindings_, pad, display, keyboard) | scripted | touch.controls;
 #else
@@ -243,7 +249,19 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
 #endif
         any_held |= held;
         any_held |= wii.buttons;
-        if (wait_release_) held = 0;
+        if (wait_release_) {
+            // Small resting-stick drift must not keep the release gate closed.
+            const auto moved = [](float x, float y) { return x * x + y * y > 0.15f * 0.15f; };
+            analog_held |= moved(ps.left_x, ps.left_y) || moved(ps.right_x, ps.right_y) ||
+                           moved(wii.stick_x, wii.stick_y) || ps.left_trigger > 0.10f || ps.right_trigger > 0.10f;
+#if defined(QILIN_ANDROID)
+            analog_held |= moved(touch.stick_x, touch.stick_y);
+            touch = {};
+#endif
+            held = 0;
+            ps = {};
+            wii = {};
+        }
         const uint32_t pressed = held & ~pl.held_before;  // (pressed since the last update)
 
         // The buttons: the cross pad as the player sees it.
@@ -353,7 +371,7 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
         r.motion_instance = motion_instance;
 
         // The mouse aims directly. The right stick turns the virtual remote at up to 180 degrees/s.
-        if (keyboard && mouse_moved) pl.point_x = mx, pl.point_y = my;
+        if (keyboard && !wait_release_ && mouse_moved) pl.point_x = mx, pl.point_y = my;
         if (i < 2)
             for (const Point& p : points_[i])
                 if (seconds >= p.at && seconds < p.at + 0.2) pl.point_x = p.x, pl.point_y = p.y;
@@ -371,7 +389,7 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
 
         // The twist: a motion controller's own tilt, or the triggers (as far as pressed), the keys, the wheel.
         // (A wheel's notch is 5 degrees: Pose Mii turns the Mii four times the remote's twist, and wants it within 20.)
-        if (keyboard) pl.wheel_twist = std::clamp(pl.wheel_twist + wheel * 5.0f * static_cast<float>(kDeg), -1.6f, 1.6f);
+        if (keyboard && !wait_release_) pl.wheel_twist = std::clamp(pl.wheel_twist + wheel * 5.0f * static_cast<float>(kDeg), -1.6f, 1.6f);
         float twist = pl.wheel_twist;
         const auto analog = [&](Control c, float value) {
             for (const Input& in : bindings_[c])
@@ -413,7 +431,7 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
         }
         pl.held_before = held;
     }
-    if (wait_release_ && !any_held) wait_release_ = false;
+    if (wait_release_ && focused && !any_held && !analog_held) wait_release_ = false;
     {
         std::lock_guard lock(g_input_lock);
         publish_real_motion(out, real_out, discard_real);
