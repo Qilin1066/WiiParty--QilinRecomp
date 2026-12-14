@@ -214,6 +214,7 @@ struct Display::Impl {
         PadState state;
         std::vector<MotionReading> motion;  // since the last take_motion (the newest kept: a second's worth)
         MotionReading pending;              // gathering: accelerometer and gyroscope come as separate events
+        bool accel_ready = false;
         WiiRemoteState wii;
         bool gyro = false;
         bool rumbling = false;
@@ -372,6 +373,7 @@ struct Display::Impl {
     float stick_x = 0, stick_y = 0;
     float wheel = 0;  // notches since take_wheel
     bool moved = false;
+    bool motion_focused = false;
     bool moved_unfocused = false;  // (seen while another window had the focus: reported when it's back)
     float mouse_x = 0, mouse_y = 0;  // window pixels
     float pic_x = 0, pic_y = 0, pic_w = 1, pic_h = 1;  // the picture's place, last present
@@ -897,6 +899,7 @@ Display::Display(const Options& options) : impl_(std::make_unique<Impl>()) {
         d.window = SDL_CreateWindowWithProperties(props);
         SDL_DestroyProperties(props);
         if (!d.window) die("can't open a window: %s", SDL_GetError());
+        d.motion_focused = focused();
 #if defined(QILIN_IOS)
         static const char* const ext[] = {VK_KHR_SURFACE_EXTENSION_NAME, VK_EXT_METAL_SURFACE_EXTENSION_NAME};
         d.gpu = Gpu::create(ext, true, make_metal_surface, d.window, &d.surface);
@@ -990,9 +993,10 @@ bool Display::poll() {
             pad.buttons = pad.analog_held = 0; pad.stick_x = pad.stick_y = 0;
             pad.state = PadState{.motion = pad.state.motion};
             pad.motion.clear();
-            pad.wii.buttons = 0;
-            pad.wii.stick_x = pad.wii.stick_y = 0;
-            pad.wii.dots = {};
+            pad.pending = {};
+            pad.accel_ready = false;
+            pad.rest = {};
+            pad.wii = WiiRemoteState{.present = pad.wii.present, .nunchuk = pad.wii.nunchuk, .motion_plus = pad.wii.motion_plus};
         }
         d.wheel = 0;
         rumble(false);
@@ -1001,7 +1005,12 @@ bool Display::poll() {
     while (SDL_PollEvent(&e)) {
         if (!accepts_event(e, window_id)) continue;
         // Clear input even when focus returns before this poll drains the queue.
-        if (e.type == SDL_EVENT_WINDOW_FOCUS_LOST) clear_focus_input();
+        if (e.type == SDL_EVENT_WINDOW_FOCUS_LOST) {
+            d.motion_focused = false;
+            clear_focus_input();
+        } else if (e.type == SDL_EVENT_WINDOW_FOCUS_GAINED) {
+            d.motion_focused = !d.background;
+        }
         if (e.type == SDL_EVENT_QUIT || e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) return false;
         // A new size, or a display with another mode or scale (moved, or changed under it): a new swapchain.
         if (e.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED || e.type == SDL_EVENT_WINDOW_DISPLAY_CHANGED ||
@@ -1018,12 +1027,14 @@ bool Display::poll() {
         if (e.type == SDL_EVENT_WILL_ENTER_BACKGROUND || e.type == SDL_EVENT_DID_ENTER_BACKGROUND) {
             if (!d.background) {
                 d.background = true;
+                d.motion_focused = false;
                 clear_focus_input();
                 vkDeviceWaitIdle(d.gpu.device);
                 say("the app is in the background: the game is paused");
             }
         } else if (e.type == SDL_EVENT_DID_ENTER_FOREGROUND && d.background) {
             d.background = false;
+            d.motion_focused = true;
             d.need_rebuild = true, d.suboptimal_rebuilds = 0;
             say("the app is in front again: the game goes on");
         }
@@ -1038,17 +1049,23 @@ bool Display::poll() {
             continue;
         }
         if (e.type == SDL_EVENT_GAMEPAD_SENSOR_UPDATE) {
+            if (!d.motion_focused ||
+                !std::all_of(e.gsensor.data, e.gsensor.data + 3, [](float value) { return std::isfinite(value); }))
+                continue;
             for (Impl::Pad& pad : d.pads) {
                 if (pad.id != e.gsensor.which) continue;
                 MotionReading& r = pad.pending;
-                if (e.gsensor.sensor == SDL_SENSOR_ACCEL) std::copy(e.gsensor.data, e.gsensor.data + 3, r.accel);
+                if (e.gsensor.sensor == SDL_SENSOR_ACCEL) {
+                    std::copy(e.gsensor.data, e.gsensor.data + 3, r.accel);
+                    pad.accel_ready = true;
+                }
                 if (e.gsensor.sensor == SDL_SENSOR_GYRO) std::copy(e.gsensor.data, e.gsensor.data + 3, r.gyro);
-                if (pad.wii.present && (e.gsensor.sensor == SDL_SENSOR_ACCEL || e.gsensor.sensor == SDL_SENSOR_GYRO) &&
+                if (pad.wii.present && pad.accel_ready && (e.gsensor.sensor == SDL_SENSOR_ACCEL || e.gsensor.sensor == SDL_SENSOR_GYRO) &&
                     remote_moving(pad.rest, r))
                     pad.used = d.polled;  // (the poll's time, as every other use: none of them later than another in one poll)
                 if (e.gsensor.sensor == SDL_SENSOR_ACCEL_L)
                     std::copy(e.gsensor.data, e.gsensor.data + 3, pad.wii.nunchuk_accel);
-                if (e.gsensor.sensor == SDL_SENSOR_GYRO || (e.gsensor.sensor == SDL_SENSOR_ACCEL && !pad.gyro)) {
+                if (pad.accel_ready && (e.gsensor.sensor == SDL_SENSOR_GYRO || (e.gsensor.sensor == SDL_SENSOR_ACCEL && !pad.gyro))) {
                     r.ns = e.gsensor.sensor_timestamp;
                     if (pad.motion.size() >= 1000) pad.motion.erase(pad.motion.begin());
                     pad.motion.push_back(r);
@@ -1077,7 +1094,8 @@ bool Display::poll() {
     // (A leave as a click on another window took the focus would otherwise be lost: the pointer
     // stayed where it was until the mouse moved again.)
     d.moved = mouse_report(focused(), d.moved, d.moved_unfocused);
-    if (!focused()) {
+    d.motion_focused = focused();
+    if (!d.motion_focused) {
         clear_focus_input();
         return true;
     }
