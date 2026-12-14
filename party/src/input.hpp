@@ -4,11 +4,13 @@
 // side, under one lock.
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstdint>
 #include <deque>
 #include <mutex>
+#include <vector>
 
 #include "motion.hpp"
 
@@ -45,6 +47,7 @@ struct RemoteInput {
     // A controller with motion sensors: its readings (g_real_samples) are
     // the remote's accelerometer and gyroscope.
     bool real = false;
+    uint32_t motion_instance = 0;
 };
 // A motion-sensing controller's reading, in the remote's own axes (motion.hpp
 // Body::Real), queued at the remote's 200 a second.
@@ -55,6 +58,23 @@ struct RealSample {
 inline std::mutex g_input_lock;
 inline std::array<RemoteInput, kRemotes> g_remote_input;
 inline std::array<std::deque<RealSample>, kRemotes> g_real_samples;  // (oldest first)
+
+// With g_input_lock held, publish the input and the matching sensor reports.
+inline void publish_real_motion(const std::array<RemoteInput, kRemotes>& input,
+                                const std::array<std::vector<RealSample>, kRemotes>& readings,
+                                const std::array<bool, kRemotes>& discard) {
+    constexpr size_t kPendingReports = 9;  // one report now, up to 40 ms still queued
+    for (size_t i = 0; i < kRemotes; ++i) {
+        auto& queue = g_real_samples[i];
+        if (discard[i] || input[i].motion_instance != g_remote_input[i].motion_instance) queue.clear();
+        const auto& samples = readings[i];
+        const size_t take = std::min(samples.size(), kPendingReports);
+        while (queue.size() + take > kPendingReports) queue.pop_front();
+        queue.insert(queue.end(), samples.end() - take, samples.end());
+    }
+    g_remote_input = input;
+}
+
 
 // Whether the guest wants each remote to rumble.
 inline std::array<std::atomic<bool>, kRemotes> g_rumble{};

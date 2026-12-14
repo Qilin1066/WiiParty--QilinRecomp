@@ -93,6 +93,7 @@ struct Channel {
     uint32_t seen_strike[2] = {0, 0};
     double held[2] = {0, 0};
     RealSample last_real = kStillRemote;
+    uint32_t motion_instance = 0;
     m::Sample sample;
     uint16_t buttons = 0;  // with the sample
 };
@@ -170,6 +171,7 @@ void disconnect(uint32_t ch) {
         p.nunchuk_body = {};
         p.held[0] = p.held[1] = 0;
         p.last_real = kStillRemote;
+        p.motion_instance = 0;
         p.rotation = {};
         {
             std::lock_guard lock(g_input_lock);
@@ -188,12 +190,15 @@ void make_sample(Cpu& c, uint32_t ch) {
     {
         std::lock_guard lock(g_input_lock);
         in = g_remote_input[ch];
+        if (in.motion_instance != p.motion_instance) {
+            p.last_real = kStillRemote;
+            p.motion_instance = in.motion_instance;
+        }
         auto& q = g_real_samples[ch];
         if (!q.empty()) {
             p.last_real = q.front();
             q.pop_front();
         }
-        while (q.size() > 8) q.pop_front();  // (more than 40 ms behind: catch up)
     }
     p.nunchuk = in.nunchuk;
     const bool motion_plus_available = !in.native || in.motion_plus;
