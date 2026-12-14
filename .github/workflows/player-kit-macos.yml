@@ -42,9 +42,9 @@ env:
   CEREAL_REV: a56bad8bbb770ee266e930c95d37fff2a5be7fea
   CEREAL_LICENSE_SHA256: 58604a126af6a671ea390ee3d5b3e42228aa59b2858fb7af1d5b20b31739ccbb
 
-# A newer push to a branch replaces the run before it; a tag's run (a release) is never cancelled.
+# New runs supersede older automatic runs for the same ref. Tag and manual runs each have their own group.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')) && github.run_id || 'latest' }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')) && github.run_id || 'latest' }}
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
