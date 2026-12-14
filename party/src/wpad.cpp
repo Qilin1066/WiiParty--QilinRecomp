@@ -52,6 +52,7 @@ constexpr uint16_t kButtonZ = 0x2000, kButtonC = 0x4000;
 constexpr uint8_t kMplsOff = 0, kMplsAlone = 4, kMplsNunchuk = 5, kMplsClassic = 7, kMplsCheck = 0x80;
 constexpr uint64_t kMplsCompletionQueued = UINT64_MAX;
 constexpr uint64_t kSampleTicks = kTimerHz / 200;  // the remote reports at 200 Hz
+constexpr uint64_t kQueuedSamples = 8;  // At most 40 ms of reports await guest interrupt delivery.
 constexpr RealSample kStillRemote{{0, 0, 1}, {}};
 // KPAD's aiming height: the pointer's middle sits this far up the camera's picture (bar below the screen) or down (above).
 // The games set their own (KPADSetSensorHeight: RP's engine asks 0.35 with the bar below, -0.15 above), and the pose that
@@ -76,6 +77,7 @@ double sensor_height(uint32_t ch) {
 struct Channel {
     uint32_t connect_cb = 0, extension_cb = 0, sampling_cb = 0;
     bool connected = false;      // once its connect callback has run
+    bool connecting = false, disconnecting = false;  // transitions awaiting delivery
     uint32_t format = 0;
     uint32_t dpd = 0;            // the camera's mode: 0 off, 1 basic, 3 standard, 5 extended
     bool speaker = false;
@@ -87,6 +89,7 @@ struct Channel {
     uint64_t mpls_due = 0;
     uint32_t mpls_cb = 0;
     uint64_t next_sample = 0;
+    uint64_t pending_samples = 0, sample_epoch = 0;
     m::Body remote, nunchuk_body;
     m::Quat rotation;
     uint32_t recentre_seq = 0;
@@ -127,9 +130,10 @@ uint8_t device_for(const Channel& c) {
 void announce_extension(Cpu& c, uint32_t ch) {
     Channel& p = g_ch[ch];
     p.dev = device_for(p);
-    if (p.extension_cb) {
-        guest_callback(c, p.extension_cb, ch, kDevInitializing);
-        guest_callback(c, p.extension_cb, ch, p.dev);
+    if (const uint32_t cb = p.extension_cb) {
+        guest_callback(c, cb, ch, kDevInitializing);
+        // The guest may unregister or replace the callback while handling initialization.
+        if (p.extension_cb == cb) guest_callback(c, cb, ch, p.dev);
     }
 }
 
@@ -143,8 +147,12 @@ bool present(uint32_t ch) {
 // on a remote that is already on: the console's remotes take seconds to connect, after everything
 // has set its callback, so each one set learns of the remote.
 void connect(uint32_t ch) {
+    if (g_ch[ch].connecting) return;
+    g_ch[ch].connecting = true;
     post_interrupt([ch](Cpu& c) {
         Channel& p = g_ch[ch];
+        p.connecting = false;
+        if (!p.connect_cb || !present(ch)) return;
         if (!p.connected) {
             p.next_sample = 0;
             std::lock_guard lock(g_input_lock);
@@ -158,11 +166,18 @@ void connect(uint32_t ch) {
     });
 }
 void disconnect(uint32_t ch) {
+    if (g_ch[ch].disconnecting) return;
+    g_ch[ch].disconnecting = true;
     post_interrupt([ch](Cpu& c) {
         Channel& p = g_ch[ch];
-        if (!p.connected) return;
+        p.disconnecting = false;
+        if (!p.connected || present(ch)) return;
         const uint32_t mpls_cb = p.mpls_cb;
         p.connected = false;
+        ++p.sample_epoch;
+        p.pending_samples = 0;
+        g_speakers[ch].reset();
+        g_speakers[ch].set_muted(false);
         p.dpd = 0, p.speaker = false, p.mpls = kMplsOff, p.mpls_cb = 0, p.mpls_due = 0;
         // A new controller on this channel starts without the previous one's input or motion.
         p.buttons = 0;
@@ -279,12 +294,19 @@ void poll_remotes() {
             });
         }
         if (p.next_sample == 0) p.next_sample = now;
-        while (now >= p.next_sample) {
-            p.next_sample += kSampleTicks;
-            post_interrupt([ch](Cpu& c) {
-                if (!g_ch[ch].connected) return;
+        if (now < p.next_sample) continue;
+        const uint64_t elapsed = (now - p.next_sample) / kSampleTicks + 1;
+        p.next_sample += elapsed * kSampleTicks;
+        const uint64_t count = std::min(elapsed, kQueuedSamples - p.pending_samples);
+        p.pending_samples += count;
+        for (uint64_t i = 0; i < count; ++i) {
+            post_interrupt([ch, epoch = p.sample_epoch](Cpu& c) {
+                Channel& remote = g_ch[ch];
+                if (remote.sample_epoch != epoch) return;
+                --remote.pending_samples;
+                if (!remote.connected) return;
                 make_sample(c, ch);
-                if (g_ch[ch].sampling_cb) guest_callback(c, g_ch[ch].sampling_cb, ch, 0);
+                if (remote.sampling_cb) guest_callback(c, remote.sampling_cb, ch, 0);
             });
         }
     }
