@@ -208,7 +208,7 @@ MergedControllers merge_controllers(const std::vector<MergingPad>& pads, uint64_
 // acceleration over a quarter of gravity from where it last lay still (`rest`, which then follows it).
 // One at rest reads under both, with its sensors' noise.
 struct RemoteRest { bool known = false; float accel[3] = {0, 0, 0}; };
-bool remote_moving(RemoteRest& rest, const MotionReading& now);
+bool remote_moving(RemoteRest& rest, const MotionReading& now, bool gyro_sample = true);
 // A newly visible infrared dot or one that moved beyond the camera's jitter.
 bool remote_pointing(WiiRemoteState::Dot& aimed, const WiiRemoteState::Dot& dot);
 
