@@ -13,6 +13,10 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-15
+
+- Include the runtime and player-kit fixes integrated on main since the last release candidate.
+
 ### Wii Party
 
 - **Experimental Android (ARM64) download** (Mario Kart: Double Dash!! QilinRecomp's design, as Wii Sports and Wii Play QilinRecomp's): `...-android-arm64.zip`, the runtime (`lib/libwii_android_kit.a`, `lib/libwiiparty.a`) with an SDL3 Gradle app, and `...-android-setup-windows-x64.zip`, a Windows setup (**Set up Wii Party for Android.exe**) that downloads the build tools, recognises the game from the player's extracted disc with `qilin identify`, runs `game.txt`'s steps (`qilin lift` of main.dol, then `qilin lift-rel --module all` of the modules) with the kit's plan and builds a personal APK (`build-apk.py`, `WiiParty-Android.apk`, `io.github.qilin1066.wiiparty`), saves it or installs it over USB. Android 13+, ARM64 and Vulkan 1.3; the app copies the disc's folder in from the phone's storage. Touch controls on SDL's touch pointer: a touch points and presses A (or only points), the remote's buttons, a stick (the cross pad, or the Nunchuk's when one is plugged in) and the desktop's motion keys as buttons (Swing, Tilt, Thrust, Flick, Shake, Sideways, Recentre); a Settings button opens the settings menu, which takes touch. The download carries no game code. Not yet tested on a physical device. `party_touch_test`, `party_android_builder_test`, `party_android_touch_layout_test` (with a JDK), and CI's cross-build, link check and synthetic APK (`player-kit-android.yml`).
