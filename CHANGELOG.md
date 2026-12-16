@@ -13,9 +13,22 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 
 ## [Unreleased]
 
+## [0.1.8] - 2026-12-16
+
+### Changed
+
+- **The build's version and platform are now the first line of every log and crash report**, and of what is printed before the game starts: a mistake on the command line, or the game already running.
+- **Faster start-up**: the game reads only the head of each of its 115 modules when it starts (4 KiB each), not all 29.6 MB of them.
+- **The disc folder is found from what the player gives** (the folder holding `DATA`, or `sys`), and otherwise a message says which folder to give; another region's or revision's disc is named as such, not reported as a checksum mismatch.
+- **Help that describes Wii Party**: the Nunchuk and motion help in the settings menu and in `wiiparty.ini` was Wii Sports's, Resort's and Wii Play's; the README lists the default controls and the downloads, and no longer shows a garbled "1?". The log says when the language chosen in `[console] language` isn't on the disc, and which one the game reads instead.
+
 ### Fixed
 
+- **The settings menu now takes controller and keyboard input every time it is opened, not only the first time** (issue #11 of Toy Commander QilinRecomp, the same menu): from the second visit on its window opened without focus, so only the mouse could move in it.
 - **A and B (and X and Y) swapped on a Switch Pro Controller or Joy-Cons** (#7 of Rhythm Heaven Fever QilinRecomp, the same input code): SDL3 names a pad's face buttons by place (bottom, right, left, top), and the host took them as an Xbox pad's A, B, X, Y, so the Switch's button printed A was the Wii Remote's B. `pad:A`, `pad:B`, `pad:X` and `pad:Y` now mean the buttons printed with those letters wherever SDL reports all four (`SDL_GetGamepadButtonLabel`: Switch Pro, Joy-Cons, GameCube-style pads; asked again when SDL remaps a pad); Xbox and PlayStation pads are unchanged. The saved bindings keep their names, so on the defaults a Nintendo pad is now right with nothing to do; only someone who swapped `pad:A` and `pad:B` by hand in `wiiparty.ini` to work around this has to undo it (Controls page, back to the defaults). `qilin_face_buttons_test`.
+- **Smoother pictures on Windows with vsync**: the pictures between the game's frames were timed one refresh late when the display's vertical blank was still ahead.
+- **The game's processes switch with their numbers intact**: a switch between the scenes' and minigames' processes saved and put back some floating-point registers with the PC's conversions, not the Wii's, which could change their values.
+- **Controllers and sound**: a controller that can't be opened is reported once, not over and over (and again once it is plugged back in); a chosen sound device that is busy or falls quiet is tried again less and less often, so the sound no longer swaps between it and the default every couple of seconds. The log's speaker report covers all four remotes, not only the first two.
 
 ## [0.1.7] - 2026-12-15
 
