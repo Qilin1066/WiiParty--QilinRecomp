@@ -19,7 +19,7 @@ It is one of the QilinRecomp Wii projects and started from the runtime of the fa
 | Minigames, party modes | ✅ Derby Dash (mg400) and Flap Hurdles (mg405, which rewinds processes to checkpoints: [coroutines.cpp](party/src/coroutines.cpp)) play through to their podiums; the other ~80 and the party modes not tried. A build has the modules `QILIN_PARTY_MODULES` names (all of them by default) and says which one the game wanted if it lacks it |
 | Miis (the family's collection as the console's Mii database) | ✅ the starter Miis on the title screen, in Mii selection, as CPU players and as jockeys in Derby Dash; 🔧 a player's own Miis not tried |
 | Sound, input (pointer, motion, up to four players) | ✅ the pointer and buttons drive the menus (scripted, PARTY_POINTER/PARTY_INPUT); 🔧 sound plays (music-like in a PARTY_WAV capture, not listened to); motion in a minigame not checked |
-| Player downloads, launcher | ❌ still the base's; to adapt |
+| Player downloads, launcher | ✅ Windows, Linux and macOS downloads (the launcher builds the game on your computer from your own disc); 🔧 Android experimental |
 | CI | 🔧 the base's workflows, warnings as errors; the game-specific jobs to adapt |
 
 ## Features
@@ -59,7 +59,9 @@ For a real Wii Remote on desktop, connect it through the operating system's Blue
 
 ### The downloads
 
-Not yet: the player downloads and the launcher are still the base project's and will be adapted once the game plays. Until then, build it from the source (below), or on Windows double-click **`Play Wii Party.bat`** (it needs Visual Studio 2022 with "Desktop development with C++"), and on Linux or macOS run `./party.sh party`.
+Each [release](https://github.com/Qilin1066/WiiParty--QilinRecomp/releases) has a download for Windows (`WiiParty--QilinRecomp-<version>-windows-x64.zip`), Linux (`...-linux-x86_64.tar.gz`, `...-linux-arm64.tar.gz`) and macOS (`...-macos.dmg`). None holds any of the game: unpack it, open **Play Wii Party**, and choose your disc image (`.wbfs`, `.iso` or `.rvz`, which your own Dolphin unpacks) or the folder you extracted the disc into (the one holding `sys` and `files`; if Dolphin made a `DATA` folder inside the one you picked, that `DATA` folder). The launcher checks that it is Wii Party (USA, `SUPE01`, revision 0) and says so if it is another release or revision, then builds the game from it on your computer, once: about 10 minutes on a fast 8-core PC, half an hour or more on a slower one, and 3 GB of free space. Then click Play. The README in each download has the details (updates, removing a game, where the logs are).
+
+To build it from the source instead, see [Building](#building), or on Windows double-click **`Play Wii Party.bat`** (it needs Visual Studio 2022 with "Desktop development with C++"), and on Linux or macOS run `./party.sh party`. Given a folder by hand, `wiiparty` also takes the one holding the disc's `DATA` folder, and says which folder it needs when it isn't given one with `sys/main.dol`.
 
 ### Android
 
@@ -69,7 +71,28 @@ An experimental Android download (as Mario Kart: Double Dash!! QilinRecomp's), `
 
 ### Controls
 
-The Wii Remote's pointer and motion are mapped to what you have: the mouse and keyboard, a gamepad's sticks, buttons and motion sensors, or a real Wii Remote. The settings menu's Controls page lists every input and rebinds each by pressing it; the table of the default inputs will be listed here.
+The Wii Remote's pointer and motion are mapped to what you have: the mouse and keyboard, a gamepad's sticks, buttons and motion sensors, or a real Wii Remote. The settings menu's Controls page lists every input and rebinds each by pressing it. The defaults (gamepad buttons by an Xbox pad's names):
+
+| Wii Remote | Gamepad | Keyboard and mouse |
+|---|---|---|
+| Pointer | right stick (or the controller's motion sensors) | the mouse |
+| A | A | left mouse button, Space |
+| B | B | right mouse button, Left Shift |
+| 1, 2 | X, Y | 1, 2 |
+| +, − | Start, Back | Return, Backspace |
+| Home | Guide | H |
+| Cross pad | D-pad (and the left stick, without a Nunchuk; held sideways, the left stick tilts and turns the remote) | arrow keys |
+| Swing left, right, up, down | | J, L, I, K |
+| Thrust; Nunchuk thrust | R3; L3 | U; O |
+| Flick up, shake | | Y, G |
+| Twist left, right | LT, RT | Q, E (and the mouse wheel) |
+| Tilt forward, back | | F, V |
+| Hold sideways (switch) | | Tab |
+| Point at the middle (recentre) | | middle mouse button, R |
+| Nunchuk C, Z | LB, RB | C, Z |
+| Nunchuk stick | left stick (with a Nunchuk plugged in) | W, A, S, D |
+
+Escape, F1, F3, F9 and F11 are kept for the program (below) and can't be bound.
 
 ### Settings
 
@@ -124,7 +147,7 @@ sudo apt install git cmake g++-14 libx11-dev libxext-dev libwayland-dev libxkbco
 git clone https://github.com/Qilin1066/WiiParty--QilinRecomp && cd WiiParty--QilinRecomp
 ```
 
-then build as above. Set the internal resolution to 1?, keep vsync on, and play full screen (F11). `tools/check/arm64_build.sh` cross-builds everything for the Pi's Cortex-A72.
+then build as above. Set the internal resolution to 1x, keep vsync on, and play full screen (F11). `tools/check/arm64_build.sh` cross-builds everything for the Pi's Cortex-A72.
 
 ## Using the recompiler
 

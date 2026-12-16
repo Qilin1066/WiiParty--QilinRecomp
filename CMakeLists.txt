@@ -438,7 +438,7 @@ if(NOT QILIN_SANITIZE)
     target_link_libraries(qilin_crash_report_test PRIVATE qilin_rt qilin_warnings)
     add_test(NAME qilin_crash_report_test_fault COMMAND qilin_crash_report_test fault)
     set_tests_properties(qilin_crash_report_test_fault PROPERTIES TIMEOUT 30
-        PASS_REGULAR_EXPRESSION "crashed: (an access violation|a segmentation fault|a bus error)[^\n]*\n  .not on a guest thread: on the test's thread[^\n]*\n  build: the test's build 1.2.3")
+        PASS_REGULAR_EXPRESSION "crashed: (an access violation|a segmentation fault|a bus error)[^\n]*\n  .not on a guest thread: on the test's thread[^\n]*\n  build: the test's build 1.2.3 \\((Windows|Linux|macOS) (x86-64|ARM64)\\)")
     add_test(NAME qilin_crash_report_test_overflow COMMAND qilin_crash_report_test overflow)
     set_tests_properties(qilin_crash_report_test_overflow PROPERTIES TIMEOUT 30
         PASS_REGULAR_EXPRESSION "crashed: (a stack overflow|a segmentation fault|a bus error)[^\n]*\n  .not on a guest thread: on the test's thread")
@@ -940,6 +940,15 @@ if(NOT QILIN_SANITIZE)
     endif()
     add_test(NAME qilin_dol_load_test COMMAND qilin_dol_load_test "${CMAKE_CURRENT_BINARY_DIR}/dol-load-check-$<CONFIG>")
 endif()
+
+# The modules' decompression, headers, layout and linker (recomp/src/rel.*), which the lifter and
+# the runtime's OSLink share, on synthetic modules.
+add_executable(qilin_rel_test recomp/tests/rel_test.cpp)
+target_link_libraries(qilin_rel_test PRIVATE qilin_dol qilin_warnings)
+if(COMMAND qilin_tool)
+    qilin_tool(qilin_rel_test)
+endif()
+add_test(NAME qilin_rel_test COMMAND qilin_rel_test)
 
 # Malformed extracted-disc tables must stop before unsafe paths or directory walks.
 add_executable(qilin_dvd_fst_test party/tests/dvd_fst_test.cpp)

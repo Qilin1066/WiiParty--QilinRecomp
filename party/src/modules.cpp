@@ -14,6 +14,8 @@
 #include "modules.hpp"
 
 #include <algorithm>
+#include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <map>
 #include <optional>
@@ -54,16 +56,37 @@ const rt::ModuleEntry* built(uint32_t id) {
     return nullptr;
 }
 
-std::vector<uint8_t> read_all(const std::filesystem::path& path) {
+// A file's first `most` bytes (all of it if it's shorter); `whole` says whether that was all of it.
+std::vector<uint8_t> read_start(const std::filesystem::path& path, size_t most, bool& whole) {
     std::vector<uint8_t> out;
-    if (std::FILE* f = rt::open_file(path, "rb")) {
-        uint8_t buffer[65536];
-        for (size_t n; (n = std::fread(buffer, 1, sizeof buffer, f)) > 0;) out.insert(out.end(), buffer, buffer + n);
-        std::fclose(f);
-    } else {
-        rt::fatal(nullptr, "cannot read %s", qilin::utf8_path(path).c_str());
-    }
+    std::FILE* f = rt::open_file(path, "rb");
+    if (!f) rt::fatal(nullptr, "cannot read %s: extract the whole disc again (files/rel next to sys)", qilin::utf8_path(path).c_str());
+    uint8_t buffer[65536];
+    for (size_t n; out.size() < most && (n = std::fread(buffer, 1, std::min(sizeof buffer, most - out.size()), f)) > 0;)
+        out.insert(out.end(), buffer, buffer + n);
+    whole = out.size() < most || std::fgetc(f) == EOF;
+    const bool failed = std::ferror(f) != 0;  // (after the probe for more, which can fail too)
+    std::fclose(f);
+    if (failed) rt::fatal(nullptr, "cannot finish reading %s (the drive it is on stopped answering?)", qilin::utf8_path(path).c_str());
     return out;
+}
+
+// A compressed module's header and section table (its head), from as little of the file as holds
+// them: its first 4 KiB, or the whole file where they reach past those (none of Wii Party's do).
+// Reading every file whole took 29.6 MB from the disc at each start for 115 heads of a few hundred
+// bytes.
+std::vector<uint8_t> module_head(const std::filesystem::path& path, uint32_t& size) {
+    constexpr size_t kStart = 4096;
+    bool whole = false;
+    std::vector<uint8_t> raw = read_start(path, kStart, whole);
+    for (;;) {
+        size = qilin::lz11_size(raw);
+        auto first = qilin::lz11_decompress(raw, 0x4C);
+        auto head = first ? qilin::lz11_decompress(raw, qilin::rel_head_size(*first)) : first;
+        if (head) return std::move(*head);
+        if (whole) rt::fatal(nullptr, "%s: %s", qilin::utf8_path(path).c_str(), head.error().c_str());
+        raw = read_start(path, SIZE_MAX, whole);
+    }
 }
 
 // OSLink(module, bss) -> BOOL
@@ -88,7 +111,9 @@ void OSLink(Cpu& c) {
                   "(CMake's QILIN_PARTY_MODULES)", name, id);
     const std::span<const uint8_t> file(rt::guest_ptr(m), place->size);
     if (qilin::sha256_hex(file) != code->sha256)
-        rt::fatal(&c, "module %s as the game loaded it at %08X isn't the one this program was built from", name, m);
+        rt::fatal(&c, "module %s as the game loaded it at %08X isn't the one this program was built from: the disc's "
+                  "files/rel/%s.rel.lz differs from the one the build lifted (modified or damaged, or the game was built from another "
+                  "copy): extract the disc again, or build the game again from this one", name, m, name);
     auto linked = qilin::link_module(file, *place, g_modules->layout);
     if (!linked) rt::fatal(&c, "module %s: %s", name, linked.error().c_str());
     g_modules->linked_headers.emplace(m, id);
@@ -177,14 +202,8 @@ void modules_init(const std::filesystem::path& disc) {
     }
     if (ec || files.empty()) rt::fatal(nullptr, "the disc has no modules in %s", qilin::utf8_path(folder).c_str());
     for (const auto& [name, path] : files) {
-        const std::vector<uint8_t> raw = read_all(path);
         qilin::ModuleHead h;
-        h.size = qilin::lz11_size(raw);
-        auto first = qilin::lz11_decompress(raw, 0x4C);
-        if (!first) rt::fatal(nullptr, "%s: %s", qilin::utf8_path(path).c_str(), first.error().c_str());
-        auto head = qilin::lz11_decompress(raw, qilin::rel_head_size(*first));
-        if (!head) rt::fatal(nullptr, "%s: %s", qilin::utf8_path(path).c_str(), head.error().c_str());
-        h.head = std::move(*head);
+        h.head = module_head(path, h.size);
         heads.push_back(std::move(h));
         names.push_back(name);
     }

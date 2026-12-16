@@ -14,6 +14,7 @@
 #include <system_error>
 #include <thread>
 #include <cctype>
+#include <cerrno>
 #include <cstdio>
 #include <map>
 #include <string>
@@ -197,7 +198,10 @@ bool file_missing(const std::filesystem::path& path) {
     if (status.type() != std::filesystem::file_type::not_found) return false;
     if (!ec) return true;
 #if defined(_WIN32)
-    // Windows' generic error condition also labels invalid file names as missing.
+    // MSVC's library and libc++ (llvm-mingw's, zig's) report Windows' own codes, whose generic condition
+    // also labels invalid file names as missing, so only the two "not found" codes are taken. MinGW GCC's
+    // libstdc++ reports the C runtime's errno instead (an invalid name is EINVAL there): its value is compared.
+    if (ec.category() == std::generic_category()) return ec.value() == ENOENT || ec.value() == ENOTDIR;
     return ec == std::error_code(ERROR_FILE_NOT_FOUND, std::system_category()) ||
            ec == std::error_code(ERROR_PATH_NOT_FOUND, std::system_category());
 #else
@@ -422,9 +426,13 @@ void DVDGetCommandBlockStatus(Cpu& c) {
     c.r[3] = s == 3 ? 1 : s;  // DVD_STATE_COVER_CLOSED reads as busy
 }
 
+// The SDK's answers with the executing command's state, which only its interrupt handler moves on:
+// busy (1) while a read waits for its interrupt, or a DVDCancelAsync for the one that stops it
+// (the canceled read's block stays busy until then too), else idle (0). As on the console, a loop
+// polling it with interrupts off waits for good.
 void DVDGetDriveStatus(Cpu& c) {
     deliver_interrupts(c);
-    c.r[3] = g_pending_reads.empty() ? 0u : 1u;
+    c.r[3] = g_pending_reads.empty() && !g_canceling ? 0u : 1u;
 }
 
 void DVDSetAutoInvalidation(Cpu& c) {

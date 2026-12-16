@@ -480,6 +480,10 @@ int main(int argc, char** argv) {
 #endif
     namespace rt = qilin::rt;
     qilin::host::set_app(party::game().exe, party::game().title);  // the data folder, qilin/<exe>
+    // The build (rt::build: the game, its version and the platform), first in the log and named in a
+    // fatal error's or a crash's report from here on (which may be sent on its own, or be all that is
+    // left of a log past its 64 MiB), and before a usage error.
+    rt::set_build((std::string(party::game().title) + " QilinRecomp " PARTY_VERSION).c_str());
     // Windows: the arguments in UTF-8 from the UTF-16 command line, not the
     // ANSI code page (a disc folder named in Japanese, or one with accents on a Japanese system).
     const qilin::CommandLine command_line(argc, argv);
@@ -506,7 +510,7 @@ int main(int argc, char** argv) {
         if (argc >= 4) {
             const auto times = rt::parse_integer<int>(argv[3]);
             if (!times) {
-                std::fprintf(stderr, "--bench-record: invalid count: %s\n", argv[3]);
+                std::fprintf(stderr, "%s\n--bench-record: invalid count: %s\n", rt::build(), argv[3]);
                 return 2;
             }
             bench_times = static_cast<unsigned>(std::max(1, *times));
@@ -523,7 +527,7 @@ int main(int argc, char** argv) {
         if (argc >= 5) {
             const auto loops = rt::parse_integer<int>(argv[4]);
             if (!loops) {
-                std::fprintf(stderr, "--render-dff: invalid count: %s\n", argv[4]);
+                std::fprintf(stderr, "%s\n--render-dff: invalid count: %s\n", rt::build(), argv[4]);
                 return 2;
             }
             render_loops = static_cast<unsigned>(std::max(1, *loops));
@@ -542,9 +546,9 @@ int main(int argc, char** argv) {
     }
     const char* exe = party::game().exe;
     if (!folder) {
-        std::fprintf(stderr, "usage: %s [--headless | --offscreen] <folder with the extracted disc: sys/main.dol, sys/boot.bin, files/>\n"
+        std::fprintf(stderr, "%s\nusage: %s [--headless | --offscreen] <folder with the extracted disc: sys/main.dol, sys/boot.bin, files/>\n"
                              "       %s --bench-record <file.dff> [times] | --render-dff <file.dff> <out.ppm> [loops]\n"
-                             "       %s --check-speaker <folder>\n", exe, exe, exe);
+                             "       %s --check-speaker <folder>\n", rt::build(), exe, exe, exe);
         return 2;
     }
 #if !defined(QILIN_IOS) && !defined(QILIN_ANDROID)  // (an app runs once, in a container of its own)
@@ -554,7 +558,7 @@ int main(int argc, char** argv) {
     if (!bench_dff && !render_dff && !check_speaker && !qilin::host::lock_user_folder(3000)) {
         const std::string text = std::string(qilin::host::app_title()) + " is already running with the data folder " + qilin::utf8_path(qilin::host::user_folder()) +
                                  ". Close it first: two copies would overwrite each other's saves and settings.";
-        std::fprintf(stderr, "%s: %s\n", exe, text.c_str());
+        std::fprintf(stderr, "%s\n%s: %s\n", rt::build(), exe, text.c_str());
         if (!headless && !offscreen) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING, qilin::host::app_title(), text.c_str(), nullptr);
         return 3;
     }
@@ -591,11 +595,7 @@ int main(int argc, char** argv) {
         }
     }
 #endif
-    // The build, first in the log and named again in a fatal error's or a crash's report (which may
-    // be sent on its own, or be all that is left of a log past its 64 MiB).
-    static const std::string build = std::string(party::game().title) + " QilinRecomp " PARTY_VERSION;
-    rt::set_build(build.c_str());
-    rt::log("%s", build.c_str());
+    rt::log("%s", rt::build());  // (the build, first in the log)
     rt::init({party::modules_function_table(std::span(qilin::gen::kFunctions, qilin::gen::kFunctionCount)),
               std::span(qilin::gen::kReplaced, qilin::gen::kReplacedCount)});
     rt::provide(party::os_replacements());
@@ -670,8 +670,8 @@ int main(int argc, char** argv) {
     std::string restore_error;
     if (!party::apply_save_restore(qilin::host::user_folder(), restore_error))
         rt::fatal(nullptr, "save recovery: %s", restore_error.c_str());
-    party::load_game(qilin::native_path(folder));
-    party::modules_init(qilin::native_path(folder));
+    const std::filesystem::path disc = party::load_game(qilin::native_path(folder));
+    party::modules_init(disc);
     party::nand_init();  // the flash and the shared Miis: the games open NAND files without NANDInit
     if (check_speaker) std::_Exit(check_speaker_decoder());
 
@@ -1046,7 +1046,10 @@ int main(int argc, char** argv) {
             } else if (vsynced) {
                 // The present itself waits for the display; the picture is seen at the next vblank.
                 uint64_t vblank = 0, period = 0;
-                if (party::display_vblank(vblank, period) && period) seen = vblank + ((now > vblank ? (now - vblank) / period : 0) + 1) * period;
+                // The first vblank from now: DWM's may be one still ahead (priority.cpp), which is that one
+                // itself, not a refresh after it (that put every picture's phase a whole refresh late).
+                if (party::display_vblank(vblank, period) && period)
+                    seen = now >= vblank ? vblank + ((now - vblank) / period + 1) * period : vblank - (vblank - now) / period * period;
             } else {
                 // No vsync, or no window: a clock at the display's rate (60 if that isn't known).
                 const uint64_t period = static_cast<uint64_t>(1e9 / (present_hz > 0 ? present_hz : 60.0));

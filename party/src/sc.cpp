@@ -3,6 +3,8 @@
 // the Wii Remote's settings from the settings file. Nothing is read from a
 // SYSCONF file; SCInit's load of it finishes at once.
 #include <cstdio>
+#include <iterator>
+#include <string>
 #include <system_error>
 
 #include "boot.hpp"
@@ -88,10 +90,20 @@ void set_console_settings(const ConsoleSettings& settings) { g_settings = settin
 const ConsoleSettings& console_settings() { return g_settings; }
 
 // The settings file's [console] (main.cpp): language, widescreen, sound.
-void set_console(unsigned language, bool widescreen, unsigned sound) {
-    g_settings.language = static_cast<uint8_t>(language);
+void set_console(unsigned wanted, bool widescreen, unsigned sound) {
+    g_settings.language = static_cast<uint8_t>(wanted);
     g_settings.widescreen = widescreen;
     g_settings.sound = static_cast<uint8_t>(sound);
+    // A language the disc has no text for (the file's language = 2 on a USA disc) is the disc's first:
+    // said in the log, as the game then reads another language than the settings name.
+    if (const uint32_t used = language(); used != wanted) {
+        static constexpr const char* kNames[] = {"Japanese", "English", "German", "French", "Spanish", "Italian", "Dutch"};
+        const auto name = [](uint32_t l) { return l < std::size(kNames) ? kNames[l] : "unknown"; };
+        std::string have;
+        for (uint8_t l : game().languages) have += std::string(have.empty() ? "" : ", ") + name(l);
+        rt::log("settings: [console] language = %u (%s) isn't on this disc (it has %s): the game reads %s", wanted, name(wanted),
+                have.c_str(), name(used));
+    }
 }
 
 std::span<const rt::Provided> sc_replacements() {

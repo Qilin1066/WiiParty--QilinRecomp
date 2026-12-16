@@ -6,6 +6,8 @@
 #include "boot.hpp"
 
 #include <cstdio>
+#include <cstring>
+#include <string>
 #include <vector>
 
 #include "dol.hpp"
@@ -26,11 +28,25 @@ std::vector<uint8_t> read_file(const std::filesystem::path& p) {
     if (FILE* f = rt::open_file(p, "rb")) {
         uint8_t buf[65536];
         for (size_t n; (n = std::fread(buf, 1, sizeof buf, f)) > 0;) out.insert(out.end(), buf, buf + n);
+        const bool failed = std::ferror(f) != 0;
         std::fclose(f);
+        if (failed) rt::fatal(nullptr, "cannot finish reading %s (the drive it is on stopped answering?)", qilin::utf8_path(p).c_str());
     } else {
-        rt::fatal(nullptr, "cannot read %s", qilin::utf8_path(p).c_str());
+        rt::fatal(nullptr, "cannot read %s: extract the whole disc again (sys and files)", qilin::utf8_path(p).c_str());
     }
     return out;
+}
+
+// The region a disc ID's fourth letter names, for a message about another release.
+const char* region_of(char letter) {
+    switch (letter) {
+        case 'E': return "USA";
+        case 'P': return "Europe";
+        case 'J': return "Japan";
+        case 'K': return "Korea";
+        case 'W': return "Taiwan";
+        default: return "another region";
+    }
 }
 
 // Low memory as the Wii's boot program, IOS53 and the disc's apploader leave
@@ -80,25 +96,67 @@ void write_boot_info(std::span<const uint8_t> disc_header) {
     rt::poke32(0x80003184u, 0x80000000u);
 }
 
+// The extracted disc's folder from the one given: itself where it holds sys/main.dol; the DATA folder
+// in it (Dolphin's Extract Entire Disc makes one, for the game's partition); or, given the disc's sys
+// folder, the one holding it. Else a message saying which folder to give.
+std::filesystem::path disc_folder(const std::filesystem::path& given) {
+    namespace fs = std::filesystem;
+    const auto has_dol = [](const fs::path& d) {
+        std::error_code ec;
+        return fs::is_regular_file(d / "sys" / "main.dol", ec);
+    };
+    if (has_dol(given)) return given;
+    if (has_dol(given / "DATA")) {
+        rt::log("boot: the disc is in %s's DATA folder (the game's partition, as Dolphin's Extract Entire Disc leaves it)",
+                qilin::utf8_path(given).c_str());
+        return given / "DATA";
+    }
+    fs::path normal = given.lexically_normal();
+    if (!normal.has_filename()) normal = normal.parent_path();  // (sys/ given with its trailing slash)
+    if (normal.filename() == "sys" && has_dol(normal.parent_path())) return normal.parent_path();
+    std::error_code ec;
+    if (!fs::is_directory(given, ec))
+        rt::fatal(nullptr, "%s isn't a folder: give the folder you extracted %s's disc into with Dolphin (the one holding sys and files)",
+                  qilin::utf8_path(given).c_str(), game().title);
+    rt::fatal(nullptr, "%s has no sys/main.dol: give the folder you extracted %s's disc into with Dolphin (the one holding sys and "
+              "files; if Dolphin made a DATA folder inside the one you picked, that DATA folder)", qilin::utf8_path(given).c_str(), game().title);
+}
+
 }  // namespace
 
-void load_game(const std::filesystem::path& folder) {
+std::filesystem::path load_game(const std::filesystem::path& given) {
     const Game& g = game();
     const Program& program = g.main_program();
+    const std::filesystem::path folder = disc_folder(given);
     set_game_folder(folder);
+    // The disc header first: another release's or revision's disc is said as such, before main.dol's
+    // checksum (which only says that it differs).
+    const auto boot_path = folder / "sys" / "boot.bin";
+    const std::vector<uint8_t> boot = read_file(boot_path);
+    const std::string want = std::string(g.title) + " (" + g.region + ", " + g.id + ", revision " + std::to_string(g.revision) + ")";
+    if (boot.size() < 0x20) rt::fatal(nullptr, "%s is cut short: extract the disc again", qilin::utf8_path(boot_path).c_str());
+    if (std::memcmp(boot.data(), g.id, 6) != 0) {
+        std::string id;
+        for (int i = 0; i < 6; ++i) id += boot[size_t(i)] >= 0x20 && boot[size_t(i)] < 0x7F ? char(boot[size_t(i)]) : '?';
+        if (std::memcmp(boot.data(), g.id, 3) == 0)  // the same game, another release
+            rt::fatal(nullptr, "%s is the %s release of %s (%s); this program plays only %s", qilin::utf8_path(folder).c_str(),
+                      region_of(id[3]), g.title, id.c_str(), want.c_str());
+        rt::fatal(nullptr, "%s holds another game's disc (%s); this program plays only %s", qilin::utf8_path(folder).c_str(), id.c_str(),
+                  want.c_str());
+    }
+    if (boot[7] != g.revision)
+        rt::fatal(nullptr, "%s is revision %u of %s; this program plays only %s", qilin::utf8_path(folder).c_str(), unsigned(boot[7]),
+                  g.title, want.c_str());
     const auto dol_path = folder / program.dol;
     auto dol = qilin::Dol::load(dol_path);
     if (!dol) rt::fatal(nullptr, "%s: %s", qilin::utf8_path(dol_path).c_str(), dol.error().c_str());
     if (dol->sha256 != program.sha256)
-        rt::fatal(nullptr, "%s isn't the supported build (%s, %s, %s revision %u): SHA-256 %s", qilin::utf8_path(dol_path).c_str(), g.title,
-                  g.region, g.id, unsigned(g.revision), dol->sha256.c_str());
+        rt::fatal(nullptr, "%s isn't the supported build of %s (SHA-256 %s): it may be modified or damaged: extract it again from "
+                  "your disc", qilin::utf8_path(dol_path).c_str(), want.c_str(), dol->sha256.c_str());
     // The image covers every section and the BSS; bytes outside the sections are zero.
     std::memcpy(rt::guest_ptr(dol->base()), dol->image().data(), dol->image().size());
-
-    const std::vector<uint8_t> boot = read_file(folder / "sys" / "boot.bin");
-    if (boot.size() < 0x20 || std::memcmp(boot.data(), g.id, 6) != 0)
-        rt::fatal(nullptr, "%s isn't %s's disc header (%s)", qilin::utf8_path(folder / "sys" / "boot.bin").c_str(), g.title, g.id);
     write_boot_info(std::span(boot).first(0x20));
+    return folder;
 }
 
 [[noreturn]] void start_game() {

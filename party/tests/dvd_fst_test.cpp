@@ -112,14 +112,19 @@ int main(int argc, char** argv) {
     const uint32_t first = cpu.r[3];
     cpu.r[3] = fi, cpu.r[4] = 0x666; party::DVDCancelAsync(cpu);
     const uint32_t second = cpu.r[3];
+    party::DVDGetDriveStatus(cpu);
+    const uint32_t drive_stopping = cpu.r[3];
     cpu.r[3] = fi; party::DVDCancel(cpu);
-    if (first != 1 || second != 0 || cpu.r[3] != 0xFFFFFFFFu || qilin::rt::peek32(fi + 0x0C) != 1 || !party::called.empty()) {
-        std::fprintf(stderr, "FAIL DVDCancelAsync of the read in flight: TRUE, busy and nothing told until the interrupt, a second cancel refused\n");
+    if (first != 1 || second != 0 || cpu.r[3] != 0xFFFFFFFFu || qilin::rt::peek32(fi + 0x0C) != 1 || !party::called.empty() ||
+        drive_stopping != 1) {
+        std::fprintf(stderr, "FAIL DVDCancelAsync of the read in flight: TRUE, busy (block and drive) and nothing told until the interrupt, a second cancel refused\n");
         ++failures;
     }
     for (size_t i = 0; i < party::posted.size(); ++i) party::posted[i](cpu);
     party::posted.clear();
-    if (party::called != std::vector<std::pair<uint32_t, int32_t>>{{0x444, -3}, {0x555, 0}} || qilin::rt::peek32(fi + 0x0C) != 10) {
+    party::DVDGetDriveStatus(cpu);
+    if (party::called != std::vector<std::pair<uint32_t, int32_t>>{{0x444, -3}, {0x555, 0}} || qilin::rt::peek32(fi + 0x0C) != 10 ||
+        cpu.r[3] != 0) {
         std::fprintf(stderr, "FAIL the cancelled read's interrupt: not canceled, then -3 and 0\n");
         ++failures;
     }

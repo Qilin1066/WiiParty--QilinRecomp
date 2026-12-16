@@ -68,18 +68,11 @@ double load_double(uint32_t a) {
     std::memcpy(&d, &v, 8);
     return d;
 }
-void store_single(uint32_t a, double d) {
-    const float f = static_cast<float>(d);
-    uint32_t v;
-    std::memcpy(&v, &f, 4);
-    rt::poke32(a, v);
-}
-double load_single(uint32_t a) {
-    const uint32_t v = rt::peek32(a);
-    float f;
-    std::memcpy(&f, &v, 4);
-    return f;
-}
+// psq_stx and psq_lx through GQR0 (type 0), as Broadway does them: the store truncates (it doesn't
+// round) and flushes a single subnormal to zero, and the load keeps a NaN's bits (the host's float
+// conversions round to nearest and quiet a signalling NaN).
+void store_single(uint32_t a, double d) { rt::poke32(a, rt::fp::store_single_ftz(d)); }
+double load_single(uint32_t a) { return rt::fp::load_single(rt::peek32(a)); }
 
 void save(const Cpu& c, uint32_t jb) {
     rt::poke32(jb + kLr, c.lr);

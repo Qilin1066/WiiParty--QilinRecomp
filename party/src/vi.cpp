@@ -75,7 +75,7 @@ void report() {
             static_cast<unsigned long long>(a.voices - a_last.voices), static_cast<unsigned long long>(a.mails_in - a_last.mails_in),
             static_cast<unsigned long long>(a.mails_out - a_last.mails_out));
     a_last = a;
-    for (int r = 0; r < 2; ++r) {
+    for (int r = 0; r < int(std::size(g_speakers)); ++r) {  // (each of the four remotes)
         uint64_t blocks, loud;
         g_speakers[r].take_counts(blocks, loud);
         if (loud) rt::log("  the Wii Remote %d's speaker: %llu blocks of sound, %llu of them not silent", r + 1, static_cast<unsigned long long>(blocks),
@@ -169,11 +169,17 @@ void poll_retrace() {
         } else {
             g_next_retrace += period;
         }
-        // Keep counting deadlines while a masked retrace waits for delivery.
+        // Keep counting deadlines while a masked retrace waits for delivery: one waits at most,
+        // as the VI's interrupt is one bit, however many retraces pass meanwhile.
         if (g_retrace_pending) return;
         g_retrace_pending = true;
         post_interrupt([](Cpu& c) {
             park_if_requested();  // the settings menu's pause: here, between frames
+            // Taken: acknowledged first, as the SDK's __VIRetraceHandler clears the VI's interrupt
+            // before its callbacks (and a periodic alarm is rearmed before its handler, threads.cpp).
+            // A retrace due while the callbacks run is then delivered after them, as on the console,
+            // and the retrace never depends on this handler reaching its end.
+            g_retrace_pending = false;
             ++g_retraces;
             gx::g_retraces_seen.store(g_retraces, std::memory_order_relaxed);
             if (g_on_retrace) g_on_retrace(g_retraces);
@@ -182,7 +188,6 @@ void poll_retrace() {
             if (g_flush_pending) g_shown = g_flushed, g_flush_pending = false;  // VIFlush'd settings take effect at the retrace
             show_frame(g_shown.black ? 0 : g_shown.fb, g_shown.width, g_shown.height);
             if (g_post_cb) guest_callback(c, g_post_cb, g_retraces, 0);
-            g_retrace_pending = false;
             wake_all(c, kRetraceQueue);
         });
     }

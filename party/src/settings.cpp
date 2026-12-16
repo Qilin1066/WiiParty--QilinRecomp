@@ -762,7 +762,7 @@ std::string settings_text(const Settings& s) {
         "#   first controller   player one has the keyboard and mouse, the controller is the second Wii Remote\n"
         "second_player = " + std::string(s.second_player == 1 ? "second controller" : s.second_player == 2 ? "first controller" : "off") + "\n"
         "#                      (players three and four: the next controllers to have a button pressed)\n"
-        "# A Nunchuk in each Wii Remote: game (Wii Sports: for Boxing; Wii Sports Resort: yes; Wii Play: no), always, never.\n"
+        "# A Nunchuk in each Wii Remote: game (as the game has it: Wii Party's games don't use one, so none), always, never.\n"
         "nunchuk = " + std::string(s.nunchuk == 1 ? "always" : s.nunchuk == 2 ? "never" : "game") + "\n"
         "# A controller with motion sensors (DualSense, DualShock 4, Switch Pro, Joy-Con) is the Wii Remote's\n"
         "# accelerometer and MotionPlus, and points by turning it.\n"
@@ -778,11 +778,10 @@ std::string settings_text(const Settings& s) {
         "#   mouse         the mouse's left button; mouse:right, mouse:middle the others\n"
         "# The right stick turns the virtual Wii Remote and its MotionPlus gyro; the left is the Nunchuk's stick.\n"
         "# Recentre resets its direction. The mouse aims directly. Swings, thrusts and flick draw back and strike when\n"
-        "# let go; the mouse wheel and the triggers twist it. tilt_back raises its nose (and the Nunchuk's: Boxing's\n"
-        "# guard), tilt_forward lowers it; held sideways they lean it back and forward (Charge!'s brake and speed).\n"
-        "# up/down/left/right are the cross pad as the player sees it: held sideways (Charge!, Resort's\n"
-        "# Wakeboarding), up is the remote's right. Wii Play's Charge! turns it sideways by itself, and back\n"
-        "# after; 'sideways' switches it at any time.\n";
+        "# let go; the mouse wheel and the triggers twist it. tilt_back raises its nose (and the Nunchuk's),\n"
+        "# tilt_forward lowers it; held sideways they lean it back and forward.\n"
+        "# up/down/left/right are the cross pad as the player sees it: held sideways (the minigames that ask for\n"
+        "# the remote on its side), up is the remote's right. 'sideways' switches it.\n";
     for (unsigned c = 0; c < kControlCount; ++c) {
         std::string list;
         for (size_t i = 0; i < s.controls[c].size(); ++i) list += (i ? ", " : "") + binding_text(s.controls[c][i]);

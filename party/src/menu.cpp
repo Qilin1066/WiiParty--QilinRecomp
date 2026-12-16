@@ -25,6 +25,7 @@
 #include "qilin/host/audio.hpp"
 #include "qilin/host/capture.hpp"
 #include "qilin/path.hpp"
+#include "qilin/rt/report.hpp"
 #include "qilin/rt/system.hpp"
 
 #ifndef PARTY_VERSION
@@ -529,7 +530,7 @@ void Menu::finish_capture(bool exiting) {
     const std::string exe = game().exe;
     tar.add(name + "/" + exe + ".ini", settings.data(), settings.size());
     tar.add_file(name + "/" + exe + ".log", folder_ / (exe + ".log"));  // (main.cpp; on iPadOS too, host/src/ios.cpp)
-    std::string info = std::string(game().title) + " QilinRecomp " + PARTY_VERSION + "\n";
+    std::string info = std::string(game().title) + " QilinRecomp " + PARTY_VERSION + " (" + qilin::rt::platform() + ")\n";
     info += "graphics device: " + display_.device_name() + "\n";
     info += "internal resolution: " + std::to_string(running_scale_) + "x\n";
     const host::FrameTimes::Summary ft = display_.frame_times().summary();
@@ -741,7 +742,7 @@ void Menu::controls_page() {
     if (s_.nunchuk != 0 && !real_remote.present) {  // back to the game's usual (the file's nunchuk = game)
         ImGui::SameLine();
         if (ImGui::SmallButton("As the game has it")) s_.nunchuk = 0;
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Wii Sports: plugged in for Boxing; Resort: for the sports that use it; Wii Play: never.");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Wii Party: unplugged (none of its games use the Nunchuk).");
     }
     if (real_remote.present)
         ImGui::TextDisabled("Real Wii Remote connected. Its physical Nunchuk is used automatically. MotionPlus %s.",

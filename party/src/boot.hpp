@@ -9,8 +9,9 @@
 namespace party {
 
 // The game's main.dol (checked against its description's build, game.hpp)
-// into MEM1, and the boot information in low memory. `folder` holds the extracted disc: sys/, files/.
-void load_game(const std::filesystem::path& folder);
+// into MEM1, and the boot information in low memory. `folder` holds the extracted disc: sys/, files/
+// (or is the folder holding its DATA folder, or its sys folder). Returns the disc's folder so found.
+std::filesystem::path load_game(const std::filesystem::path& folder);
 
 // __start, natively: registers, data, DBInit, OSInit, constructors, main, exit.
 [[noreturn]] void start_game();
