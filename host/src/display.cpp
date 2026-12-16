@@ -57,6 +57,35 @@ static constexpr GamepadButton kGamepadButtons[] = {
     {SDL_GAMEPAD_BUTTON_RIGHT_STICK, kPadR3},
 };
 
+// The four face buttons' bits on this pad, by their printed letters (pad.hpp's
+// face_buttons): south, east, west, north. Asked again when SDL remaps the pad.
+std::array<uint32_t, 4> pad_faces(SDL_Gamepad* pad) {
+    const auto label = [pad](SDL_GamepadButton button) {
+        switch (SDL_GetGamepadButtonLabel(pad, button)) {
+        case SDL_GAMEPAD_BUTTON_LABEL_A: return FaceLabel::a;
+        case SDL_GAMEPAD_BUTTON_LABEL_B: return FaceLabel::b;
+        case SDL_GAMEPAD_BUTTON_LABEL_X: return FaceLabel::x;
+        case SDL_GAMEPAD_BUTTON_LABEL_Y: return FaceLabel::y;
+        case SDL_GAMEPAD_BUTTON_LABEL_UNKNOWN: return FaceLabel::unknown;
+        default: return FaceLabel::other;
+        }
+    };
+    return face_buttons({label(SDL_GAMEPAD_BUTTON_SOUTH), label(SDL_GAMEPAD_BUTTON_EAST), label(SDL_GAMEPAD_BUTTON_WEST),
+                         label(SDL_GAMEPAD_BUTTON_NORTH)});
+}
+
+// A button's bit on a pad whose face buttons are `faces` (every use of
+// kGamepadButtons goes through this, so the menu's bookkeeping agrees).
+uint32_t button_bit(const std::array<uint32_t, 4>& faces, SDL_GamepadButton button, uint32_t bit) {
+    switch (button) {
+    case SDL_GAMEPAD_BUTTON_SOUTH: return faces[0];
+    case SDL_GAMEPAD_BUTTON_EAST: return faces[1];
+    case SDL_GAMEPAD_BUTTON_WEST: return faces[2];
+    case SDL_GAMEPAD_BUTTON_NORTH: return faces[3];
+    default: return bit;
+    }
+}
+
 // Keep a completed squeeze for one update; a trigger still held uses
 // the current pressure instead of the highest pressure seen this poll.
 int sampled_trigger(SDL_Gamepad* pad, SDL_GamepadAxis axis, int peak) {
@@ -271,6 +300,7 @@ struct Display::Impl {
         SDL_Gamepad* pad = nullptr;
         SDL_JoystickID id = 0;
         std::string key;
+        std::array<uint32_t, 4> faces = {kPadA, kPadB, kPadX, kPadY};  // south, east, west, north (pad_faces)
         uint32_t tapped = 0;
         int trigger_tap_l = 0, trigger_tap_r = 0;
         uint32_t analog_held = 0;
@@ -408,6 +438,7 @@ struct Display::Impl {
         if (!token.empty()) last_paths[key] = token;
         Pad entry;
         entry.pad = pad; entry.id = id; entry.key = key;
+        entry.faces = pad_faces(pad);
         // Motion sensors (a DualSense or DualShock 4, a Switch Pro Controller, Joy-Cons, the
         // iPad's game controllers that have them): on, for the Wii Remote's motion.
         entry.wii.present = native_wii;
@@ -1347,6 +1378,7 @@ bool Display::poll() {
                     pad.consumed_buttons = pad.menu_tapped = 0;
                     pad.tapped = pad.trigger_tap_l = pad.trigger_tap_r = 0;
                     pad.analog_held = 0;
+                    pad.faces = pad_faces(pad.pad);  // the new mapping may print other letters
                     d.refresh_motion_sensors(pad, SDL_GetTicks(), true);
                     break;
                 }
@@ -1436,10 +1468,11 @@ bool Display::poll() {
                 if (pad.id != e.gbutton.which) continue;
                 for (const auto& mapping : kGamepadButtons) {
                     if (mapping.sdl != e.gbutton.button) continue;
-                    pad.consumed_buttons &= ~mapping.bit;
+                    const uint32_t bit = button_bit(pad.faces, mapping.sdl, mapping.bit);
+                    pad.consumed_buttons &= ~bit;
                     if (handled && e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
-                        pad.consumed_buttons |= mapping.bit;
-                        if (accepts_keys) pad.menu_tapped |= mapping.bit;
+                        pad.consumed_buttons |= bit;
+                        if (accepts_keys) pad.menu_tapped |= bit;
                     }
                 }
                 break;
@@ -1462,7 +1495,7 @@ bool Display::poll() {
             if (pad != d.pads.end()) {
                 if (button_down) {
                     for (const auto& m : kGamepadButtons)
-                        if (m.sdl == e.gbutton.button) pad->tapped |= m.bit;
+                        if (m.sdl == e.gbutton.button) pad->tapped |= button_bit(pad->faces, m.sdl, m.bit);
                 } else {
                     int& peak = e.gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER ? pad->trigger_tap_l : pad->trigger_tap_r;
                     peak = std::max(peak, static_cast<int>(e.gaxis.value));
@@ -1541,7 +1574,7 @@ bool Display::poll() {
         uint32_t held = pad.tapped;
         uint32_t physical_buttons = 0;
         for (const auto& m : kGamepadButtons)
-            if (SDL_GetGamepadButton(p, m.sdl)) physical_buttons |= m.bit;
+            if (SDL_GetGamepadButton(p, m.sdl)) physical_buttons |= button_bit(pad.faces, m.sdl, m.bit);
         pad.consumed_buttons &= physical_buttons;
         d.menu_pad_buttons |= pad.menu_tapped | pad.consumed_buttons;
         held |= physical_buttons & ~pad.consumed_buttons;

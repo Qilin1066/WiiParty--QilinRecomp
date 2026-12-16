@@ -71,7 +71,7 @@ An experimental Android download (as Mario Kart: Double Dash!! QilinRecomp's), `
 
 ### Controls
 
-The Wii Remote's pointer and motion are mapped to what you have: the mouse and keyboard, a gamepad's sticks, buttons and motion sensors, or a real Wii Remote. The settings menu's Controls page lists every input and rebinds each by pressing it. The defaults (gamepad buttons by an Xbox pad's names):
+The Wii Remote's pointer and motion are mapped to what you have: the mouse and keyboard, a gamepad's sticks, buttons and motion sensors, or a real Wii Remote. The settings menu's Controls page lists every input and rebinds each by pressing it. The defaults (gamepad buttons by an Xbox pad's names; on a Switch Pro Controller, Joy-Cons or a GameCube-style pad, A, B, X and Y are the buttons printed with those letters, and on a PlayStation pad they go by place: A is cross, B circle, X square, Y triangle):
 
 | Wii Remote | Gamepad | Keyboard and mouse |
 |---|---|---|

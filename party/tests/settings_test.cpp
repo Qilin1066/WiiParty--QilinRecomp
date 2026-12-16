@@ -85,6 +85,20 @@ int main() {
     using party::Binding;
     namespace host = qilin::host;
     const party::Settings d = party::default_settings();
+    {
+        // On a Switch Pro Controller (B bottom, A right, Y left, X top), the defaults put the Wii Remote's
+        // A on the button printed A (east), B on B (south), 1 on X (north) and 2 on Y (west).
+        using host::FaceLabel;
+        const auto faces = host::face_buttons({FaceLabel::b, FaceLabel::a, FaceLabel::y, FaceLabel::x});
+        const auto bound = [&](party::Control c, uint32_t bit) {
+            for (const Binding& b : d.controls[c])
+                if (b.kind == Binding::kPad && b.pad == bit) return true;
+            return false;
+        };
+        check(bound(party::kCtlA, faces[1]) && bound(party::kCtlB, faces[0]) && bound(party::kCtlOne, faces[3]) &&
+                  bound(party::kCtlTwo, faces[2]),
+              "the defaults put A, B, 1 and 2 on a Switch pad's buttons printed A, B, X and Y");
+    }
 
     {
         party::Settings s;

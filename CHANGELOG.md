@@ -13,6 +13,10 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 
 ## [Unreleased]
 
+### Fixed
+
+- **A and B (and X and Y) swapped on a Switch Pro Controller or Joy-Cons** (#7 of Rhythm Heaven Fever QilinRecomp, the same input code): SDL3 names a pad's face buttons by place (bottom, right, left, top), and the host took them as an Xbox pad's A, B, X, Y, so the Switch's button printed A was the Wii Remote's B. `pad:A`, `pad:B`, `pad:X` and `pad:Y` now mean the buttons printed with those letters wherever SDL reports all four (`SDL_GetGamepadButtonLabel`: Switch Pro, Joy-Cons, GameCube-style pads; asked again when SDL remaps a pad); Xbox and PlayStation pads are unchanged. The saved bindings keep their names, so on the defaults a Nintendo pad is now right with nothing to do; only someone who swapped `pad:A` and `pad:B` by hand in `wiiparty.ini` to work around this has to undo it (Controls page, back to the defaults). `qilin_face_buttons_test`.
+
 ## [0.1.7] - 2026-12-15
 
 - Include the runtime and player-kit fixes integrated on main since the last release candidate.
