@@ -3,6 +3,7 @@
 
 #include <filesystem>
 #include <span>
+#include <string>
 
 #include "qilin/rt/system.hpp"
 
@@ -28,6 +29,9 @@ std::span<const qilin::rt::Provided> nand_replacements();
 // The flash's folder and the shared Miis, ready (nand.cpp): before the game
 // starts, as the games reach NAND (RFL opens its database) without NANDInit.
 void nand_init();
+// What to tell the player about the last save that couldn't be written (a full disk, a read-only
+// folder), once: empty if none since the last call (nand.cpp; the window's thread asks each frame).
+std::string take_save_warning();
 std::span<const qilin::rt::Provided> exec_replacements();   // OSExecl: Resort's MotionPlus movie (exec.cpp)
 std::span<const qilin::rt::Provided> nwc24_replacements();  // WiiConnect24, offline (nwc24.cpp)
 

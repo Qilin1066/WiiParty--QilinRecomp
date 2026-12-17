@@ -27,6 +27,7 @@
 #include "qilin/rt/system.hpp"
 #include "dol.hpp"
 #include "rel.hpp"
+#include "sdk.hpp"
 #include "sha256.hpp"
 
 namespace qilin::gen {
@@ -171,9 +172,10 @@ void OSUnlink(Cpu& c) {
     c.r[3] = 1;
 }
 
-const rt::Provided kReplacements[] = {
-    {0x8013CE00u, "OSLink", OSLink},  // li r5,0; b Link (8013CB10)
-    {0x8013D050u, "OSUnlink", OSUnlink},
+// By name: the SDK table's (sdk.hpp), found in any build at lift time by their shape.
+const Hle kReplacements[] = {
+    {"OSLink", OSLink},  // li r5,0; b Link (8013CB10 in SUPE01)
+    {"OSUnlink", OSUnlink},
 };
 
 }  // namespace
@@ -229,7 +231,10 @@ void modules_init(const std::filesystem::path& disc) {
     g_modules = std::move(m);
 }
 
-std::span<const rt::Provided> module_replacements() { return kReplacements; }
+std::span<const rt::Provided> module_replacements() {
+    static const auto list = resolve(kReplacements);
+    return list;
+}
 
 uint32_t module_space_end() { return g_modules ? g_modules->layout.end() : qilin::kModuleSpace; }
 

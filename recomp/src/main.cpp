@@ -9,9 +9,17 @@
 //   qilin cfg     <main.dol> [--json out.json]   function discovery + control flow, summary
 //   qilin coverage <main.dol> [--list]           word accounting of the text: code / padding / unknown
 //   qilin suspects <main.dol>                    functions with problems, for review
-//   qilin lift    <main.dol> -o <dir> [--plan plan.tsv] [--files n] [--leaf-single] [--no-ps-vectors] [--full-sync]
-//                                                the game's code as C++ (--out is -o)
-//   qilin lift-rel <main.dol> --rel <folder> --module <name|all> -o <dir> [--plan plan.tsv] [--files n]
+//   qilin lift    <main.dol> -o <dir> [--plan plan.tsv | --plans <dir>] [--files n] [--leaf-single] [--no-ps-vectors] [--full-sync]
+//                                                the game's code as C++ (--out is -o), and build_record.cpp:
+//                                                the build, its start-up addresses and its SDK
+//                                                functions found by their shape (sdk_match.hpp);
+//                                                --game names the game when there's no sys/boot.bin;
+//                                                --plans takes the plan of main.dol's own build from a
+//                                                folder of plans (<ID>.tsv, <ID>_<revision>.tsv: the kit's)
+//   qilin sdk     <main.dol> [--game ID] [--from ID] [-o out.inc]
+//                                                the SDK functions and variables found by their shape
+//                                                (exit 0 all found, and as the table says for a known build)
+//   qilin lift-rel <main.dol> --rel <folder> --module <name|all> -o <dir> [--plan plan.tsv | --plans <dir>] [--files n]
 //                                                one relocatable module (<folder>/<name>.rel.lz) as C++
 //                                                (<name>_lifted_NNN.cpp, <name>_table.cpp: names unique
 //                                                across modules, so MSBuild compiles them side by side),
@@ -20,6 +28,10 @@
 //                                                what the folder is, for the downloads' launcher: one
 //                                                JSON object on stdout (identify.hpp); exit 0 the
 //                                                supported build, 3 another, 2 unreadable
+//   qilin extract <image> --out <folder>         a disc image (RVZ, WIA; a GameCube disc as ISO or GCZ too)
+//                                                unpacked in Dolphin's layout (extract.hpp): exit 0
+//                                                extracted, 4 an encrypted Wii image (ISO, WBFS, CISO,
+//                                                GCZ: Dolphin's disc tool unpacks it), 2 any other failure
 //
 // Listings are one line per word: address, word, text ("8000310c 4e800020 bclr 20,lt,0").
 // Exit status is non-zero on any error; nothing fails silently.
@@ -48,13 +60,18 @@
 #include "cfg.hpp"
 #include "decoder.hpp"
 #include "dol.hpp"
+#include "extract.hpp"
 #include "identify.hpp"
 #include "lift.hpp"
 #include "rel.hpp"
+#include "sdk_match.hpp"
 #include "sha256.hpp"
 #include "qilin/command_line.hpp"
 #include "qilin/path.hpp"
 #include "qilin/rt/file.hpp"
+#if defined(__APPLE__)
+#include <mach-o/dyld.h>  // _NSGetExecutablePath (--stamp)
+#endif
 
 #ifndef QILIN_VERSION
 #define QILIN_VERSION "unknown"
@@ -79,18 +96,23 @@ int usage() {
                "  qilin cfg     <main.dol> [--json out.json]\n"
                "  qilin coverage <main.dol> [--list]\n"
                "  qilin suspects <main.dol>\n"
-               "  qilin lift    <main.dol> -o <dir> [--plan plan.tsv] [--files n] [--leaf-single] [--no-ps-vectors] [--full-sync]\n"
-               "  qilin lift-rel <main.dol> --rel <folder> --module <name|all> -o <dir> [--plan plan.tsv] [--files n]\n"
+               "  qilin lift    <main.dol> -o <dir> [--plan plan.tsv | --plans <dir>] [--files n] [--game ID] [--leaf-single] [--no-ps-vectors] [--full-sync] [--stamp <file>]\n"
+               "  qilin sdk     <main.dol> [--game ID] [--from ID] [-o out.inc]\n"
+               "  qilin lift-rel <main.dol> --rel <folder> --module <name|all> -o <dir> [--plan plan.tsv | --plans <dir>] [--files n] [--stamp <file>]\n"
                "  qilin identify <extracted disc folder> --json [--build <title>]\n"
+               "  qilin extract <image> --out <folder>\n"
                "  qilin --version\n");
     return 2;
 }
 
 struct Args {
     std::string command, input;
-    std::optional<std::string> out, json, plan, rel, module;
+    std::optional<std::string> game, from;
+    std::optional<std::string> out, json, plan, plans, rel, module, stamp;
     uint32_t base = 0, files = 0;
     bool list = false, leaf_single = false, full_sync = false, no_ps_vectors = false;
+    std::string self;                // argv[0], to find the lifter's own executable (--stamp)
+    std::vector<std::string> words;  // the command and its arguments but --stamp's, as given (--stamp)
 };
 
 uint32_t parse_u32(std::string_view s) {
@@ -108,6 +130,11 @@ uint32_t parse_u32(std::string_view s) {
 Args parse_args(std::span<char*> argv) {
     Args a;
     a.command = argv[1];
+    a.self = argv[0];
+    for (size_t i = 1; i < argv.size(); ++i) {
+        if (std::string_view(argv[i]) == "--stamp") ++i;
+        else a.words.push_back(argv[i]);
+    }
     for (size_t i = 2; i < argv.size(); ++i) {
         const std::string_view arg = argv[i];
         auto value = [&]() -> std::string {
@@ -118,9 +145,13 @@ Args parse_args(std::span<char*> argv) {
         else if (arg == "--json") a.json = value();
         else if (arg == "--base") a.base = parse_u32(value());
         else if (arg == "--plan") a.plan = value();
+        else if (arg == "--plans") a.plans = value();
+        else if (arg == "--game") a.game = value();
+        else if (arg == "--from") a.from = value();
         else if (arg == "--rel") a.rel = value();
         else if (arg == "--module") a.module = value();
         else if (arg == "--files") a.files = parse_u32(value());
+        else if (arg == "--stamp") a.stamp = value();
         else if (arg == "--list") a.list = true;
         else if (arg == "--leaf-single") a.leaf_single = true;
         else if (arg == "--full-sync") a.full_sync = true;
@@ -309,6 +340,112 @@ int cmd_suspects(const Args& a) {
     return 0;
 }
 
+// The disc a main.dol is from: its game ID and revision, from the disc header (sys/boot.bin)
+// beside it, else --game's ID (revision unknown, -1). Empty without either.
+struct Disc {
+    std::string id;
+    int revision = -1;
+};
+Disc disc_of(const Args& a) {
+    Disc d;
+    const auto boot = native_path(a.input).parent_path() / "boot.bin";
+    std::ifstream f(boot, std::ios::binary);
+    char header[8] = {};
+    if (f && f.read(header, sizeof header)) {
+        d.id.assign(header, 6);
+        d.revision = static_cast<unsigned char>(header[7]);
+        for (const char c : d.id)
+            if (!((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z')))
+                throw Failure{std::format("{} isn't a disc header (its game ID is unreadable)", utf8_path(boot))};
+    }
+    if (a.game) {
+        if (a.game->size() < 3) throw Failure{std::format("--game {}: a disc's game ID, as SUPE01", *a.game)};
+        if (d.id.empty()) d.id = *a.game;
+        else if (sdk::family(d.id) != sdk::family(*a.game))
+            throw Failure{std::format("{} is the disc header of {}, not of {} (--game)", utf8_path(boot), d.id, *a.game)};
+    }
+    return d;
+}
+
+std::string file_sha1(const std::string& path) {
+    std::ifstream f(native_path(path), std::ios::binary);
+    if (!f) throw Failure{std::format("cannot read {}", path)};
+    const std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    if (f.bad()) throw Failure{std::format("cannot read {}", path)};
+    return sha1_hex(bytes);
+}
+
+// The SDK's places in `dol`, by their shape (a Failure for a game the tool has no shapes for).
+sdk::Result find_sdk(const Dol& dol, const std::string& sha1, const Disc& disc, const sdk::Build* only = nullptr) {
+    sdk::Result r = sdk::match(dol, sha1, disc.id, sdk::fingerprints(), only);
+    if (!r.problem.empty()) throw Failure{r.problem};
+    return r;
+}
+// "a supported build", "an unchecked build".
+std::string a_build(std::string_view standing) { return std::format("{} {} build", standing.starts_with('u') ? "an" : "a", standing); }
+// What the game needs and wasn't found, by name; where a known build's table says otherwise.
+std::string sdk_failure(const sdk::Result& r, const Disc& disc) {
+    std::string text = std::format("{} revision {} ({}", disc.id, disc.revision, a_build(r.standing()));
+    if (r.build) text += std::format(": {}", r.build->source);
+    text += ")";
+    if (!r.missing.empty()) {
+        text += std::format(": {} of the {} SDK functions and variables the runtime uses weren't found by their shape:",
+                            r.missing.size(), r.found.size());
+        for (const std::string_view m : r.missing) text += std::format(" {}", m);
+        text += ". Its SDK differs from every build the tool knows: tools/analysis/sdk_fingerprints.py says how to add it.";
+    }
+    if (!r.disagree.empty()) text += ": found elsewhere than its table says:";
+    for (const std::string& d : r.disagree) text += std::format("\n  {}", d);
+    return text;
+}
+
+int cmd_sdk(const Args& a) {
+    const Dol dol = load_dol(a.input);
+    Disc disc = disc_of(a);
+    if (disc.id.empty()) throw Failure{"no disc header beside the main.dol (sys/boot.bin): name the game with --game <ID>"};
+    const sdk::Build* only = nullptr;
+    if (a.from) {
+        for (const sdk::Build& b : sdk::fingerprints().builds)
+            if (b.id == *a.from && b.checked) only = &b;
+        if (!only) throw Failure{std::format("--from {}: no supported build with that ID", *a.from)};
+    }
+    const sdk::Result r = find_sdk(dol, file_sha1(a.input), disc, only);
+    if (disc.revision < 0 && r.build) disc.revision = static_cast<int>(r.build->revision);
+    Output out(a.out);
+    std::println(out.get(), "// {} revision {}, main.dol SHA-256 {}: {}{}", disc.id, disc.revision, dol.sha256, a_build(r.standing()),
+                 r.build ? std::format(" ({})", r.build->source) : std::string());
+    for (const auto& [name, address] : r.found) std::println(out.get(), "{{\"{}\", 0x{:08X}u}},", name, address);
+    out.finish();
+    size_t n = 0;
+    for (const auto& f : r.found) n += f.second != 0;
+    std::println(stderr, "{} of {} found{}", n, r.found.size(), r.ok() ? std::string() : "; " + sdk_failure(r, disc));
+    return r.ok() ? 0 : 1;
+}
+
+// build_record.cpp (runtime/include/qilin/rt/lifted_build.hpp): what the runtime chooses its description of the game by.
+std::string build_record(const Dol& dol, const std::string& sha1, const Disc& disc, const sdk::Result* r, const sdk::Boot& boot) {
+    std::string text = "// Generated by qilin lift: do not edit, do not commit.\n"
+                       "// The build lifted (qilin/rt/lifted_build.hpp): its hashes, its disc, its start-up addresses and where\n"
+                       "// its SDK functions and variables were found by their shape.\n"
+                       "#include \"qilin/rt/lifted_build.hpp\"\n\nnamespace qilin::gen {\nnamespace {\n"
+                       "constexpr ::qilin::lifted::Symbol kSymbols[] = {\n";
+    unsigned count = 0;
+    if (r)
+        for (const auto& [name, address] : r->found) {
+            text += std::format("    {{\"{}\", 0x{:08X}u}},\n", name, address);
+            ++count;
+        }
+    if (!count) text += "    {\"\", 0u},\n";
+    text += "};\n}  // namespace\n";
+    text += std::format("extern const ::qilin::lifted::Build kLiftedBuild = {{\"{}\", \"{}\", \"{}\", {}u, \"{}\",\n"
+                        "    {{0x{:08X}u, 0x{:08X}u, 0x{:08X}u, 0x{:08X}u, 0x{:08X}u, 0x{:08X}u, 0x{:08X}u, 0x{:08X}u}},\n"
+                        "    kSymbols, {}u}};\n}}  // namespace qilin::gen\n",
+                        dol.sha256, sha1, r ? disc.id : std::string(), disc.revision < 0 ? 0 : disc.revision,
+                        r ? r->standing() : std::string_view(), boot.stack_top, boot.sda_base, boot.sda2_base, boot.rom_copy_info,
+                        boot.bss_init_info, boot.init_user, boot.main, boot.exit, count);
+    return text;
+}
+
 // Every function, lifted to C++ if it's all in the current slice, else a stub
 // that traps with the reason. Writes functions.hpp, lifted_NNN.cpp, table.cpp
 // and unlifted.txt into the -o directory.
@@ -386,31 +523,280 @@ const char* native_memory_helper(const Dol& dol, const Function& f) {
 }
 
 constexpr std::string_view kLiftedBanner = "// Generated by qilin lift: do not edit, do not commit.\n";
+// lift-rel's: a module's code, its module.hpp and its table.
+constexpr std::string_view kLiftedRelBanner = "// Generated by qilin lift-rel: do not edit, do not commit.\n";
+constexpr std::string_view kModuleBanner = "// Generated by qilin lift-rel from the game's module ";
+constexpr std::string_view kModuleTableBanner = "// Generated by qilin lift-rel: the module's functions, by address.";
 
-void remove_old_chunks(const std::filesystem::path& dir, size_t files) {
+// Does the file begin with `banner` (one of the lifter's own)?
+bool written_by_lifter(const std::filesystem::path& path, std::string_view banner) {
+    std::error_code ec;
+    if (std::filesystem::symlink_status(path, ec).type() != std::filesystem::file_type::regular) return false;
+    std::ifstream old(path, std::ios::binary);
+    std::string header(banner.size(), '\0');
+    old.read(header.data(), static_cast<std::streamsize>(header.size()));
+    return old && header == banner;
+}
+
+// <prefix>NNN.cpp files from <prefix>`files` on, which an earlier lift wrote (they begin with its
+// `banner`) and this one didn't: the launcher never empties gen/, so they would be compiled and
+// linked again beside this lift's (the same functions twice).
+void remove_old_chunks(const std::filesystem::path& dir, std::string_view prefix, size_t files, std::string_view banner) {
     std::vector<std::filesystem::path> obsolete;
     for (const auto& entry : std::filesystem::directory_iterator(dir)) {
         const std::string name = utf8_path(entry.path().filename());
-        if (!name.starts_with("lifted_") || !name.ends_with(".cpp")) continue;
-        const auto number = std::string_view(name).substr(7, name.size() - 11);
+        if (!name.starts_with(prefix) || !name.ends_with(".cpp")) continue;
+        const auto number = std::string_view(name).substr(prefix.size(), name.size() - prefix.size() - 4);
         size_t index = 0;
         const auto [end, ec] = std::from_chars(number.data(), number.data() + number.size(), index);
         if (ec != std::errc{} || end != number.data() + number.size() ||
-            index < files || name != std::format("lifted_{:03}.cpp", index)) continue;
-        if (entry.symlink_status().type() != std::filesystem::file_type::regular) continue;
-        std::ifstream old(entry.path(), std::ios::binary);
-        std::array<char, kLiftedBanner.size()> header;
-        old.read(header.data(), static_cast<std::streamsize>(header.size()));
-        const bool generated = old && std::string_view(header.data(), header.size()) == kLiftedBanner;
-        old.close();
-        if (generated) obsolete.push_back(entry.path());
+            index < files || name != std::format("{}{:03}.cpp", prefix, index)) continue;
+        if (written_by_lifter(entry.path(), banner)) obsolete.push_back(entry.path());
     }
     for (const auto& path : obsolete) std::filesystem::remove(path);
 }
 
-int cmd_lift(const Args& a) {
+// --plans <dir>: the library plan of main.dol's own build, from a folder of plans (the kit's plans/,
+// named as data/'s folders): <ID>.tsv for a supported build (by its SHA-256), else <ID>_<revision>.tsv,
+// the plan identify names ("plan"). It becomes --plan; true when one was taken so (the build's own).
+bool take_plan(Args& a, const Dol& dol, const Disc& disc) {
+    if (!a.plans) return false;
+    if (a.plan) throw Failure{"lift takes --plan or --plans, not both"};
+    std::string name;
+    if (const KnownBuild* known = known_build(dol.sha256)) {
+        name = std::string(known->disc_id);
+    } else {
+        if (disc.id.empty())
+            throw Failure{std::format("main.dol (SHA-256 {}) is no supported build, and there's no disc header beside it (sys/boot.bin) "
+                                      "to name its plan: name the game with --game <ID>",
+                                      dol.sha256)};
+        if (disc.revision < 0)
+            throw Failure{std::format("{} (main.dol SHA-256 {}): its revision isn't known (no sys/boot.bin beside main.dol), so "
+                                      "neither is its plan",
+                                      disc.id, dol.sha256)};
+        name = std::format("{}_{:02}", disc.id, disc.revision);
+    }
+    const std::filesystem::path file = std::filesystem::path(native_path(*a.plans)) / (name + ".tsv");
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(file, ec))
+        throw Failure{std::format("{} revision {} (main.dol SHA-256 {}): no library plan of its own in {} ({}.tsv). It needs one "
+                                  "(data/{}/plan.tsv, made from this main.dol with tools/analysis/identify_libraries.py --plan-out)",
+                                  disc.id.empty() ? name : disc.id, disc.revision, dol.sha256, *a.plans, name, name)};
+    a.plan = utf8_path(file);
+    a.plans.reset();
+    return true;
+}
+
+// ---- --stamp <file>: a lift that would write again what it wrote last time does nothing ----
+// The stamp records what decides a lift's output (the lifter's own executable, the command and its
+// arguments, and every file it reads) and then every file it wrote, with its SHA-256. While all of
+// that still holds, the lift is skipped: a rebuild with the same lifter and disc doesn't lift again.
+// It is removed before a lift starts and written once one has finished, so a lift stopped half-way
+// is done again. The launcher keeps it outside gen/ ({work}), whose every other file is part of the
+// key of each object it compiles.
+
+// The running executable, to hash: the system's answer, else argv[0] (empty if neither is a file).
+std::filesystem::path own_executable(const std::string& argv0) {
+    std::error_code ec;
+#if defined(_WIN32)
+    std::wstring name(32768, L'\0');
+    const DWORD n = GetModuleFileNameW(nullptr, name.data(), static_cast<DWORD>(name.size()));
+    if (n > 0 && n < name.size()) return std::filesystem::path(name.substr(0, n));
+#elif defined(__APPLE__)
+    char name[4096];
+    uint32_t size = sizeof name;
+    if (_NSGetExecutablePath(name, &size) == 0) return std::filesystem::path(name);
+#elif defined(__linux__)
+    if (auto self = std::filesystem::read_symlink("/proc/self/exe", ec); !ec) return self;
+#endif
+    const std::filesystem::path given = native_path(argv0);
+    return std::filesystem::is_regular_file(given, ec) ? given : std::filesystem::path{};
+}
+
+std::vector<uint8_t> whole_file(const std::filesystem::path& path) {
+    std::ifstream f(path, std::ios::binary);
+    if (!f) throw Failure{std::format("cannot read {}", utf8_path(path))};
+    std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    if (f.bad()) throw Failure{std::format("cannot read {}", utf8_path(path))};
+    return bytes;
+}
+
+std::string text_sha256(std::string_view text) {
+    return sha256_hex(std::span(reinterpret_cast<const uint8_t*>(text.data()), text.size()));
+}
+
+// The files a lift of main.dol reads (lift-rel's add its modules): main.dol, the disc header beside
+// it, and the plan, or every plan in --plans.
+std::vector<std::filesystem::path> lift_inputs(const Args& a) {
+    std::vector<std::filesystem::path> out{native_path(a.input), native_path(a.input).parent_path() / "boot.bin"};
+    if (a.plan) out.push_back(native_path(*a.plan));
+    if (a.plans) {
+        std::error_code ec;
+        for (const auto& e : std::filesystem::directory_iterator(native_path(*a.plans), ec)) out.push_back(e.path());
+        if (ec) throw Failure{std::format("cannot read the folder {}", *a.plans)};
+    }
+    return out;
+}
+
+class LiftStamp {
+public:
+    // `root`: the -o folder, which the outputs are named under; `inputs`: every file the lift reads.
+    LiftStamp(const Args& a, const std::filesystem::path& root, const std::vector<std::filesystem::path>& inputs) : root_(root) {
+        if (!a.stamp) return;
+        path_ = native_path(*a.stamp);
+        const std::filesystem::path self = own_executable(a.self);
+        if (self.empty()) return;  // (no stamp: the lifter can't be told from another)
+        head_ = "qilin lift stamp 1\nlifter " + sha256_hex(whole_file(self)) + "\n";
+        for (const std::string& word : a.words) head_ += "argument " + cpp_string(word) + "\n";
+        std::vector<std::string> named;
+        for (const std::filesystem::path& input : inputs) {
+            std::error_code ec;
+            if (!std::filesystem::is_regular_file(input, ec)) named.push_back("input " + cpp_string(utf8_path(input)) + " none");
+            else named.push_back("input " + cpp_string(utf8_path(input)) + " " + sha256_hex(whole_file(input)));
+        }
+        std::ranges::sort(named);
+        for (const std::string& line : named) head_ += line + "\n";
+    }
+
+    // The stamp matches: the same lifter, command and inputs, and every output as it was written.
+    bool up_to_date() const {
+        if (head_.empty()) return false;
+        std::ifstream f(path_, std::ios::binary);
+        if (!f) return false;
+        const std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+        if (!text.starts_with(head_) || !text.ends_with("end\n")) return false;
+        std::vector<std::pair<std::string, std::string>> outputs;  // (name, SHA-256)
+        for (size_t at = head_.size(); at < text.size() - 4;) {
+            const size_t end = text.find('\n', at);
+            const std::string_view line = std::string_view(text).substr(at, end - at);
+            at = end + 1;
+            if (!line.starts_with("output ") || line.size() < 7 + 65) return false;
+            outputs.emplace_back(std::string(line.substr(7, line.size() - 7 - 65)), std::string(line.substr(line.size() - 64)));
+        }
+        if (outputs.empty()) return false;
+        // Hashed on every core: about 1 GB for Wii Party's modules.
+        std::atomic<size_t> next{0};
+        std::atomic<bool> same{true};
+        auto check = [&] {
+            for (size_t i; same && (i = next.fetch_add(1)) < outputs.size();) {
+                try {
+                    if (text_sha256(read_text(root_ / native_path(outputs[i].first))) != outputs[i].second) same = false;
+                } catch (...) {
+                    same = false;
+                }
+            }
+        };
+        run_on_cores(check, outputs.size());
+        return same;
+    }
+
+    // Before lifting: the stamp goes (a lift stopped half-way leaves none).
+    void begin() const {
+        if (path_.empty()) return;
+        std::error_code ec;
+        std::filesystem::remove(path_, ec);
+        if (ec) throw Failure{std::format("cannot remove {}: {}", utf8_path(path_), ec.message())};
+    }
+
+    // A file the lift wrote, or left alone because it already held `text` (any thread).
+    void wrote(const std::filesystem::path& file, std::string_view text) {
+        if (head_.empty()) return;
+        const std::string line = "output " + generic_utf8(file.lexically_relative(root_)) + " " + text_sha256(text) + "\n";
+        const std::lock_guard hold(lock_);
+        outputs_.push_back(line);
+    }
+
+    void finish() {
+        if (head_.empty()) return;
+        std::ranges::sort(outputs_);
+        std::string text = head_;
+        for (const std::string& line : outputs_) text += line;
+        text += "end\n";
+        // (Without it the next lift is done again: a note, not a failure.)
+        std::filesystem::path temporary = path_;
+        temporary += ".tmp";
+        std::error_code ec;
+        try {
+            write_text_file(temporary, text);
+            std::filesystem::rename(temporary, path_, ec);
+        } catch (const Failure& f) {
+            std::println(stderr, "qilin: no stamp ({}): the next lift is done again", f.message);
+            return;
+        }
+        if (ec) {
+            std::filesystem::remove(temporary, ec);
+            std::println(stderr, "qilin: no stamp ({}): the next lift is done again", utf8_path(path_));
+        }
+    }
+
+private:
+    static std::string read_text(const std::filesystem::path& path) {
+        std::ifstream f(path, std::ios::binary);
+        if (!f) throw Failure{"missing"};
+        std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+        if (f.bad()) throw Failure{"unreadable"};
+        return text;
+    }
+    static std::string generic_utf8(const std::filesystem::path& path) {
+        const auto text = path.generic_u8string();
+        return {text.begin(), text.end()};
+    }
+    template <class F> static void run_on_cores(F& work, size_t items) {
+        // (std::thread, joined here: the Intel Macs' Apple Clang has no std::jthread.)
+        std::vector<std::thread> pool;
+        const size_t workers = std::min(items, static_cast<size_t>(std::max(1u, std::thread::hardware_concurrency())));
+        for (size_t t = 0; t + 1 < workers; ++t) {
+            try {
+                pool.emplace_back(work);
+            } catch (const std::system_error&) {
+                break;
+            }
+        }
+        work();
+        for (std::thread& t : pool) t.join();
+    }
+
+    std::filesystem::path root_, path_;
+    std::string head_;
+    std::mutex lock_;
+    std::vector<std::string> outputs_;
+};
+
+int cmd_lift(const Args& given) {
+    Args a = given;
     if (!a.out) throw Failure{"lift needs -o <directory>"};
+    LiftStamp stamp(a, native_path(*a.out), lift_inputs(a));
+    if (stamp.up_to_date()) {
+        std::println("{}: as lifted before, by this lifter from the same files (--stamp {}): nothing to do", *a.out, *a.stamp);
+        return 0;
+    }
+    stamp.begin();
     const Dol dol = load_dol(a.input);
+    // The build: with a disc header (or --game), its SDK by its shape and its start-up by __start's,
+    // stopping here, naming them, if what the runtime needs isn't found (sdk_match.hpp).
+    Disc disc = disc_of(a);
+    const std::string sha1 = file_sha1(a.input);
+    std::optional<sdk::Result> sdk_found;
+    const sdk::Boot boot = sdk::find_boot(dol);
+    bool own_plan = false;
+    if (!disc.id.empty()) {
+        sdk_found = find_sdk(dol, sha1, disc);
+        if (disc.revision < 0 && sdk_found->build) disc.revision = static_cast<int>(sdk_found->build->revision);
+        if (!sdk_found->ok()) throw Failure{sdk_failure(*sdk_found, disc)};
+        own_plan = take_plan(a, dol, disc);
+        const bool supported = sdk_found->build && sdk_found->build->checked;
+        if (!boot.complete() && !supported)
+            throw Failure{std::format("{} revision {}: __start's shape isn't the one the tool knows; not found: {}", disc.id,
+                                      disc.revision, boot.missing())};
+        // A library plan is a supported build's address ranges: another build's code is elsewhere,
+        // so it takes a plan of its own (--plans).
+        if (a.plan && !supported && !own_plan)
+            throw Failure{std::format("{} revision {} ({}, main.dol SHA-256 {}): its SDK was found by its shape, but the "
+                                      "library plan {} is the supported build's address ranges, and this build needs its own "
+                                      "(tools/analysis/identify_libraries.py --plan-out, from this main.dol)",
+                                      disc.id, disc.revision, a_build(sdk_found->standing()), dol.sha256, *a.plan)};
+    }
+    take_plan(a, dol, disc);  // (without a disc header: a supported build's, by its SHA-256)
     Cfg cfg(dol);
     cfg.set_shared_tails(true);  // (Wii Party's compiler shares epilogues: docs/modules.md)
     cfg.run();
@@ -428,6 +814,7 @@ int cmd_lift(const Args& a) {
     // A file whose text is unchanged is left alone, so a build after an update
     // recompiles only what the update changed.
     auto write = [&](const std::string& name, const std::string& text) {
+        stamp.wrote(dir / name, text);
         {
             std::ifstream old(dir / name, std::ios::binary);
             if (old && std::string(std::istreambuf_iterator<char>(old), {}) == text) return;
@@ -519,7 +906,9 @@ int cmd_lift(const Args& a) {
     write("functions.hpp", header);
     write("table.cpp", table);
     write("unlifted.txt", unlifted);
-    remove_old_chunks(dir, files);
+    write("build_record.cpp", build_record(dol, sha1, disc, sdk_found ? &*sdk_found : nullptr, boot));
+    remove_old_chunks(dir, "lifted_", files, kLiftedBanner);
+    stamp.finish();
 
     size_t insns = 0;
     for (const auto& [start, f] : cfg.functions()) insns += f.insns.size();
@@ -613,9 +1002,18 @@ std::string module_symbol(std::string_view name, uint32_t id) {
     return identifier ? std::format("kModule_{}", name) : std::format("kModuleById_{}", id);
 }
 
-int cmd_lift_rel(const Args& a) {
+int cmd_lift_rel(const Args& given) {
+    Args a = given;
     if (!a.out || !a.rel || !a.module) throw Failure{"lift-rel needs --rel <folder>, --module <name> (or all) and -o <directory>"};
     const auto files = module_files(*a.rel);
+    std::vector<std::filesystem::path> inputs = lift_inputs(a);
+    for (const auto& [name, path] : files) inputs.push_back(path);
+    LiftStamp stamp(a, native_path(*a.out), inputs);
+    if (stamp.up_to_date()) {
+        std::println("{}: as lifted before, by this lifter from the same files (--stamp {}): nothing to do", *a.out, *a.stamp);
+        return 0;
+    }
+    stamp.begin();
     const bool all = *a.module == "all";
     if (!all && !files.contains(*a.module)) throw Failure{std::format("{} has no module {}", *a.rel, *a.module)};
     std::vector<ModuleHead> heads;
@@ -625,6 +1023,7 @@ int cmd_lift_rel(const Args& a) {
 
     // main.dol, whose functions the modules call.
     const Dol dol = load_dol(a.input);
+    take_plan(a, dol, disc_of(a));  // --plans: the plan qilin lift took for this main.dol
     Cfg main_cfg(dol);
     main_cfg.set_shared_tails(true);  // as qilin lift's
     main_cfg.run();
@@ -689,20 +1088,21 @@ int cmd_lift_rel(const Args& a) {
         };
 
         std::filesystem::create_directories(dir);
-        auto write = [&dir](const std::string& file_name, const std::string& text) {
+        auto write = [&dir, &stamp](const std::string& file_name, const std::string& text) {
             const auto output = dir / native_path(file_name);
+            stamp.wrote(output, text);
             {
                 std::ifstream old(output, std::ios::binary);
                 if (old && std::string(std::istreambuf_iterator<char>(old), {}) == text) return;
             }
             write_text_file(output, text);
         };
-        std::string decls = std::format(
-            "// Generated by qilin lift-rel from the game's module {}: do not edit, do not commit.\n"
+        std::string decls = std::string(kModuleBanner) + std::format(
+            "{}: do not edit, do not commit.\n"
             "// Module {} at {:08X} ({} bytes), BSS at {:08X} ({} bytes).\n"
             "#pragma once\n#include \"functions.hpp\"  // main.dol's\n\nnamespace qilin::gen {{\n",
             cpp_string(name), header->id, place->address, place->size, place->bss, place->bss_size);
-        std::string table = std::format("// Generated by qilin lift-rel: the module's functions, by address.\n#include \"module.hpp\"\n\n"
+        std::string table = std::string(kModuleTableBanner) + std::format("\n#include \"module.hpp\"\n\n"
                                         "namespace qilin::gen {{\nnamespace {{\nconst ::qilin::rt::FunctionEntry kModuleFunctions[] = {{\n");
         const size_t total = cfg.functions().size();
         const size_t chunk_size = (total + files_wanted - 1) / files_wanted;
@@ -710,7 +1110,7 @@ int cmd_lift_rel(const Args& a) {
         size_t n = 0, written = 0, lifted = 0, stubs = 0;
         auto flush = [&] {
             write(std::format("{}_lifted_{:03}.cpp", name, written++),
-                  "// Generated by qilin lift-rel: do not edit, do not commit.\n#include \"module.hpp\"\n\n"
+                  std::string(kLiftedRelBanner) + "#include \"module.hpp\"\n\n"
                   "namespace qilin::gen {\nusing namespace ::qilin::rt;\n\n" + chunk + "}  // namespace qilin::gen\n");
             chunk.clear();
         };
@@ -733,6 +1133,7 @@ int cmd_lift_rel(const Args& a) {
             if (++n % chunk_size == 0) flush();
         }
         while (written < files_wanted) flush();
+        remove_old_chunks(dir, name + "_lifted_", written, kLiftedRelBanner);
         decls += "}  // namespace qilin::gen\n";
         table += std::format("}};\n}}  // namespace\nextern const ::qilin::rt::ModuleEntry {} = {{{}u, {}, \"{}\", kModuleFunctions, {}u}};\n"
                              "}}  // namespace qilin::gen\n",
@@ -754,6 +1155,7 @@ int cmd_lift_rel(const Args& a) {
             }
             ++index;
         }
+        stamp.finish();
         return 0;
     }
     // Every module, each into a folder of its own named after it, side by side; a file that is a
@@ -815,12 +1217,38 @@ int cmd_lift_rel(const Args& a) {
     const std::string modules = "// Generated by qilin lift-rel --module all: the modules built into the program.\n#include \"qilin/rt/system.hpp\"\n\n"
                                 "namespace qilin::gen {\n" + decls + "extern const ::qilin::rt::ModuleEntry* const kModules[] = {\n" + list +
                                 "    nullptr,\n};\n}  // namespace qilin::gen\n";
+    stamp.wrote(out / "modules.cpp", modules);
     {
         std::ifstream old(out / "modules.cpp", std::ios::binary);
         if (!old || std::string(std::istreambuf_iterator<char>(old), {}) != modules) {
             write_text_file(out / "modules.cpp", modules);
         }
     }
+    // A module's folder that an earlier lift wrote and this one didn't (a module that is now known to be
+    // a copy of another, or is gone from the folder): its files would be compiled and linked again.
+    {
+        std::set<std::string> lifted;
+        for (const Job& j : jobs) lifted.insert(j.name);
+        std::vector<std::filesystem::path> obsolete;
+        for (const auto& entry : std::filesystem::directory_iterator(out)) {
+            const std::filesystem::path folder = entry.path();
+            std::error_code ec;
+            if (!entry.is_directory(ec) || entry.is_symlink(ec) || lifted.contains(utf8_path(folder.filename()))) continue;
+            if (!written_by_lifter(folder / "module.hpp", kModuleBanner)) continue;
+            for (const auto& file : std::filesystem::directory_iterator(folder)) {
+                const std::string name = utf8_path(file.path().filename());
+                if (name == "unlifted.txt" || written_by_lifter(file.path(), kLiftedRelBanner) ||
+                    written_by_lifter(file.path(), kModuleBanner) || written_by_lifter(file.path(), kModuleTableBanner))
+                    obsolete.push_back(file.path());
+            }
+            obsolete.push_back(folder);  // (removed if nothing else is in it)
+        }
+        for (const auto& path : obsolete) {
+            std::error_code ec;
+            std::filesystem::remove(path, ec);
+        }
+    }
+    stamp.finish();
     for (const std::string& line : lines) std::println("{}", line);
     std::println("{} modules ({} files, {} copies of another)", jobs.size(), files.size(), files.size() - jobs.size());
     return 0;
@@ -857,6 +1285,36 @@ int cmd_identify(int argc, char** argv) {
     return id.code;
 }
 
+// The launcher's contract (extract.hpp): exit 0 extracted, 4 needs Dolphin, 2 anything else;
+// one line on standard output when it worked, on standard error when it didn't.
+int cmd_extract(int argc, char** argv) {
+    std::optional<std::string> image, out;
+    for (int i = 2; i < argc; ++i) {
+        const std::string_view a = argv[i];
+        if ((a == "--out" || a == "-o") && i + 1 < argc) {
+            out = argv[++i];
+        } else if (!a.starts_with("-") && !image) {
+            image = std::string(a);
+        } else {
+            std::println(stderr, "qilin extract: unexpected argument {}", a);
+            return 2;
+        }
+    }
+    if (!image || !out) {
+        std::println(stderr, "usage: qilin extract <image> --out <folder>");
+        return 2;
+    }
+    Extracted result;
+    try {
+        result = extract_image(native_path(*image), native_path(*out));
+    } catch (const std::exception& e) {
+        result = Extracted{2, std::format("The recompiler failed: {}.", e.what())};
+    }
+    std::println(result.code == 0 ? stdout : stderr, "{}", result.message);
+    std::fflush(stdout);
+    return result.code;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -866,6 +1324,7 @@ int main(int argc, char** argv) {
     argc = command_line.count();
     argv = command_line.values();
     if (argc >= 2 && std::string_view(argv[1]) == "identify") return cmd_identify(argc, argv);
+    if (argc >= 2 && std::string_view(argv[1]) == "extract") return cmd_extract(argc, argv);
     if (argc == 2 && std::string_view(argv[1]) == "--version") {
         std::println("qilin " QILIN_VERSION);
         return 0;
@@ -882,6 +1341,7 @@ int main(int argc, char** argv) {
         if (a.command == "suspects") return cmd_suspects(a);
         if (a.command == "lift") return cmd_lift(a);
         if (a.command == "lift-rel") return cmd_lift_rel(a);
+        if (a.command == "sdk") return cmd_sdk(a);
         return usage();
     } catch (const Failure& f) {
         std::println(stderr, "qilin: {}", f.message);

@@ -55,6 +55,7 @@
 #include "save_history.hpp"
 #include "speaker.hpp"
 #include "game.hpp"
+#include "qilin/rt/lifted_build.hpp"
 #include "qilin/command_line.hpp"
 #include "qilin/host/paths.hpp"
 #include "qilin/path.hpp"
@@ -117,7 +118,12 @@ extern const ::qilin::rt::FunctionEntry kFunctions[];
 extern const unsigned kFunctionCount;
 extern const ::qilin::rt::ReplacedEntry kReplaced[];
 extern const unsigned kReplacedCount;
+// The build lifted (its build_record.cpp, lifted_build.hpp): what game() describes.
+extern const ::qilin::lifted::Build kLiftedBuild;
 }  // namespace qilin::gen
+namespace {
+[[maybe_unused]] const bool g_lifted_build_known = (qilin::lifted::g_build = &qilin::gen::kLiftedBuild, true);
+}  // namespace
 
 namespace {
 bool g_display_locked = false;  // the retraces run at the display's refresh (or a whole fraction of it)
@@ -496,7 +502,7 @@ int main(int argc, char** argv) {
     // sleep to a retrace could end a whole frame late. Ended with the process.
     timeBeginPeriod(1);
 #endif
-    party::tune_process();  // Windows 11: no throttling when the window is hidden or covered
+    party::tune_process();  // Windows: above-normal priority; no throttling when the window is hidden or covered
     // The main loop presents frames: ahead of shader compiles and cache saves.
     party::set_this_thread_priority(party::Priority::high);
     bool headless = false, offscreen = false;
@@ -592,6 +598,22 @@ int main(int argc, char** argv) {
             rt::set_log_path(log_path.c_str());
         } else {
             std::fprintf(stderr, "%s: the log %s can't be written: only here\n", exe, log_path.c_str());
+        }
+    }
+#endif
+#if defined(_WIN32)
+    // A fatal error (a disc folder that isn't one, a file that can't be read) in a box too, when
+    // the game has a window and nobody reads its output: started from Explorer, a shortcut or the
+    // Play .bat files, its console closes with it and takes the message along. Not when stderr
+    // goes to a file or a pipe: the launcher shows run-errors.log itself, and the tests read it.
+    // (From Wii Fit QilinRecomp.)
+    if (!headless && !offscreen && !bench_dff && !render_dff && !check_speaker) {
+        const HANDLE err = GetStdHandle(STD_ERROR_HANDLE);
+        if (err == nullptr || err == INVALID_HANDLE_VALUE || GetFileType(err) == FILE_TYPE_CHAR) {
+            static const std::string where = "\n\nThe log has more: " + qilin::utf8_path(qilin::host::user_folder() / (std::string(exe) + ".log"));
+            rt::on_fatal([](const char* message) {
+                SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, party::game().title, (message + where).c_str(), nullptr);
+            });
         }
     }
 #endif
@@ -818,6 +840,13 @@ int main(int argc, char** argv) {
     }
     const uint64_t every = std::max<uint64_t>(1, rt::env_integer<uint64_t>("PARTY_DUMP_EVERY").value_or(60));
     uint64_t sequence = 0, shown = 0;
+    // The wait for a frame to draw ends at VI's next retrace too, which is then shown at once: a
+    // retrace while the main thread waited showed its picture only when a frame came or the
+    // wait's 4 ms ran out, so pictures reached the screen 0-5 ms after their retrace (as measured
+    // in Punch-Out!! QilinRecomp, whose fights' 1% low went from 47 to 54-57 fps with this).
+    static const uint64_t* vi_seen = nullptr;
+    vi_seen = &sequence;
+    const auto vi_ahead = +[] { return party::xfb_sequence() != *vi_seen; };
     // Pictures between frames (interp.hpp): when the newest frame came, what VI shows, and the
     // clock for presents that nothing else paces. PARTY_PRESENT_HZ stands in for a display's
     // refresh where there is none (--offscreen), for tests; PARTY_DUMP_BURST: see the dump.
@@ -899,6 +928,8 @@ int main(int argc, char** argv) {
             if (party::android_touch::take_menu_request()) menu->request_toggle();  // (the app's Settings button)
 #endif
             menu->tick();
+            // A save that couldn't be written (nand.cpp): on screen, with what to do about it.
+            if (const std::string warning = party::take_save_warning(); !warning.empty()) menu->notify(warning, 30000);
 #if defined(QILIN_ANDROID)
             // The open menu has every touch: the overlay hides, and holds nothing for the game.
             party::android_touch::update_ui(menu->is_active(), menu->is_active());
@@ -973,7 +1004,7 @@ int main(int argc, char** argv) {
         bool frame_came = false;
         // Draw what the guest recorded, then show what VI shows.
         for (int i = 0; i < 2; ++i)  // what's queued (two at most), then on to showing
-            if (auto f = waiting_frame ? std::move(waiting_frame) : party::gx::next_frame(between ? 0 : i == 0 ? 4 : 0)) {
+            if (auto f = waiting_frame ? std::move(waiting_frame) : party::gx::next_frame(between ? 0 : i == 0 ? 4 : 0, vi_ahead)) {
                 for (const auto& c : f->copies)
                     if (c.to_xfb) xfb_widening[c.dest & 0x1FFFFFFFu] = f->widening;
                 if (between) {  // drawn as ever, and kept: the pictures until the next one are blended towards it

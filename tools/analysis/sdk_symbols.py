@@ -106,6 +106,23 @@ PARTY_READ = {
     "NANDCreateDir": 0x8016B680,              # nandCreateDir(path, perm, attr, 0, 0, 0)
     "NANDPrivateCreateDirAsync": 0x8016B700,  # (..., cb, block, 1, 1)
     "WPADIsUsedCallbackByKPAD": 0x801824B0,  # reads WPADSetCallbackByKPAD's flag (801824C0)
+    # What the runtime replaces that the table didn't have (party/src/sdk_party.cpp, coroutines.cpp,
+    # modules.cpp named them by their addresses before): here so that `qilin lift` finds them in any
+    # build by their shape (tools/analysis/sdk_fingerprints.py).
+    "DCTouchRange": 0x80137A60,                 # dcbt over the range
+    "OSGetStackPointer": 0x801383F0,            # mr r3,r1
+    "OSSwitchFiber": 0x80138400,                # calls pc on another stack
+    "OSSwitchFiberEx": 0x80138430,              # the same with four arguments
+    "OS_TakeStateEventCallback": 0x801413E0,    # after OSSetPowerCallback: clears a state-event callback, returns the one before
+    "VIGetNextField": 0x80148A40,
+    "VISetTimeToDimming": 0x80148F10,           # after VIEnableDimming
+    "DVDSetAutoFatalMessaging": 0x8015BAB0,
+    "DVD_SetAutoFatalMessaging2": 0x8016EA10,   # its twin: the same code, its own flag
+    "WPAD_RestartIdleTime": 0x8017C980,         # OSGetTime into a channel's +0xAE8 (the auto-sleep count)
+    "__setjmp": 0x801C8A1C,                     # (NDcube's coroutines: coroutines.cpp)
+    "longjmp": 0x801C8B20,
+    "OSLink": 0x8013CE00,                       # li r5,0; b Link (8013CB10)
+    "OSUnlink": 0x8013D050,
 }
 EXTRA = [n for n in PARTY_READ if n not in FUNCTIONS]
 

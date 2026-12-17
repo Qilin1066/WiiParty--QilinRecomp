@@ -1,9 +1,13 @@
 // The SDK functions only Wii Party's December 2009 build has (or has where
-// Wii Sports Resort's matching doesn't find them), by their addresses in its
-// main.dol: what the lifted game calls in libraries the plan replaces.
+// Wii Sports Resort's matching doesn't find them): what the lifted game calls
+// in libraries the plan replaces. By name: where each sits is the SDK table's
+// (sdk_symbols.inc, PARTY_READ in tools/analysis/sdk_symbols.py), found in any
+// build at lift time by its shape (sdk.hpp).
 #include "sdk_party.hpp"
 
 #include <cstdint>
+
+#include "sdk.hpp"
 
 namespace party {
 namespace rt = qilin::rt;
@@ -55,28 +59,31 @@ void switch_fiber(Cpu& c, uint32_t pc, uint32_t stack) {
 void OSSwitchFiber(Cpu& c) { switch_fiber(c, c.r[3], c.r[4]); }
 void OSSwitchFiberEx(Cpu& c) { switch_fiber(c, c.r[7], c.r[8]); }
 
-const rt::Provided kReplacements[] = {
+const Hle kReplacements[] = {
     // DCTouchRange: a cache prefetch (dcbt over the range).
-    {0x80137A60u, "DCTouchRange", nothing},
-    {0x801383F0u, "OSGetStackPointer", OSGetStackPointer},
-    {0x80138400u, "OSSwitchFiber", OSSwitchFiber},
-    {0x80138430u, "OSSwitchFiberEx", OSSwitchFiberEx},
+    {"DCTouchRange", nothing},
+    {"OSGetStackPointer", OSGetStackPointer},
+    {"OSSwitchFiber", OSSwitchFiber},
+    {"OSSwitchFiberEx", OSSwitchFiberEx},
     // OSGetResetCode: the cold boot's.
-    {0x8013E960u, "OSGetResetCode", returns_zero},
-    // After OSSetPowerCallback (801412F0): takes back a state-event callback (clears it) and
-    // registers the STM event handler: returns the callback before, none here.
-    {0x801413E0u, "OS state-event callback (801413E0)", returns_zero},
-    {0x80148A40u, "VIGetNextField", VIGetNextField},
-    {0x80148F10u, "VISetTimeToDimming", VISetTimeToDimming},
-    {0x8015BAB0u, "DVDSetAutoFatalMessaging", DVDSetAutoFatalMessaging<0>},
-    {0x8016EA10u, "DVDSetAutoFatalMessaging (2)", DVDSetAutoFatalMessaging<1>},
+    {"OSGetResetCode", returns_zero},
+    // After OSSetPowerCallback (801412F0 in SUPE01): takes back a state-event callback (clears it)
+    // and registers the STM event handler: returns the callback before, none here.
+    {"OS_TakeStateEventCallback", returns_zero},
+    {"VIGetNextField", VIGetNextField},
+    {"VISetTimeToDimming", VISetTimeToDimming},
+    {"DVDSetAutoFatalMessaging", DVDSetAutoFatalMessaging<0>},
+    {"DVD_SetAutoFatalMessaging2", DVDSetAutoFatalMessaging<1>},
     // A channel's idle time restarted (OSGetTime into its +0xAE8): the auto-sleep count, which the
     // runtime's remotes don't keep.
-    {0x8017C980u, "WPAD idle time (8017C980)", nothing},
+    {"WPAD_RestartIdleTime", nothing},
 };
 
 }  // namespace
 
-std::span<const rt::Provided> sdk_party_replacements() { return kReplacements; }
+std::span<const rt::Provided> sdk_party_replacements() {
+    static const auto list = resolve(kReplacements);
+    return list;
+}
 
 }  // namespace party

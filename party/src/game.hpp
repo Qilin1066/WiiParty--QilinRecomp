@@ -13,6 +13,7 @@
 
 #include <cstdint>
 #include <span>
+#include <string_view>
 
 #include "qilin/rt/system.hpp"
 
@@ -26,6 +27,22 @@ namespace party {
 enum class Sdk : uint8_t {
     rvl_2007,  // Wii Sports, Wii Play
     rvl_2009,  // Wii Sports Resort, Wii Party
+};
+
+// The console's region, from the disc's game ID (its fourth letter): what the
+// console reports (SCGetProductArea, VIGetTvFormat, SCGetEuRgb60Mode) and the
+// languages a disc of that region has when its description doesn't say.
+enum class Area : uint8_t { japan, usa, europe, korea };
+Area area_of(const char* id);
+// SC language codes (SCGetLanguage: 0 Japanese, 1 English, 2 German, 3 French,
+// 4 Spanish, 5 Italian, 6 Dutch, 9 Korean) a disc of that region has.
+std::span<const uint8_t> area_languages(Area area);
+
+// KPAD's channels (inside_kpads), for the aiming height KPADSetSensorHeight
+// keeps (wpad.cpp): the first's address, the distance between them, and the
+// height's offset in one. 0: not known, the console's usual height is used.
+struct KpadLayout {
+    uint32_t base = 0, stride = 0, height = 0;
 };
 
 // What __start does and the OS globals the runtime sets, in one lifted program
@@ -72,7 +89,8 @@ struct MatrixSite {
 struct Program {
     const char* name;    // "main", "mpls_movie"
     const char* dol;     // on the extracted disc: "sys/main.dol"
-    const char* sha256;  // the supported build's, lower-case hex
+    const char* sha256;  // the build's, lower-case hex ("" if not known: a build described without its disc)
+    const char* sha1 = "";  // also known by its SHA-1 (a decompilation's build.sha1)
     bool built = true;   // lifted and linked into the executable
     BootAddresses boot{};
     // Replacements particular to this program (widescreen and other
@@ -85,6 +103,14 @@ struct Program {
     // The SDK's WENC encoder (state, flag, samples, count, out), for
     // --check-speaker.
     uint32_t wenc_get_encode_data = 0;
+    KpadLayout kpad{};
+};
+
+// How the description of the running build was chosen (all.cpp's choose_game).
+enum class Standing : uint8_t {
+    supported,  // the build this port is played on: its description, checked against the disc
+    described,  // a build described without its disc here (from a decompilation's map): not tried
+    unchecked,  // a build not described at all: the game's description with its own addresses found by shape
 };
 
 struct Game {
@@ -95,17 +121,45 @@ struct Game {
     const char* region;    // "USA"
     const char* plan;      // the library plan, from the source tree: "data/RHAE01/plan.tsv"
     Sdk sdk;
+    Standing standing = Standing::supported;
     std::span<const uint8_t> languages;  // SC language codes the disc has (SCGetLanguage: 1 English, 3 French, 4 Spanish, ...)
     std::span<const Program> programs;   // [0]: main.dol
     const Program& main_program() const { return programs[0]; }
 };
 
-// This program's game (party/games/select.cpp, compiled into each executable).
+// This program's game (party/games/select.cpp, compiled into each executable):
+// the description of the build it was lifted from (qilin/rt/lifted_build.hpp),
+// chosen by choose_game; before that is known, or in a program without lifted
+// code, the supported build's.
 const Game& game();
 
-// The game's description (party/games/<id>.cpp).
+// Every build's description (party/games/<id>.cpp), the supported one first.
 namespace games {
-extern const Game wii_party;  // SUPE01
+extern const Game wii_party;  // SUPE01 revision 0
 }  // namespace games
+std::span<const Game* const> all_games();
+
+// The description for the build a program was lifted from (party/games/all.cpp), of the
+// game whose supported build is `supported`: the one with main.dol's SHA-256, else its
+// SHA-1, else the disc's ID and revision (for a build described without its main.dol's
+// SHA-256; Wii Party has none so far); else the game's own, unchecked, with the build's own
+// start-up and SDK addresses (found at lift time by their shape), the disc's ID, revision
+// and region, and every address only one build has (matrix sites, KPAD's channels, the
+// game's own hooks) left out. Where a description and the lifted record disagree, `problem`
+// says so (load_game stops with it). Never fatal: game() calls it.
+struct GameChoice {
+    const Game* game;
+    std::string_view problem;  // "" if none
+};
+struct LiftedBuildView {  // (lifted_build.hpp's Build, without the header: the tests make these)
+    const char* sha256;
+    const char* sha1;
+    const char* disc_id;
+    unsigned revision;
+    BootAddresses boot;  // from __start's shape (db_init and os_init from the SDK table)
+};
+GameChoice choose_game(const Game& supported, const LiftedBuildView& lifted);
+// What choose_game said about this program's build ("" if nothing).
+std::string_view game_problem();
 
 }  // namespace party

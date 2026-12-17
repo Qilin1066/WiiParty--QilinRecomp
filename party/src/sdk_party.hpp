@@ -1,4 +1,4 @@
-// The SDK functions only Wii Party's build has, replaced by their addresses (sdk_party.cpp).
+// The SDK functions only Wii Party's build has, replaced by their names (sdk_party.cpp, sdk.hpp).
 #pragma once
 
 #include <span>

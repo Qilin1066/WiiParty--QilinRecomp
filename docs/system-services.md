@@ -16,6 +16,31 @@ SDK's function names. Each game's addresses come from `party/src/sdk_symbols.inc
 Variables the runtime sets (the arenas, the default thread, the main stack)
 are read out of the code that uses them (`VARIABLES` in the script).
 
+**At lift time, by their shape.** The table is the supported build's
+(`SUPE01` revision 0: Wii Sports Resort's SDK code matched against Wii
+Party's, and what that doesn't find read from Wii Party's code, `PARTY_READ`
+in the script, which also holds the functions only Wii Party's runtime
+replaces: `DCTouchRange`, `OSSwitchFiber`, `__setjmp`, `OSLink`, ...). Any
+build is matched again when it is lifted (`recomp/src/sdk_match.hpp`), so
+another revision or region gets its own addresses.
+`tools/analysis/sdk_fingerprints.py` turns the table into shapes
+(`recomp/src/sdk_fingerprints.inc`): for each function, its length (where the
+lifter's own `qilin cfg` ends it) and a 64-bit hash of its code with the same
+fields masked out, and for one whose shape isn't unique (a one-instruction
+stub, a function linked twice, WPAD's forwarders to WUD), its distance from
+the nearest unique ones before and after it; lengths, hashes and distances
+only, no code. `qilin lift` (and `qilin sdk <main.dol>`, which prints the
+result) finds each in the main.dol by them: a shape found exactly once is
+that function; one next to a found function is checked where the distance
+says; the variables come from the functions that use them, as above. The
+supported build (by SHA-256) must come out exactly as the table says; any
+other build of the game is taken unchecked (`docs/runtime.md`, "Builds").
+Lifting stops naming every function and variable the game needs that wasn't
+found. On the USA disc the lift's table is the committed one, every row (228
+found of 320, the rest 0 in the table too; the `qilin_sdk_match_wiiparty` test,
+with `QILIN_PARTY_DOL` set): 156 functions by their own shape, 64 next to one,
+and the 8 variables.
+
 Guest structures the replacements touch (OSThread 0x318 bytes, OSAlarm,
 OSMutex, OSMessageQueue, DVDCommandBlock/DVDFileInfo, NANDFileInfo,
 NANDCommandBlock, NANDBanner) have the same layouts in the 2007 SDK as in the

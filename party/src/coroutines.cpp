@@ -44,6 +44,7 @@
 #include "qilin/rt/fiber.hpp"
 #include "qilin/rt/system.hpp"
 #include "modules.hpp"
+#include "sdk.hpp"
 
 namespace party {
 namespace rt = qilin::rt;
@@ -315,13 +316,17 @@ void longjmp(Cpu& c) {
     collect();
 }
 
-const rt::Provided kReplacements[] = {
-    {0x801C8A1Cu, "__setjmp", setjmp},
-    {0x801C8B20u, "longjmp", longjmp},
+// By name: the SDK table's (sdk.hpp), found in any build at lift time by their shape.
+const Hle kReplacements[] = {
+    {"__setjmp", setjmp},
+    {"longjmp", longjmp},
 };
 
 }  // namespace
 
-std::span<const rt::Provided> coroutine_replacements() { return kReplacements; }
+std::span<const rt::Provided> coroutine_replacements() {
+    static const auto list = resolve(kReplacements);
+    return list;
+}
 
 }  // namespace party

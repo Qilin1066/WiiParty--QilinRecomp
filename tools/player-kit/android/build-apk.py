@@ -191,7 +191,7 @@ def main():
             # The desktop launcher's steps for this game (game.txt's step.1, step.2...), with this kit.
             steps = sorted((k for k in game if re.fullmatch(r"step\.\d+", k)), key=lambda k: int(k[5:]))
             for step in steps:
-                run(command(game[step], game, dict(qilin=qilin, input=disc, gen=stage, kit=work)))
+                run(command(game[step], game, dict(qilin=qilin, input=disc, gen=stage, kit=work, work=work)))
             if not list(stage.glob("*.hpp")) or not list(stage.rglob("*.cpp")):
                 raise RuntimeError("The game could not be prepared. Click Create Android app to retry.")
             digest = generated_hash(stage)

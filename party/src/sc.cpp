@@ -22,8 +22,24 @@ namespace {
 
 ConsoleSettings g_settings;
 
-// The language asked for if the disc has it, else the disc's first (English on
-// all three USA discs): a game given one it has no text for shows none.
+}  // namespace
+
+uint32_t product_area() {
+    switch (area_of(game().id)) {
+    case Area::japan: return 0;
+    case Area::europe: return 2;
+    case Area::korea: return 7;
+    case Area::usa: break;
+    }
+    return kProductAreaUsa;
+}
+uint32_t eu_rgb60() { return area_of(game().id) == Area::europe ? 1 : 0; }
+
+namespace {
+
+// The language asked for if the disc has it (its description's, else its region's: game.hpp),
+// else the disc's first (English on the USA disc): a game given one it has no text for shows
+// none.
 uint32_t language() {
     const auto have = game().languages;
     for (uint8_t l : have)
@@ -34,11 +50,11 @@ uint32_t language() {
 void SCInit(Cpu&) {}
 void SCCheckStatus(Cpu& c) { c.r[3] = 0; }  // SC_STATUS_READY
 void SCGetAspectRatio(Cpu& c) { c.r[3] = g_settings.widescreen ? 1 : 0; }  // SC_ASPECT_RATIO_16x9 or 4x3
-void SCGetEuRgb60Mode(Cpu& c) { c.r[3] = kEuRgb60; }
+void SCGetEuRgb60Mode(Cpu& c) { c.r[3] = eu_rgb60(); }
 void SCGetLanguage(Cpu& c) { c.r[3] = language(); }
 void SCGetProgressiveMode(Cpu& c) { c.r[3] = kProgressive; }
 void SCGetSoundMode(Cpu& c) { c.r[3] = g_settings.sound; }
-void SCGetProductArea(Cpu& c) { c.r[3] = kProductAreaUsa; }
+void SCGetProductArea(Cpu& c) { c.r[3] = product_area(); }
 void SCGetDisplayOffsetH(Cpu& c) { c.r[3] = 0; }  // the picture's sideways shift: none
 void SCGetCounterBias(Cpu& c) {                   // (u32* bias) -> TRUE: the clock's offset, here none
     rt::poke32(c.r[3], 0);

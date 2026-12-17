@@ -225,7 +225,13 @@ bool Menu::take_reload_textures() {
 
 void Menu::save() {
     s_.fullscreen = display_.fullscreen();
-    if (!save_settings(folder_, s_)) qilin::rt::log("the settings can't be saved to %s", qilin::utf8_path(settings_file(folder_)).c_str());
+    if (save_settings(folder_, s_)) return;
+    const std::string file = qilin::utf8_path(settings_file(folder_));
+    qilin::rt::log("the settings can't be saved to %s", file.c_str());
+    // (When saving is off for this run, the start said so already: settings.cpp's load_settings.)
+    if (s_.save_allowed)
+        notify("The settings couldn't be saved: they last until the game closes. Check that the data folder can be\n"
+               "written (not read-only, nor held by a sync or backup program, with some disk space free):\n" + file);
 }
 
 bool Menu::handle(const void* event) {

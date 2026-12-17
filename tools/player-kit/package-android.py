@@ -49,7 +49,8 @@ def package_device_builder(kit, build, compiler, ndk):
             for path in sorted(source.rglob("*")):
                 if path.is_file():
                     archive.write(path, prefix + "/" + path.relative_to(source).as_posix())
-        archive.write(kit / "plans/SUPE01.tsv", "plan.tsv")
+        for plan in sorted((kit / "plans").glob("*.tsv")):
+            archive.write(plan, "plans/" + plan.name)
         archive.write(kit / "lib/libwii_android_kit.a", "runtime.a")
         archive.write(kit / "lib/libwiiparty.a", "game.a")
         archive.write(clang / "lib/linux/libclang_rt.builtins-aarch64-android.a", "builtins.a")

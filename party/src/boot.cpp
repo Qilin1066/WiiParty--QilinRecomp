@@ -13,6 +13,7 @@
 #include "dol.hpp"
 #include "game.hpp"
 #include "os.hpp"
+#include "sc.hpp"
 #include "threads.hpp"
 #include "qilin/path.hpp"
 #include "qilin/rt/file.hpp"
@@ -68,7 +69,7 @@ void write_boot_info(std::span<const uint8_t> disc_header) {
     rt::poke32(0x800000F4u, 0);            // BI2: none (no debugger, no arguments)
     rt::poke32(0x800000F8u, 0x0E7BE2C0u);  // bus clock, 243 MHz
     rt::poke32(0x800000FCu, 0x2B73A840u);  // CPU clock, 729 MHz
-    rt::poke32(0x800000CCu, 0);            // video: NTSC (the IPL's VI set-up; the games are USA discs)
+    rt::poke32(0x800000CCu, eu_rgb60() ? 5 : 0);  // video: NTSC, or EuRGB60 on a European disc (the IPL's VI set-up; sc.hpp)
     rt::poke32(0x800030D8u, 0xFFFFFFFFu);
     rt::poke16(0x800030E0u, 0);            // PADInit
     rt::poke16(0x800030E6u, 0x8201);
@@ -129,6 +130,11 @@ std::filesystem::path load_game(const std::filesystem::path& given) {
     const Program& program = g.main_program();
     const std::filesystem::path folder = disc_folder(given);
     set_game_folder(folder);
+    // The build is the one the program was lifted from (game.hpp's choose_game): its disc and its
+    // main.dol, byte for byte.
+    if (!game_problem().empty())
+        rt::fatal(nullptr, "%s (%s, %s revision %u): %.*s", g.title, g.region, g.id, unsigned(g.revision), int(game_problem().size()),
+                  game_problem().data());
     // The disc header first: another release's or revision's disc is said as such, before main.dol's
     // checksum (which only says that it differs).
     const auto boot_path = folder / "sys" / "boot.bin";
@@ -151,8 +157,13 @@ std::filesystem::path load_game(const std::filesystem::path& given) {
     auto dol = qilin::Dol::load(dol_path);
     if (!dol) rt::fatal(nullptr, "%s: %s", qilin::utf8_path(dol_path).c_str(), dol.error().c_str());
     if (dol->sha256 != program.sha256)
-        rt::fatal(nullptr, "%s isn't the supported build of %s (SHA-256 %s): it may be modified or damaged: extract it again from "
-                  "your disc", qilin::utf8_path(dol_path).c_str(), want.c_str(), dol->sha256.c_str());
+        rt::fatal(nullptr, "%s isn't the build of %s this program was made from (SHA-256 %s): it may be modified or damaged: "
+                  "extract it again from your disc, or build the game again from this disc", qilin::utf8_path(dol_path).c_str(),
+                  want.c_str(), dol->sha256.c_str());
+    if (g.standing != Standing::supported)
+        rt::log("disc: %s is %s: not tried with this port, its addresses found by their shape when it was built. Anything "
+                "that goes wrong may be this build's own.",
+                want.c_str(), g.standing == Standing::described ? "a build described from a decompilation's map" : "a build taken unchecked");
     // The image covers every section and the BSS; bytes outside the sections are zero.
     std::memcpy(rt::guest_ptr(dol->base()), dol->image().data(), dol->image().size());
     write_boot_info(std::span(boot).first(0x20));

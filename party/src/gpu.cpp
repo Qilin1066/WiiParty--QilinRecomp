@@ -138,7 +138,7 @@ unsigned index_size(unsigned how) { return how == 2 ? 1 : 2; }                  
 
 // The size of one vertex in format `vat`, from the vertex descriptor and the
 // attribute table (VertexLoaderBase::GetVertexSize's rules).
-unsigned vertex_size(unsigned vat) {
+unsigned vertex_size_of(unsigned vat) {
     const uint32_t lo = g_cpmem[0x50], hi = g_cpmem[0x60];
     const uint32_t a = g_cpmem[0x70 + vat], b = g_cpmem[0x80 + vat], c = g_cpmem[0x90 + vat];
     unsigned size = std::popcount(lo & 0x1FFu);  // position and texture matrix indices
@@ -158,6 +158,22 @@ unsigned vertex_size(unsigned vat) {
     const unsigned tc_fmt[8] = {(a >> 22) & 7, (b >> 1) & 7, (b >> 10) & 7, (b >> 19) & 7, (b >> 28) & 7, (c >> 6) & 7, (c >> 15) & 7, (c >> 24) & 7};
     for (unsigned i = 0; i < 8; ++i) size += part((hi >> (2 * i)) & 3, (tc_count[i] ? 2 : 1) * component_size(tc_fmt[i]));
     return size;
+}
+// vertex_size_of, kept for each format while its registers stay as they were: every primitive asks
+// (Flap Hurdles has about 15,000 a frame), and the answer only changes with them.
+unsigned vertex_size(unsigned vat) {
+    struct Known {
+        uint32_t lo, hi, a, b, c;
+        unsigned size;
+        bool valid;
+    };
+    static Known known[8];  // (the decoder's thread, as g_cpmem)
+    Known& k = known[vat];
+    const uint32_t lo = g_cpmem[0x50], hi = g_cpmem[0x60];
+    const uint32_t a = g_cpmem[0x70 + vat], b = g_cpmem[0x80 + vat], c = g_cpmem[0x90 + vat];
+    if (k.valid && k.lo == lo && k.hi == hi && k.a == a && k.b == b && k.c == c) [[likely]] return k.size;
+    k = {lo, hi, a, b, c, vertex_size_of(vat), true};
+    return k.size;
 }
 
 const bool g_trace = [] {
@@ -678,6 +694,11 @@ void decode(Cpu& c, const uint8_t* data, size_t size, size_t& used, bool in_disp
                     changed |= g_xf[addr + i] != v;
                     g_xf[addr + i] = v;
                 }
+            // The matrix indices, XF's 0x1018 and 0x1019, are the CP's 0x30 and 0x40 as well: a vertex
+            // without indices of its own takes the last written of either (as Dolphin's XF state has
+            // it). Wii Sports' golf, for one, writes only XF's for its ground's shadows.
+            for (uint32_t i = 0; i < count; ++i)
+                if (addr + i == 0x1018 || addr + i == 0x1019) g_cpmem[addr + i == 0x1018 ? 0x30 : 0x40] = g_xf[addr + i];
             // (The same values again change nothing, except a position matrix's: a load replaces
             // what drew with the old one, for pictures between frames.)
             if (changed || addr < 120) gx::xf_changed(addr, count);

@@ -40,9 +40,9 @@
 #define QILIN_PS_SSE41 1
 #include <smmintrin.h>
 #endif
-#if defined(__FMA__)
-#include <immintrin.h>  // (MSVC's comes in above)
-#endif
+// (Not <immintrin.h> for FMA: under -march=native it is every extension's header, about 0.3 s
+// of the compiler's time in each of a build's 1,000 lifted files. fma_fast below reaches the one
+// FMA instruction used through the compiler's builtin; MSVC's <immintrin.h> comes in above.)
 #elif QILIN_PS_IMPL == 2 && !defined(QILIN_PS_NEON_SHIM)  // (the shim: the NEON code run on x86 by tests)
 #include <arm_neon.h>
 #endif
@@ -1252,7 +1252,13 @@ QILIN_INLINE V flush_subnormal(V q) {
 // a * c + b with one rounding, both lanes, where the host has the instruction.
 #if defined(__FMA__) || (defined(_MSC_VER) && !defined(__clang__) && defined(__AVX2__))
 #define QILIN_PS_FUSED 1
+#if defined(_MSC_VER) && !defined(__clang__)
 QILIN_INLINE V fma_fast(V a, V c, V b) { return _mm_fmadd_ps(a, c, b); }
+#elif defined(__clang__) && defined(__has_builtin) && __has_builtin(__builtin_elementwise_fma)
+QILIN_INLINE V fma_fast(V a, V c, V b) { return __builtin_elementwise_fma(a, c, b); }  // (what clang's _mm_fmadd_ps is)
+#else
+QILIN_INLINE V fma_fast(V a, V c, V b) { return __builtin_ia32_vfmaddps(a, c, b); }  // (GCC's, and older clang's)
+#endif
 #elif defined(QILIN_FMA_AT_RUN_TIME)
 #define QILIN_PS_FUSED_AT_RUN_TIME 1
 #if defined(_MSC_VER) && !defined(__clang__)

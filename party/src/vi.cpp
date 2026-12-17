@@ -15,6 +15,7 @@
 #include "speaker.hpp"
 #include "gpu.hpp"
 #include "video.hpp"
+#include "sc.hpp"
 #include "os.hpp"
 #include "threads.hpp"
 #include "sdk.hpp"
@@ -29,6 +30,7 @@ constexpr uint64_t kRetraceTicks = kTimerHz / 60;  // 60 Hz until the main threa
 // The retrace period in time-base ticks: set by the main thread, read by the game's.
 std::atomic<uint64_t> g_period{kRetraceTicks};
 constexpr uint32_t kVI_NTSC = 0;
+constexpr uint32_t kVI_EURGB60 = 5;  // VI_EURGB60: a PAL console's 60 Hz
 constexpr uint32_t kRetraceQueue = 0x00000100u;  // threads in VIWaitForRetrace (a key of our own)
 
 uint32_t g_pre_cb = 0, g_post_cb = 0;
@@ -237,7 +239,8 @@ void VISetNextFrameBuffer(Cpu& c) {
 }
 void VISetBlack(Cpu& c) { g_set.black = c.r[3] != 0; }
 void VIGetRetraceCount(Cpu& c) { c.r[3] = g_retraces; }
-void VIGetTvFormat(Cpu& c) { c.r[3] = kVI_NTSC; }
+// NTSC, or EuRGB60 on a European console (sc.hpp): 60 Hz either way.
+void VIGetTvFormat(Cpu& c) { c.r[3] = eu_rgb60() ? kVI_EURGB60 : kVI_NTSC; }
 void VIGetDTVStatus(Cpu& c) { c.r[3] = 1; }  // a component cable: progressive scan offered
 // The scan of the mode last configured (its viTVmode's low bits: 0 interlaced,
 // 1 non-interlaced, 2 progressive), as the hardware's registers say; before

@@ -45,8 +45,10 @@ for game in $games; do
     exe=$(smoke_flag_value exe "$def" || true)
     [ "$exe" = "$game" ] || fail "games/$game.txt's exe is $exe, not $game (no .exe on Linux)"
     [ -f "$kit/lib/lib$game.a" ] || fail "no kit/lib/lib$game.a"
-    plan=$(sed -n 's|^step\.1=.*--plan {kit}/\([^ ]*\).*|\1|p' "$def")
-    [ -n "$plan" ] && [ -f "$kit/$plan" ] || fail "games/$game.txt's plan ($plan) isn't in the kit"
+    # step.1 takes main.dol's own build's plan from kit/plans (--plans): the supported disc's, by its ID.
+    grep -q '^step\.1=.*--plans {kit}/plans ' "$def" || fail "games/$game.txt's step.1 doesn't take its plan from kit/plans (--plans)"
+    product=$(smoke_flag_value product "$def" || true)
+    [ -n "$product" ] && [ -f "$kit/plans/$product.tsv" ] || fail "kit/plans/$product.tsv, $game's plan, isn't in the kit"
     grep -q '^title=.' "$def" && grep -q '^build=.' "$def" || fail "games/$game.txt has no title or build"
 done
 [ -n "$(ls "$top/LICENSES")" ] || fail "LICENSES is empty"
