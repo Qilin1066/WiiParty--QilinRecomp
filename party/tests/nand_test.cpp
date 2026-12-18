@@ -25,6 +25,7 @@ fs::path folder;
 std::vector<std::function<void(rt::Cpu&)>> pending;
 unsigned callbacks = 0;
 uint32_t last_callback_result = 0;
+uint64_t waited = 0;  // the ticks io_wait was asked for
 }
 namespace qilin::host {
 fs::path user_folder() { return folder; }
@@ -32,6 +33,7 @@ fs::path user_folder() { return folder; }
 namespace party {
 void post_interrupt(std::function<void(rt::Cpu&)> fn) { pending.push_back(std::move(fn)); }
 void guest_callback(rt::Cpu&, uint32_t, uint32_t result, uint32_t) { ++callbacks; last_callback_result = result; }
+void io_wait(rt::Cpu&, uint64_t ticks) { waited += ticks; }
 }
 int main() {
     // A data folder named outside the system's code page (Japanese, accents),
@@ -94,7 +96,25 @@ int main() {
     std::strcpy(reinterpret_cast<char*>(rt::guest_ptr(buffer)), "/");
     check(call("NANDDelete", buffer) == -8 && fs::is_directory(folder / "nand"), "NAND deletion protects the root directory");
     std::memcpy(rt::guest_ptr(buffer), "old-save", 8);
+    waited = 0;
     check(call("NANDWrite", info, buffer, 8) == 8, "write original save");
+    // The writing thread waits as the console's flash takes (a millisecond and more), so the game's
+    // other threads run meanwhile; nothing written, no wait.
+    check(waited >= party::kTimerHz / 1000 && waited < party::kTimerHz / 100, "a write waits a millisecond or so");
+    {
+        const uint64_t small = waited;
+        waited = 0;
+        check(call("NANDWrite", info, 0, 0) == 0 && waited == 0, "an empty write doesn't wait");
+        // A save's size (80 KB, as Wii Party's) in a file of its own: tens of milliseconds.
+        constexpr uint32_t big_path = 0x80300000, big_info = big_path + 0x100, big_data = 0x80400000;
+        std::strcpy(reinterpret_cast<char*>(rt::guest_ptr(big_path)), "big.dat");
+        std::memset(rt::guest_ptr(big_data), 0x5A, 0x14000);
+        check(call("NANDCreate", big_path) == 0 && call("NANDOpen", big_path, big_info, 2) == 0 &&
+                  call("NANDWrite", big_info, big_data, 0x14000) == 0x14000 && waited > small * 10 &&
+                  waited < party::kTimerHz / 10,
+              "a save's 80 KB waits tens of milliseconds");
+        check(call("NANDClose", big_info) == 0 && call("NANDDelete", big_path) == 0, "and its file goes");
+    }
     check(call("NANDSeek", info, 3, 0) == 3 && call("NANDGetLength", info, result) == 0 && rt::peek32(result) == 8,
           "length query reads correct length");
     check(call("NANDSeek", info, 0, 1) == 3, "length query preserves position");
