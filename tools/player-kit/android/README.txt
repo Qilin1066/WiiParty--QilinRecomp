@@ -23,7 +23,9 @@ is needed.
 5. On the phone, tap the APK to install it. Allow installation from your
    file manager if Android asks.
 6. Open the game on the phone, tap Choose game folder and select the folder
-   you copied. Wait for the copy to finish, then tap Play.
+   you copied (a folder of its own: Android doesn't let an app choose
+   Download itself). The app checks there is room for the copy first and
+   keeps the screen on meanwhile. Wait for the copy to finish, then tap Play.
 
 The PC creates the Android app; the phone installs and plays it.
 Your game and the finished app stay local. No game data is uploaded.
@@ -51,9 +53,10 @@ played without a Nunchuk; with one set to always in Settings, the stick is
 the Nunchuk's, and C, Z and its thrust appear). Motion, as the desktop's keys: drag on Swing
 the way to swing and let go to strike; hold Tilt to twist or tilt the
 remote; Thrust, Flick, Shake, Sideways (held like a NES pad) and Recentre.
-Tap Settings in-game for the touch-operated settings menu. Controls & setup
-help has the details. The game's reset, and restoring a save, close the
-app; open it again to restart.
+Tap Settings in-game, or Back, for the touch-operated settings menu (Quit
+the game is there). Controls & setup help has the details. The game's
+reset, and restoring a save, close the game and bring you back to the
+app's first screen: tap Play to start it again.
 
 MANUAL BUILD: WINDOWS, LINUX OR MACOS
 Advanced users can download android-arm64.zip instead of the Windows setup.
