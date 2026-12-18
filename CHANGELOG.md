@@ -13,6 +13,8 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-18
+
 ### Fixed
 
 - Reduce menu slowdowns by tracking saved coroutine contexts per emulated process.
