@@ -137,7 +137,7 @@ The whole project (recompiler, runtime and generated code) is C++23. You need CM
 | GCC | 14 | Debian 13 / Raspberry Pi OS (Trixie) and Ubuntu 24.04 (`g++-14`) have it |
 | Clang | 19 | Older Clang can't use libstdc++'s `std::expected` |
 | Apple Clang | Xcode 16 | |
-| MSVC | Visual Studio 2022 17.10 | |
+| MSVC | Visual Studio 2022 17.10 | or Visual Studio 2026 |
 
 CMake stops with a message if the compiler is older or the target is 32-bit. It fetches the rest at pinned versions and builds it in: SDL3, the Vulkan headers, volk, Dear ImGui, and the few source files of SMAA and AMD FSR 1 that the picture's passes are built from (pinned in `host/shaders/post/third_party.txt`). Running needs a Vulkan 1.3 driver.
 
@@ -155,6 +155,8 @@ cmake --build build-game --parallel --target wiiparty
 build-game/wiiparty "<disc>"
 ```
 
+With Visual Studio's generator (Windows) add `--config Release` to the build, and the program is in `build-game\Release\`. Or let a script do all of it: on Windows double-click `Play Wii Party.bat` (it asks for the extracted disc's folder the first time, builds, and starts the game; `Update.bat` gets the latest code and rebuilds), and on Linux or macOS run `./party.sh party` (`./party.sh --help` for its options). Each remembers the disc, and takes the folder Dolphin's *Extract Entire Disc* made (or the `DATA` folder in it).
+
 All of the game's modules lift to about 1.2 GB of C++, which takes a long time to compile. `-DQILIN_PARTY_MODULES="boot;loading;menu;..."` builds only the ones named (the module's file name in `files/rel`); a module the game loads that isn't built stops it with a message naming it.
 
 `-DQILIN_SANITIZE=address,undefined` builds with the sanitizers (GCC, Clang). CI builds and tests on every platform in the Status table (graphics tests under Xvfb and Mesa on Linux), runs the scheduler, save and audio tests under ASan/UBSan and the decoder sweep, and checks the committed SPIR-V shaders against their sources.
@@ -162,7 +164,7 @@ All of the game's modules lift to about 1.2 GB of C++, which takes a long time t
 **Raspberry Pi 4** (4 GB or more, 64-bit Raspberry Pi OS based on Debian 13 "Trixie"):
 
 ```sh
-sudo apt install git cmake g++-14 libx11-dev libxext-dev libwayland-dev libxkbcommon-dev libegl-dev \
+sudo apt install git cmake make g++-14 libx11-dev libxext-dev libwayland-dev libxkbcommon-dev libegl-dev \
                  libasound2-dev libpulse-dev libudev-dev libdbus-1-dev
 git clone https://github.com/Qilin1066/WiiParty--QilinRecomp && cd WiiParty--QilinRecomp
 ```
@@ -181,6 +183,7 @@ build/qilin coverage path/to/main.dol [--list]             # every word: code, p
 build/qilin suspects path/to/main.dol                      # functions with problems, and rejected starts, for review
 build/qilin lift     path/to/main.dol -o generated         # every function as C++ (or a stub saying why not); keep out of git
 build/qilin lift-rel path/to/main.dol --rel <disc>/files/rel --module mg100 -o generated/rel/mg100  # one module, at its place
+build/qilin identify <disc image or extracted disc folder> [--json]  # which game, disc and build it is, in words (or JSON)
 build/qilin --version
 ```
 
