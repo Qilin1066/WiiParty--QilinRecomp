@@ -43,6 +43,7 @@
 #include "mii_db.hpp"
 #include "qilin/host/paths.hpp"
 #include "sdk.hpp"
+#include "threads.hpp"
 
 namespace party {
 namespace rt = qilin::rt;
@@ -450,7 +451,16 @@ void NANDDelete(Cpu& c) { reply(c, do_delete(guest_string(c.r[3]))); }
 void NANDDeleteAsync(Cpu& c) { reply_async(c, do_delete(guest_string(c.r[3])), c.r[4], c.r[5]); }  // (path, cb, block)
 void NANDRead(Cpu& c) { reply(c, do_read(c.r[3], c.r[4], c.r[5])); }                           // (info, buf, len)
 void NANDReadAsync(Cpu& c) { reply_async(c, do_read(c.r[3], c.r[4], c.r[5]), c.r[6], c.r[7]); }
-void NANDWrite(Cpu& c) { reply(c, do_write(c.r[3], c.r[4], c.r[5])); }
+// The console's flash takes its time to write (about 2 MB a second, and a millisecond's round trip
+// to IOS): the calling thread waits that long (io_wait), as the game's save code expects.
+uint64_t write_ticks(int32_t written) {
+    return written <= 0 ? 0 : kTimerHz / 1000 + uint64_t(uint32_t(written)) * kTimerHz / (2u << 20);
+}
+void NANDWrite(Cpu& c) {
+    const int32_t result = do_write(c.r[3], c.r[4], c.r[5]);
+    io_wait(c, write_ticks(result));
+    reply(c, result);
+}
 void NANDWriteAsync(Cpu& c) { reply_async(c, do_write(c.r[3], c.r[4], c.r[5]), c.r[6], c.r[7]); }
 void NANDSeek(Cpu& c) { reply(c, do_seek(c.r[3], static_cast<int32_t>(c.r[4]), c.r[5])); }       // (info, offset, whence)
 void NANDSeekAsync(Cpu& c) { reply_async(c, do_seek(c.r[3], static_cast<int32_t>(c.r[4]), c.r[5]), c.r[6], c.r[7]); }

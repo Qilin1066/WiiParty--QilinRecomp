@@ -13,6 +13,10 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 
 ## [Unreleased]
 
+### Fixed
+
+- **The first start no longer stops at a black screen after the safety screen** (or any later save, after a party game, could): the game's save thread sets a busy flag, writes and clears it, while the main thread waits a retrace at a time to see the flag set and then cleared. Here a save was written at once, so a save made within one retrace left the main thread waiting for good, with the sound playing on and nothing drawn. It happened every time under `PARTY_REPLAY` (the scripted runs and `replay_check.py`/`minigame_sweep.py` from a new save), and could in real time on a fast disk. A synchronous NAND write now takes the time the console's flash would (a millisecond and 2 MB a second), its thread sleeping meanwhile so the others run. `party_nand_test`.
+
 ## [0.2.0] - 2026-12-17
 
 - **The first build is shorter on most PCs**: the launcher now runs up to twice as many compilers at once where memory was what held it back (each compiler was assumed to need 1,200 MB; measured on all 1,008 lifted files it peaks at 140 MB typically and 420 MB for the largest, so it now assumes 600), the header every lifted file includes no longer pulls in all of `<immintrin.h>` (about 6% less compiler work; the game's code comes out byte for byte the same), a rebuild with the same download and disc skips the lift (`qilin lift`/`lift-rel --stamp`, kept outside `gen/`), and `lift-rel` removes module files and folders an earlier lift wrote and this one didn't, which would otherwise be compiled and linked again.
