@@ -13,6 +13,10 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-18
+
+- Fix compiler compatibility for the Windows UTF-16 path fallback.
+
 ## [0.2.2] - 2026-12-18
 
 ### Fixed
