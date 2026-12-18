@@ -52,6 +52,7 @@
 #include "priority.hpp"
 #include "profile.hpp"
 #include "settings.hpp"
+#include "mii_db.hpp"
 #include "save_history.hpp"
 #include "speaker.hpp"
 #include "game.hpp"
@@ -69,6 +70,7 @@
 #include "qilin/host/display.hpp"
 #include "qilin/host/pacing.hpp"
 #include "qilin/host/refresh_rate.hpp"
+#include <SDL3/SDL_gamepad.h>
 #include <SDL3/SDL_hints.h>
 #include <SDL3/SDL_messagebox.h>
 #include <SDL3/SDL_timer.h>
@@ -543,18 +545,22 @@ int main(int argc, char** argv) {
     }
     // --check-speaker <disc>: the Wii Remote speaker's decoder against the game's own encoder (below).
     bool check_speaker = false;
+    const char* unknown = nullptr;  // an option this program hasn't (a mistyped --offscreen, --bench-record alone)
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--check-speaker") == 0) check_speaker = headless = true;
         else if (std::strcmp(argv[i], "--headless") == 0) headless = true;
         else if (std::strcmp(argv[i], "--offscreen") == 0) offscreen = true;
+        else if (std::strncmp(argv[i], "--", 2) == 0 && !folder) unknown = argv[i], i = argc;  // (taken for the disc's folder, it said that "doesn't exist")
         else if (!folder) folder = argv[i];
         else folder = nullptr, i = argc;  // too many: usage
     }
     const char* exe = party::game().exe;
-    if (!folder) {
-        std::fprintf(stderr, "%s\nusage: %s [--headless | --offscreen] <folder with the extracted disc: sys/main.dol, sys/boot.bin, files/>\n"
+    if (!folder || unknown) {
+        std::fprintf(stderr, "%s\n", rt::build());
+        if (unknown) std::fprintf(stderr, "%s: unknown option %s (or one missing what follows it)\n", exe, unknown), folder = nullptr;
+        std::fprintf(stderr, "usage: %s [--headless | --offscreen] <folder with the extracted disc: sys/main.dol, sys/boot.bin, files/>\n"
                              "       %s --bench-record <file.dff> [times] | --render-dff <file.dff> <out.ppm> [loops]\n"
-                             "       %s --check-speaker <folder>\n", rt::build(), exe, exe, exe);
+                             "       %s --check-speaker <folder>\n", exe, exe, exe);
         return 2;
     }
 #if !defined(QILIN_IOS) && !defined(QILIN_ANDROID)  // (an app runs once, in a container of its own)
@@ -690,8 +696,22 @@ int main(int argc, char** argv) {
         std::_Exit(0);
     }
     std::string restore_error;
-    if (!party::apply_save_restore(qilin::host::user_folder(), restore_error))
-        rt::fatal(nullptr, "save recovery: %s", restore_error.c_str());
+    std::filesystem::path restored_file;
+    // A restore that can't be carried out now is said, and the game starts with the save as it is: it
+    // stopped every start before (a read-only save, a sync program holding it), with nothing to do
+    // but find and delete the request by hand. One that can be tried again is, at the next start.
+    if (!party::apply_save_restore(qilin::host::user_folder(), restore_error, &restored_file)) {
+        rt::log("save recovery: %s; the game starts with the current save", restore_error.c_str());
+        restore_error = "The save you chose couldn't be restored (" + restore_error +
+                        "). The game goes on with the current save; the log has more.";
+    } else {
+        restore_error.clear();
+        // The Miis restored: shared by the games from now (nand_init's mii::prepare), not put back.
+        std::error_code same_error;
+        if (!restored_file.empty() &&
+            std::filesystem::equivalent(restored_file, qilin::host::user_folder() / "nand" / party::mii::kDatabasePath, same_error))
+            party::mii::restored_from_history();
+    }
     const std::filesystem::path disc = party::load_game(qilin::native_path(folder));
     party::modules_init(disc);
     party::nand_init();  // the flash and the shared Miis: the games open NAND files without NANDInit
@@ -758,7 +778,18 @@ int main(int argc, char** argv) {
         renderer->set_fsr3(settings.fsr3, settings.fsr3_frame_generation, float(settings.sharpness) / 100.0f);
         static party::Renderer* saving = nullptr;  // what was compiled since the last save, kept for next time
         saving = renderer.get();
-        party::g_before_exit = [] { saving->save_now(); };
+        // The game leaving (its menu, a reset) ends the program without SDL running again: a pad
+        // rumbling then was never told to stop, and some (XInput, HIDAPI) kept buzzing. Stopped
+        // first, through SDL's own lock (this runs on a game thread).
+        party::g_before_exit = [] {
+            int n = 0;
+            if (SDL_JoystickID* ids = SDL_GetGamepads(&n)) {
+                for (int i = 0; i < n; ++i)
+                    if (SDL_Gamepad* pad = SDL_GetGamepadFromID(ids[i])) SDL_RumbleGamepad(pad, 0, 0, 0);
+                SDL_free(ids);
+            }
+            saving->save_now();
+        };
         party::gx::set_rendering(true);
         rt::log("drawing with %s, the EFB at %ux%s%s", display->device_name().c_str(), scale,
                 display->gpu().dynamic_blend ? "; blend state set per draw (no pipeline to build for a new one)" : "",
@@ -767,6 +798,7 @@ int main(int argc, char** argv) {
         if (!offscreen) {
             menu = std::make_unique<party::Menu>(*display, settings, data);
             menu->set_running_scale(scale);
+            if (!restore_error.empty()) settings_problems.insert(settings_problems.begin(), restore_error);
             if (!settings_problems.empty()) {  // (said on screen: the log is where few players look)
                 std::string text;
                 for (const std::string& line : settings_problems) text += (text.empty() ? "" : "\n") + line;
@@ -889,6 +921,7 @@ int main(int argc, char** argv) {
         if (audio) audio->set_volume(settings.volume, settings.mute_unfocused && display && display->sdl_window() && !display->focused());
         if (display && !display->poll()) {
             rt::log("window closed");
+            if (menu) menu->save_if_open();  // (the menu's changes were lost when the window closed over it)
             if (menu) menu->finish_pending_capture();
             party::before_exit();
             std::fflush(nullptr);
@@ -959,7 +992,7 @@ int main(int argc, char** argv) {
         if (display) {  // the picture's shape and the HUD's place, as they are now (auto: the window's own)
             int ww = 0, wh = 0;
             if (auto* w = static_cast<SDL_Window*>(display->sdl_window())) SDL_GetWindowSizeInPixels(w, &ww, &wh);
-            party::enhance::set_aspect(party::aspect_ratio(settings, wh > 0 ? float(ww) / float(wh) : console_shape), console_shape, settings.hud);
+            party::enhance::set_aspect(party::aspect_ratio(settings, wh > 0 ? float(ww) / float(wh) : console_shape, console_shape), console_shape, settings.hud);
             party::enhance::set_hud_insets(settings);
         }
         party::g_speakers_on = settings.speaker;  // (read by the guest's sound thread: a bool, set from here alone)
