@@ -16,6 +16,7 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 ### Fixed
 
 - **The first start no longer stops at a black screen after the safety screen** (or any later save, after a party game, could): the game's save thread sets a busy flag, writes and clears it, while the main thread waits a retrace at a time to see the flag set and then cleared. Here a save was written at once, so a save made within one retrace left the main thread waiting for good, with the sound playing on and nothing drawn. It happened every time under `PARTY_REPLAY` (the scripted runs and `replay_check.py`/`minigame_sweep.py` from a new save), and could in real time on a fast disk. A synchronous NAND write now takes the time the console's flash would (a millisecond and 2 MB a second), its thread sleeping meanwhile so the others run. `party_nand_test`.
+- `minigame_sweep.json` names the two Pair places the sweep left without a module, Blastronauts (`mg224`) and Banana Blockade (`mg213`), and expects them only to run: they are puzzles with no time limit that wait for both players to move, so they never ended in a scripted run (they run, their timers going, with nothing stuck). The README's Status says which party modes were played.
 
 ## [0.2.0] - 2026-12-17
 
