@@ -32,10 +32,10 @@ with zipfile.ZipFile(a.kit) as z:
         assert '..' not in path.parts and not path.is_absolute(), n
         assert path.suffix.lower() not in ('.dol', '.rel', '.iso', '.wbfs', '.rvz', '.apk'), n
         assert 'generated' not in path.parts and not path.name.startswith('lifted_'), n
-    for game in GAMES:  # the game's steps (main.dol, then its modules) lift with this kit's own plan
+    for game in GAMES:  # the game's steps (main.dol, then its modules) lift with this kit's plans, main.dol's own build's (--plans, games.sh)
         text = z.read(top + f'games/{game}.txt').decode()
-        assert re.search(r'^step\.1=\{qilin\} lift .*--plan \{kit\}/plans/\w+\.tsv', text, re.M), game
-        assert re.search(r'^step\.2=\{qilin\} lift-rel .*-o \{gen\}/rel --plan \{kit\}/plans/\w+\.tsv', text, re.M), game
+        assert re.search(r'^step\.1=\{qilin\} lift \{input\}/sys/main\.dol .*--plans \{kit\}/plans\b', text, re.M), game
+        assert re.search(r'^step\.2=\{qilin\} lift-rel \{input\}/sys/main\.dol .*-o \{gen\}/rel --plans \{kit\}/plans\b', text, re.M), game
     ns = '{http://schemas.android.com/apk/res/android}'
     manifest = ET.fromstring(z.read(top + 'app/src/main/AndroidManifest.xml'))
     vulkan = next(x for x in manifest.findall('uses-feature') if x.get(ns+'name') == 'android.hardware.vulkan.version')
@@ -43,6 +43,11 @@ with zipfile.ZipFile(a.kit) as z:
     assert vulkan.get(ns+'required') == 'true'
     gradle = z.read(top + 'app/build.gradle').decode()
     assert "getOrElse('arm64-v8a') }" in gradle and 'minSdk 33' in gradle  # arm64-v8a unless -PqilinAbi says
+    # The game in a process of its own (":game") in both kinds of APK, a PC-built one too: SDL's System.exit
+    # on a second start in one process, and the game's own reset, would otherwise close the launcher.
+    game_activity = next(x for x in manifest.find('application').findall('activity') if x.get(ns+'name') == '.GameActivity')
+    assert game_activity.get(ns+'process') == ':game', game_activity.get(ns+'process')
+    assert 'qilinGameProcess' not in gradle
 prefix = 'Java_' + JAVA.replace('/', '_') + '_GameActivity_'
 for game in GAMES:
     library = a.libraries / f'lib{game}_android_link_check.so'

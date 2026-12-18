@@ -12,6 +12,7 @@
 #include "qilin/host/ios.hpp"
 #endif
 
+#include "qilin/host/paths.hpp"
 #include "qilin/program_name.hpp"
 
 namespace qilin::host {
@@ -130,7 +131,7 @@ Gpu Gpu::create(std::span<const char* const> instance_extensions, bool want_swap
 
     Gpu g;
     VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
-    app.pApplicationName = "Wii Play (WiiSports-WiiPlay--QilinRecomp)";
+    app.pApplicationName = app_title();  // this game's title (set_app), as drivers and tools see it: it was Wii Play's
     app.apiVersion = VK_API_VERSION_1_3;
     std::vector<const char*> ext(instance_extensions.begin(), instance_extensions.end());
     // What the instance offers: a missing extension is named, not a bare

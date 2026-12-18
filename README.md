@@ -34,7 +34,7 @@ The supported releases are the ones played and checked here. Another region or r
 | `main.dol`: library plan (`data/SUPE01/plan.tsv`), SDK symbols | ✅ lifted whole (7,459 functions); 200 of the SDK functions the runtime replaces are found |
 | Relocatable modules (`files/rel/*.rel.lz`: the scenes, the menus, ~100 minigames) | ✅ all 115 lift (206,097 functions, no stubs), each at a place of its own; linked natively by OSLink ([docs/modules.md](docs/modules.md)) |
 | Boot to the title screen and menus | ✅ safety screen, title screen, the host's introduction, the main menu, Minigames → Free Play: players, Miis, CPU skill, minigame type, the 4 Player list, the instructions |
-| Minigames, party modes | ✅ Derby Dash (mg400) and Flap Hurdles (mg405, which rewinds processes to checkpoints: [coroutines.cpp](party/src/coroutines.cpp)) play through to their podiums; the other ~80 and the party modes not tried. A build has the modules `QILIN_PARTY_MODULES` names (all of them by default) and says which one the game wanted if it lacks it |
+| Minigames, party modes | ✅ Derby Dash (mg400) and Flap Hurdles (mg405, which rewinds processes to checkpoints: [coroutines.cpp](party/src/coroutines.cpp)) play through to their podiums; Free Play's other minigames run to their results in a scripted sweep (`tools/check/minigame_sweep.py`), apart from two Pair puzzles that wait for both players. Board Game Island plays its first minigame and the board's turns (the dice, Challenge Time) and Globe Trot starts its first minigame (scripted, 2026-12-18); the other party modes not tried. A build has the modules `QILIN_PARTY_MODULES` names (all of them by default) and says which one the game wanted if it lacks it |
 | Miis (the family's collection as the console's Mii database) | ✅ the starter Miis on the title screen, in Mii selection, as CPU players and as jockeys in Derby Dash; 🔧 a player's own Miis not tried |
 | Sound, input (pointer, motion, up to four players) | ✅ the pointer and buttons drive the menus (scripted, PARTY_POINTER/PARTY_INPUT); 🔧 sound plays (music-like in a PARTY_WAV capture, not listened to); motion in a minigame not checked |
 | Player downloads, launcher | ✅ Windows, Linux and macOS downloads (the launcher builds the game on your computer from your own disc); 🔧 Android experimental |
@@ -87,7 +87,7 @@ To build it from the source instead, see [Building](#building), or on Windows do
 
 **The older way, with a PC:** an experimental Android download (as Mario Kart: Double Dash!! QilinRecomp's), `WiiParty--QilinRecomp-<version>-android-setup-windows-x64.zip`, builds a personal app from your own extracted disc on a Windows PC: extract it, open **Set up Wii Party for Android.exe**, choose the disc's folder (the one holding `sys` and `files`) and click **Create Android app**. The setup downloads Python, Java and the Android build tools it needs from their official sources, lifts `main.dol` and every module in `files/rel` with the game's plan, and builds `WiiParty-Android.apk`. Copy it and the disc's folder to the phone, install it, choose that folder in the app and tap **Play**. `...-android-arm64.zip` builds the same on Windows, Linux or macOS by hand ([Android instructions](tools/player-kit/android/README.txt)). No game code or playable app is in the downloads.
 
-**Android disclaimer:** the phone needs a GPU driver with **Vulkan 1.3**. This ARM64 build is experimental and has not been tested on a physical Android device by the maintainer. The touch controls can be switched off in the app, for a controller. A touch on the picture points the Wii Remote there and presses A (the overlay's **Tap** switches to pointing only). The overlay has the remote's A, B, 1, 2, −, Home and +, a stick that is the remote's cross pad (the Nunchuk's, with C, Z and its thrust, when the Nunchuk is set to always), and the desktop's motion keys: **Swing** (drag the way to swing, let go to strike), **Tilt** (hold to twist or tilt), Thrust, Flick, Shake, Sideways and Recentre. **Settings** opens the settings menu, which takes touch. One player plays by touch; others need controllers. The game's reset and restoring a save close the app; open it again.
+**Android disclaimer:** the phone needs a GPU driver with **Vulkan 1.3**. This ARM64 build is experimental and has not been tested on a physical Android device by the maintainer. The touch controls can be switched off in the app, for a controller. A touch on the picture points the Wii Remote there and presses A (the overlay's **Tap** switches to pointing only). The overlay has the remote's A, B, 1, 2, −, Home and +, a stick that is the remote's cross pad (the Nunchuk's, with C, Z and its thrust, when the Nunchuk is set to always), and the desktop's motion keys: **Swing** (drag the way to swing, let go to strike), **Tilt** (hold to twist or tilt), Thrust, Flick, Shake, Sideways and Recentre. **Settings** opens the settings menu, which takes touch. One player plays by touch; others need controllers. **Back** opens the settings menu too (Quit the game is there). The game's reset and restoring a save close the game and bring you back to the app's screen; tap **Play** to start it again.
 
 ### Controls
 
@@ -137,7 +137,7 @@ The whole project (recompiler, runtime and generated code) is C++23. You need CM
 | GCC | 14 | Debian 13 / Raspberry Pi OS (Trixie) and Ubuntu 24.04 (`g++-14`) have it |
 | Clang | 19 | Older Clang can't use libstdc++'s `std::expected` |
 | Apple Clang | Xcode 16 | |
-| MSVC | Visual Studio 2022 17.10 | |
+| MSVC | Visual Studio 2022 17.10 | or Visual Studio 2026 |
 
 CMake stops with a message if the compiler is older or the target is 32-bit. It fetches the rest at pinned versions and builds it in: SDL3, the Vulkan headers, volk, Dear ImGui, and the few source files of SMAA and AMD FSR 1 that the picture's passes are built from (pinned in `host/shaders/post/third_party.txt`). Running needs a Vulkan 1.3 driver.
 
@@ -155,6 +155,8 @@ cmake --build build-game --parallel --target wiiparty
 build-game/wiiparty "<disc>"
 ```
 
+With Visual Studio's generator (Windows) add `--config Release` to the build, and the program is in `build-game\Release\`. Or let a script do all of it: on Windows double-click `Play Wii Party.bat` (it asks for the extracted disc's folder the first time, builds, and starts the game; `Update.bat` gets the latest code and rebuilds), and on Linux or macOS run `./party.sh party` (`./party.sh --help` for its options). Each remembers the disc, and takes the folder Dolphin's *Extract Entire Disc* made (or the `DATA` folder in it).
+
 All of the game's modules lift to about 1.2 GB of C++, which takes a long time to compile. `-DQILIN_PARTY_MODULES="boot;loading;menu;..."` builds only the ones named (the module's file name in `files/rel`); a module the game loads that isn't built stops it with a message naming it.
 
 `-DQILIN_SANITIZE=address,undefined` builds with the sanitizers (GCC, Clang). CI builds and tests on every platform in the Status table (graphics tests under Xvfb and Mesa on Linux), runs the scheduler, save and audio tests under ASan/UBSan and the decoder sweep, and checks the committed SPIR-V shaders against their sources.
@@ -162,7 +164,7 @@ All of the game's modules lift to about 1.2 GB of C++, which takes a long time t
 **Raspberry Pi 4** (4 GB or more, 64-bit Raspberry Pi OS based on Debian 13 "Trixie"):
 
 ```sh
-sudo apt install git cmake g++-14 libx11-dev libxext-dev libwayland-dev libxkbcommon-dev libegl-dev \
+sudo apt install git cmake make g++-14 libx11-dev libxext-dev libwayland-dev libxkbcommon-dev libegl-dev \
                  libasound2-dev libpulse-dev libudev-dev libdbus-1-dev
 git clone https://github.com/Qilin1066/WiiParty--QilinRecomp && cd WiiParty--QilinRecomp
 ```
@@ -181,6 +183,7 @@ build/qilin coverage path/to/main.dol [--list]             # every word: code, p
 build/qilin suspects path/to/main.dol                      # functions with problems, and rejected starts, for review
 build/qilin lift     path/to/main.dol -o generated         # every function as C++ (or a stub saying why not); keep out of git
 build/qilin lift-rel path/to/main.dol --rel <disc>/files/rel --module mg100 -o generated/rel/mg100  # one module, at its place
+build/qilin identify <disc image or extracted disc folder> [--json]  # which game, disc and build it is, in words (or JSON)
 build/qilin --version
 ```
 

@@ -1,6 +1,8 @@
 package io.github.qilin1066.wiiparty;
 
+import android.app.ActivityManager;
 import android.content.Context;
+import android.os.SystemClock;
 import android.util.Log;
 import java.io.BufferedInputStream;
 import java.io.File;
@@ -41,6 +43,34 @@ final class DeviceBuild {
     }
 
     static boolean installed(Context context) { return context.getPackageName().endsWith(".device"); }
+
+    // The game runs in a process of its own (GameActivity's, ":game", in both kinds of APK), which ends
+    // itself when the game's screen closes. Before the game starts, the last run's process, should it
+    // still be ending, is waited for, and ended if it lingers: SDL never starts twice in one process (its
+    // onCreate would System.exit, taking the new game screen with it). The wait outlasts the game's own
+    // (GameActivity.EXIT_WAIT_MS, then SDL's 1 s), so that a game ending normally is never cut off.
+    // False if it would not end.
+    static boolean endGameProcess(Context context) throws InterruptedException {
+        ActivityManager manager = context.getSystemService(ActivityManager.class);
+        String name = context.getPackageName() + ":game";
+        long deadline = SystemClock.uptimeMillis() + GameActivity.EXIT_WAIT_MS + 3000;
+        boolean ended = false;
+        for (;;) {
+            int pid = 0;
+            List<ActivityManager.RunningAppProcessInfo> processes = manager.getRunningAppProcesses();
+            if (processes != null)
+                for (ActivityManager.RunningAppProcessInfo process : processes)
+                    if (name.equals(process.processName)) pid = process.pid;
+            if (pid == 0) return true;
+            if (SystemClock.uptimeMillis() >= deadline) {
+                if (ended) return false;
+                android.os.Process.killProcess(pid);
+                ended = true;
+                deadline = SystemClock.uptimeMillis() + 3000;
+            }
+            Thread.sleep(50);
+        }
+    }
 
     static File log(Context context) { return new File(context.getFilesDir(), "device-build.log"); }
 
@@ -149,6 +179,9 @@ final class DeviceBuild {
         process.redirectOutput(ProcessBuilder.Redirect.appendTo(log(context)));
         Files.write(log(context).toPath(), ("\n" + stage + "\n").getBytes(StandardCharsets.UTF_8),
             StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+        // Where this step's output starts in the log: a failure quotes what the tool said (the
+        // disc check's own answer: another game, another release), not only its exit code.
+        final long outputStart = log(context).length();
         Process child;
         try {
             child = process.start();
@@ -157,7 +190,7 @@ final class DeviceBuild {
         }
         try {
             int code = child.waitFor();
-            if (code != 0) throw new IOException(stage + " failed (" + code + "). See the build log.");
+            if (code != 0) throw new IOException(Messages.stageFailure(stage, code, stageOutput(context, outputStart)));
         } catch (InterruptedException e) {
             child.destroyForcibly();
             // Keep the job directory and lock until the native process has actually stopped.
@@ -171,6 +204,19 @@ final class DeviceBuild {
             }
             Thread.currentThread().interrupt();
             throw e;
+        }
+    }
+
+    // What a failed step wrote to the log from `start` (its last 64 KB at most); "" if unreadable.
+    private static String stageOutput(Context context, long start) {
+        try (FileChannel channel = FileChannel.open(log(context).toPath(), StandardOpenOption.READ)) {
+            long end = channel.size(), from = Math.max(Math.max(0, start), end - 64 * 1024);
+            if (from >= end) return "";
+            java.nio.ByteBuffer bytes = java.nio.ByteBuffer.allocate((int) (end - from));
+            while (bytes.hasRemaining() && channel.read(bytes, from + bytes.position()) > 0) {}
+            return new String(bytes.array(), 0, bytes.position(), StandardCharsets.UTF_8);
+        } catch (IOException | RuntimeException e) {
+            return "";
         }
     }
 
@@ -256,6 +302,20 @@ final class DeviceBuild {
                 Log.w("QilinImport", "Cannot remove the previous game copy", e);
             }
         });
+    }
+
+    // A copy the app was closed in the middle of (swiped away, the phone restarted): its staging
+    // folder, gigabytes, stayed until the next import. Cleared at the app's start, when no import
+    // or build holds the lock (one that does is left alone).
+    static void clearInterruptedImports(Context context, File original, String stagingName) {
+        try {
+            withBuildLock(work(context), () -> {
+                clearTree(imagePath(original, "0:").resolveSibling(stagingName));
+                clearTree(imagePath(original, "1:").resolveSibling(stagingName));
+            });
+        } catch (IOException | InterruptedException | RuntimeException e) {
+            Log.w("QilinImport", "An interrupted import's copy wasn't cleared now", e);
+        }
     }
 
     private static void discardFailedImport(Path file, Exception failure) {

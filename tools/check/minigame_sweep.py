@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Play every minigame from Free Play, scripted, and check each one runs to its end.
 
-    tools/check/minigame_sweep.py --game <wiiparty> --disc <extracted disc> --save <user folder>
+    tools/check/minigame_sweep.py --game <wiiparty> --disc <extracted disc> [--save <user folder>]
                                   --out <dir> [--jobs n] [--only mg400,mg405,...]
 
 For each tile in minigame_sweep.json (beside this script): from the title
@@ -14,6 +14,9 @@ icon is elsewhere, null for none), and `extra` adds buttons. A tile marked
 "optional" (a place in a list not yet known to hold one) may be empty. A run passes when the module the tile names is linked, and later
 unlinked with the instructions' module (inst) linked again: the minigame ran
 to its results (a tile marked `"expect": "plays"` only has to link and run).
+Without --save (or given an empty folder) the save is made first by the
+game's own first start, its "New save data has been created" OK pressed
+(replay_check.py's first_save).
 --jobs runs that many games at once (each takes about two
 threads and 1.5 GB; a tile takes 7 to 9 minutes alone).
 
@@ -35,6 +38,8 @@ import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+from replay_check import prepared_save  # noqa: E402
 TYPES = {"4p": (-0.28, 0.28), "13": (0.28, 0.28), "11": (-0.28, -0.26), "pair": (0.28, -0.26)}
 COLUMNS = (-0.5625, -0.1875, 0.1875, 0.5625)
 ROWS = (0.417, 0.056, -0.306)
@@ -101,12 +106,16 @@ def main() -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--game", required=True)
     p.add_argument("--disc", required=True)
-    p.add_argument("--save", required=True)
+    p.add_argument("--save", help="a user folder with the game's save (default: one made by the game's first start)")
     p.add_argument("--out", required=True)
     p.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) // 3))
     p.add_argument("--only", help="modules to play (mg400,mg405,...)")
     args = p.parse_args()
     Path(args.out).mkdir(parents=True, exist_ok=True)
+    if args.save is not None and not Path(args.save).is_dir():
+        sys.exit(f"--save {args.save}: no such folder")
+    scratch = tempfile.TemporaryDirectory(prefix="sweep-save-")
+    args.save = str(prepared_save(args.game, args.disc, args.save, Path(scratch.name), Path(args.out)))
     derby = json.loads((HERE / "replay_scenes.json").read_text(encoding="utf-8"))["derby_dash"]
     tiles = [t for t in json.loads((HERE / "minigame_sweep.json").read_text(encoding="utf-8"))["tiles"]]
     if args.only:

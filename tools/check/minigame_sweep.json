@@ -1,5 +1,5 @@
 {
- "_about": "Free Play's minigames by where their tiles are: type (4p, 13 = 1 vs 3, 11 = 1 vs 1, pair), page of the list, row and column. module: the module the tile links (files/rel/<module>.rel.lz). mii: where the 'Point at your Mii, then press A' icon is when not at the middle (the sweep points there for every tile). optional: a place not yet known to hold a minigame. extra: more buttons after the scene's. expect 'plays': the minigame runs but needs a player to end (mg112 takes turns with the player). Measured 2026-12-10: every 4 Player minigame (35), the five 1 vs 3, ten of eleven 1 vs 1 and the first five Pair tiles ran to their results; Pair's other tiles are listed without their modules (optional); the party modes' minigames (mg445, mg446, mg5xx) are not reached from Free Play.",
+ "_about": "Free Play's minigames by where their tiles are: type (4p, 13 = 1 vs 3, 11 = 1 vs 1, pair), page of the list, row and column. module: the module the tile links (files/rel/<module>.rel.lz). mii: where the 'Point at your Mii, then press A' icon is when not at the middle (the sweep points there for every tile). optional: a place not yet known to hold a minigame. extra: more buttons after the scene's. expect 'plays': the minigame runs but needs a player to end (mg112 takes turns with the player; mg224 Blastronauts and mg213 Banana Blockade, Pair puzzles with no time limit, wait for both players to move: checked 2026-12-18, the timer running and nothing stuck). Measured 2026-12-10: every 4 Player minigame (35), the five 1 vs 3, ten of eleven 1 vs 1 and the first five Pair tiles ran to their results; Pair's other tiles are listed without their modules (optional); the party modes' minigames (mg445, mg446, mg5xx) are not reached from Free Play.",
  "tiles": [
   {
    "type": "4p",
@@ -467,7 +467,8 @@
    "page": 1,
    "row": 0,
    "col": 0,
-   "optional": true
+   "module": "mg224",
+   "expect": "plays"
   },
   {
    "type": "pair",
@@ -530,7 +531,8 @@
    "page": 1,
    "row": 2,
    "col": 1,
-   "optional": true
+   "module": "mg213",
+   "expect": "plays"
   },
   {
    "type": "pair",

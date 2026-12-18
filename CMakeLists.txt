@@ -998,8 +998,12 @@ endif()
 
 if(Python3_FOUND)
     add_test(NAME party_timing_check_test COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tools/tests/timing_check_test.py)
+    # The shader generator's file modes and messages (no compiler needed).
+    add_test(NAME party_shader_build_test COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tools/tests/shader_build_test.py)
     # The Android setup's scripts (downloads, the SDK Manager's prompts, recovery), without downloading anything.
     add_test(NAME party_android_builder_test COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tools/tests/android_builder_test.py)
+    # The Android app's launcher and game processes: Tap the game's own, touch passed along, the game's ending waited for, Back.
+    add_test(NAME party_android_app_test COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tools/tests/android_app_test.py)
     # The Android overlay's own pointer handling and layout, on a desktop Java where there is one.
     find_package(Java QUIET COMPONENTS Runtime Development)
     if(Java_FOUND)
@@ -1014,6 +1018,13 @@ find_program(QILIN_POWERSHELL NAMES pwsh powershell)
 if(QILIN_POWERSHELL)
     add_test(NAME party_powershell_syntax_test COMMAND ${QILIN_POWERSHELL} -NoProfile -ExecutionPolicy Bypass
              -File ${CMAKE_CURRENT_SOURCE_DIR}/tools/tests/powershell_syntax_test.ps1)
+endif()
+# party.sh, the Linux and macOS players' build from source, read by sh (no CI job runs it otherwise):
+# every line parses, and --help answers.
+find_program(QILIN_SH NAMES sh)
+if(QILIN_SH)
+    add_test(NAME party_shell_syntax_test COMMAND ${QILIN_SH} -c "sh -n \"$1\" && sh \"$1\" --help >/dev/null" sh
+             ${CMAKE_CURRENT_SOURCE_DIR}/party.sh)
 endif()
 
 # Bounded DOL loading, including an allocation-limited oversized-file regression.

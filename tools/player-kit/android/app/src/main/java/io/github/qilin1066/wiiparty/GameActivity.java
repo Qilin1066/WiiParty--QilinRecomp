@@ -7,6 +7,8 @@ import android.os.Looper;
 import android.graphics.Insets;
 import android.graphics.Color;
 import android.content.res.ColorStateList;
+import android.view.InputDevice;
+import android.view.KeyEvent;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.widget.Button;
@@ -15,6 +17,15 @@ import android.widget.RelativeLayout;
 // SDL's activity, with the touch controls over it and a Settings button for
 // the game's settings menu (rp/src/android_touch.cpp has the natives).
 public final class GameActivity extends SDLActivity {
+    // The game process's own settings (the overlay's Tap): written by it alone.
+    private static final String GAME_CONTROLS = "game-controls";
+    // Whether the touch controls are shown, from LauncherActivity's "Use touch controls" (its own setting,
+    // which this process never reads: each process holds its own copy of a preferences file).
+    static final String TOUCH = "io.github.qilin1066.wiiparty.touch";
+    // How long the game's own ending (party/src/main.cpp's before_exit: the pipeline cache saved for the
+    // next start, the saves' last write) is waited for when the screen closes, before the process ends.
+    // SDL's onDestroy waits 1 s only. LauncherActivity waits longer for the process (DeviceBuild.endGameProcess).
+    static final long EXIT_WAIT_MS = 5000;
     static native void nativeTouch(int buttons, int x, int y);
     static native void nativeConfigure(boolean touch, boolean tapA);
     static native void nativeResumed(boolean resumed);
@@ -37,10 +48,15 @@ public final class GameActivity extends SDLActivity {
     };
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
-        if (mLayout == null) return;
-        android.content.SharedPreferences preferences = getSharedPreferences("controls", MODE_PRIVATE);
-        touch = preferences.getBoolean("touch", true);
-        boolean tapA = preferences.getBoolean("tapA", true);
+        if (mBrokenLibraries || mLayout == null) return;
+        touch = getIntent().getBooleanExtra(TOUCH, true);
+        // Tap is kept in a file of its own, which only the game writes: in "controls" too, the launcher
+        // (another process, holding its own copy of that file) wrote its stale Tap back over the game's
+        // when "Use touch controls" was changed. An earlier version's setting is read from there (never
+        // written) until Tap is next changed.
+        android.content.SharedPreferences own = getSharedPreferences(GAME_CONTROLS, MODE_PRIVATE);
+        boolean tapA = own.contains("tapA") ? own.getBoolean("tapA", true)
+            : getSharedPreferences("controls", MODE_PRIVATE).getBoolean("tapA", true);
         nativeConfigure(touch, tapA);
         controls = new TouchControls(this, touch, tapA);
         mLayout.addView(controls, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -52,7 +68,7 @@ public final class GameActivity extends SDLActivity {
         position.addRule(RelativeLayout.ALIGN_PARENT_TOP); position.addRule(RelativeLayout.ALIGN_PARENT_RIGHT);
         position.topMargin=Math.round(8*density); position.rightMargin=Math.round(12*density);
         mLayout.addView(settings,position);
-        settings.setOnClickListener(view -> { controls.release(); nativeSettings(); });
+        settings.setOnClickListener(view -> openSettings());
         settings.setOnApplyWindowInsetsListener((view,insets) -> {
             Insets safe=insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
             RelativeLayout.LayoutParams p=(RelativeLayout.LayoutParams)view.getLayoutParams();
@@ -62,7 +78,7 @@ public final class GameActivity extends SDLActivity {
     }
     // The overlay's Tap: whether a touch on the picture presses A, kept for the next start.
     void tapChanged(boolean tapA) {
-        getSharedPreferences("controls", MODE_PRIVATE).edit().putBoolean("tapA", tapA).apply();
+        getSharedPreferences(GAME_CONTROLS, MODE_PRIVATE).edit().putBoolean("tapA", tapA).apply();
         nativeConfigure(touch, tapA);
     }
     @Override protected void onResume() {
@@ -74,9 +90,53 @@ public final class GameActivity extends SDLActivity {
         if (controls != null) { controls.release(); nativeResumed(false); }
         super.onPause();
     }
+    // The game's screen closing ends its process (the manifest's ":game", for both kinds of APK): the
+    // next Play starts the game afresh in a new one, as SDL can't start twice in one process (its onCreate
+    // would System.exit instead). The game is told to end and given EXIT_WAIT_MS to do so (its main
+    // returned, its last saves written) before SDL's onDestroy, which waits 1 s only and then frees what
+    // a still-running SDL thread would use; then the process ends.
     @Override protected void onDestroy() {
+        boolean ending = isFinishing();
+        Thread main = mSDLThread;
+        if (ending && !mBrokenLibraries && main != null && main.isAlive()) {
+            nativeSendQuit();
+            try {
+                main.join(EXIT_WAIT_MS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            if (!main.isAlive()) mSDLThread = null;  // (SDL's onDestroy then doesn't tell it again)
+        }
         super.onDestroy();
-        if (isFinishing() && DeviceBuild.installed(this)) android.os.Process.killProcess(android.os.Process.myPid());
+        if (ending) android.os.Process.killProcess(android.os.Process.myPid());
+    }
+    // Back (the edge swipe, easy to make by accident with a thumb on the controls) opens or closes the
+    // settings menu, which pauses the game and has Quit the game, instead of closing the game at once,
+    // unsaved progress and all. SDL's surface holds the focus and takes Back as a key of its own (so
+    // onBackPressed never came): it is taken here first. A controller's Back stays the game's button,
+    // and a mouse's (a right click on some devices) SDL's. With the game not started (SDL failed), Back
+    // closes as before.
+    @Override public boolean dispatchKeyEvent(KeyEvent event) {
+        if (event.getKeyCode() == KeyEvent.KEYCODE_BACK && controls != null && !isFinishing() && navigationBack(event)) {
+            if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) openSettings();
+            return true;
+        }
+        return super.dispatchKeyEvent(event);
+    }
+    private static boolean navigationBack(KeyEvent event) {
+        int source = event.getSource();
+        return !org.libsdl.app.SDLControllerManager.isDeviceSDLJoystick(event.getDeviceId())
+            && (source & InputDevice.SOURCE_GAMEPAD) != InputDevice.SOURCE_GAMEPAD
+            && (source & InputDevice.SOURCE_JOYSTICK) != InputDevice.SOURCE_JOYSTICK
+            && (source & InputDevice.SOURCE_MOUSE) != InputDevice.SOURCE_MOUSE;
+    }
+    @Override public void onBackPressed() {
+        if (controls == null || isFinishing()) { super.onBackPressed(); return; }
+        openSettings();
+    }
+    private void openSettings() {
+        controls.release();
+        nativeSettings();
     }
     @Override protected String[] getLibraries() { return new String[] { "main" }; }
     @Override public void loadLibraries() {
