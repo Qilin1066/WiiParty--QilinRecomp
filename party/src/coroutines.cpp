@@ -133,6 +133,7 @@ struct State {
     uint32_t serial = 0;
     std::unordered_map<uint32_t, Point> points;       // by serial
     std::unordered_map<rt::Fiber*, uint32_t> at;      // the point each suspended fiber is at, if any
+    std::unordered_map<rt::Fiber*, uint32_t> holding;  // how many points each fiber made (collect's "needed")
     std::vector<std::unique_ptr<Started>> started;
     size_t saved_bytes = 0;
     // The helper that puts back the fiber running now (a process rewinding itself).
@@ -175,6 +176,7 @@ void run_helper(void*) {
 
 void drop(std::unordered_map<uint32_t, Point>::iterator p) {
     if (p->second.saved) t_state.saved_bytes -= p->second.saved->bytes.size();
+    if (const auto h = t_state.holding.find(p->second.fiber); h != t_state.holding.end() && --h->second == 0) t_state.holding.erase(h);
     t_state.points.erase(p);
 }
 
@@ -216,11 +218,12 @@ void collect_saved() {
 void collect() {
     if (t_state.saved_bytes > kSavedBudget) collect_saved();
     rt::Fiber* here = &rt::Fiber::current();
-    std::unordered_map<rt::Fiber*, bool> needed;
-    for (const auto& [serial, p] : t_state.points) needed[p.fiber] = true;
+    // (By the points' count per fiber, kept as they come and go: a map of every point's fiber was
+    // made again at each longjmp, and with the thousands of points a menu's processes leave, that
+    // was most of the game thread's time, the menus at 20 to 30 frames a second.)
     std::erase_if(t_state.started, [&](const std::unique_ptr<Started>& s) {
         rt::Fiber* f = s->fiber.get();
-        return f != here && !needed.contains(f) && t_state.put_back != f;
+        return f != here && !t_state.holding.contains(f) && t_state.put_back != f;
     });
 }
 
@@ -237,6 +240,7 @@ void setjmp(Cpu& c) {
     }
     if (const auto clash = t_state.points.find(serial); clash != t_state.points.end()) drop(clash);  // (wrapped)
     t_state.points[serial] = {here, c.lr, c.r[1], nullptr};
+    ++t_state.holding[here];
     t_state.at[here] = serial;
     if (kTrace) rt::log("setjmp %08X (%08X) from %08X, sp %08X, fiber %p", jb, serial, c.lr, c.r[1], static_cast<void*>(here));
     c.r[3] = 0;
