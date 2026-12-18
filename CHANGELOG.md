@@ -13,6 +13,10 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 
 ## [Unreleased]
 
+## [0.2.5] - 2026-12-18
+
+- Add the supported Wii Party disc ID to the launcher regression test's disc fixture.
+
 ## [0.2.4] - 2026-12-18
 
 - Run the Android JVM tests on Java 17 in Windows CI.
