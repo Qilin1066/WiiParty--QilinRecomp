@@ -15,6 +15,8 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 
 ### Fixed
 
+- Reduce menu slowdowns by tracking saved coroutine contexts per emulated process.
+
 - **The first start no longer stops at a black screen after the safety screen** (or any later save, after a party game, could): the game's save thread sets a busy flag, writes and clears it, while the main thread waits a retrace at a time to see the flag set and then cleared. Here a save was written at once, so a save made within one retrace left the main thread waiting for good, with the sound playing on and nothing drawn. It happened every time under `PARTY_REPLAY` (the scripted runs and `replay_check.py`/`minigame_sweep.py` from a new save), and could in real time on a fast disk. A synchronous NAND write now takes the time the console's flash would (a millisecond and 2 MB a second), its thread sleeping meanwhile so the others run. `party_nand_test`.
 
 ## [0.2.0] - 2026-12-17
