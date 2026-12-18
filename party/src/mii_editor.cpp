@@ -252,7 +252,7 @@ void mii_page() {
     Editor& e = g_editor;
     if (!e.loaded) e.load();
 
-    ImGui::TextWrapped("The Miis all three games share: %u of 100. Each game keeps a Mii's records (skill, medals, best "
+    ImGui::TextWrapped("The Miis the QilinRecomp Wii games on this computer share: %u of 100. Each game keeps a Mii's records (skill, medals, best "
                        "scores) by its place here and its create ID: editing a Mii keeps them; deleting one ends them.",
                        mii::count_miis(e.db));
 
