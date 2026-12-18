@@ -15,6 +15,7 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 
 ### Fixed
 
+- Startup audio initialization can read the Wii sample counter at the expected interval, avoiding repeated retries caused by Windows sleep granularity.
 - Tests: `qilin_padtest` runs on SDL's offscreen video driver by default, so a plain `ctest` on a desktop shows no window and takes no focus (skipped, exit 77, where Vulkan has no `VK_EXT_headless_surface`, as with most Windows drivers); a real window only with `QILIN_WINDOW_TESTS=1` or `QILIN_REQUIRE_GRAPHICS`, which CI's Test steps set.
 - Launcher: choosing or dropping the disc's `sys` folder or its `sys/main.dol` is taken for the disc's folder (`input_inside` in `kit/game.txt`); it was refused with "That's a file, not a folder".
 - **Android: Back opens the settings menu** (Quit the game is there) instead of being taken by SDL as a key, and the game's ending is waited for: closing the game gives it up to 5 s to write its pipeline cache and last saves (SDL waits 1 s), and Play waits for the last run's process before starting a new one. The game runs in a process of its own in the PC-built APK too, so its reset, restoring a save or a second **Play** bring you back to the app's screen instead of closing the app.
