@@ -722,7 +722,7 @@ if(QILIN_HOST)
         add_test(NAME party_wpad_test COMMAND party_wpad_test)
         set_tests_properties(party_wpad_test PROPERTIES TIMEOUT 30)
         # 0.1 s idle; it waits up to 30 s for the renderer thread (a bound on a hang, for a computer busy with builds).
-        set_tests_properties(party_gpu_test PROPERTIES TIMEOUT 120)
+        set_tests_properties(party_gpu_test PROPERTIES TIMEOUT 120 ENVIRONMENT "PARTY_GPU_THREAD=1;PARTY_REPLAY=0")
         # The texture cache's page watch, and each writer of guest memory against it (77: protection can't be used here).
         add_test(NAME party_watch_test COMMAND party_gpu_test --watch-test)
         set_tests_properties(party_watch_test PROPERTIES TIMEOUT 60 SKIP_RETURN_CODE 77)

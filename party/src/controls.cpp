@@ -1,6 +1,7 @@
 #include "controls.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -29,6 +30,7 @@ enum : uint16_t {
     kTwo = 0x0100, kOne = 0x0200, kB = 0x0400, kA = 0x0800, kMinus = 0x1000, kHome = 0x8000,
 };
 constexpr uint32_t bit(Control c) { return 1u << c; }
+constexpr uint32_t kSwingControls = bit(kCtlSwingLeft) | bit(kCtlSwingRight) | bit(kCtlSwingUp) | bit(kCtlSwingDown);
 constexpr double kDeg = motion::kPi / 180;
 constexpr float kPointerPerRadian = 4.0f;  // a motion controller's turn to the pointer: the screen is half a radian across
 constexpr double kTiltFull = 85 * kDeg;   // a tilt control held: nose up nearly upright (Boxing's guard), or a deep lean
@@ -108,8 +110,14 @@ Controls::Controls() {
 }
 
 void Controls::look_up(const Settings& s, const host::Display* display) {
+    pad_controls_.fill(0);
+    mouse_controls_.fill(0);
+    analog_triggers_.fill(0);
+    key_controls_.clear();
+    const auto bind_buttons = [](auto& controls, uint32_t mask, uint32_t control) {
+        for (; mask; mask &= mask - 1) controls[std::countr_zero(mask)] |= control;
+    };
     for (unsigned c = 0; c < kControlCount; ++c) {
-        bindings_[c].clear();
         for (const Binding& b : s.controls[c]) {
             int key = -1;
             if (b.kind == Binding::kKey && display && (key = display->key_code(b.key.c_str())) < 0) {
@@ -118,22 +126,33 @@ void Controls::look_up(const Settings& s, const host::Display* display) {
                         control_name(static_cast<Control>(c)), b.key.c_str(), b.key.c_str());
                 continue;
             }
-            bindings_[c].push_back({b.kind, b.pad, key});
+            const uint32_t control = bit(static_cast<Control>(c));
+            if (b.kind == Binding::kPad) {
+                bind_buttons(pad_controls_, b.pad, control);
+                // Analog twists use the first plain trigger binding, in settings order.
+                if (!analog_triggers_[c] && (b.pad == host::kPadLT || b.pad == host::kPadRT)) analog_triggers_[c] = b.pad;
+            } else if (b.kind == Binding::kMouse) {
+                bind_buttons(mouse_controls_, b.pad ? b.pad : host::kPadClick, control);
+            } else if (key >= 0) {
+                key_controls_.push_back({key, control});
+            }
         }
     }
 }
 
-uint32_t Controls::controls_held(const std::vector<Input>* b, uint32_t pad_buttons, const host::Display* display, bool keys) const {
+uint32_t Controls::controls_held(uint32_t pad_buttons, const host::Display* display, bool keys) const {
     uint32_t held = 0;
-    int key_count = 0;  // (the keyboard looked at once, not once a key: each asks SDL for the window's focus)
-    const bool* down = keys && display ? display->keys_down(key_count) : nullptr;
-    for (unsigned c = 0; c < kControlCount; ++c)
-        for (const Input& in : b[c]) {
-            const bool on = in.kind == Binding::kPad     ? (pad_buttons & in.pad) != 0
-                            : in.kind == Binding::kMouse ? keys && (pad_buttons & (in.pad ? in.pad : host::kPadClick)) != 0
-                                                         : down && in.key >= 0 && in.key < key_count && down[in.key];
-            if (on) held |= 1u << c;
-        }
+    for (; pad_buttons; pad_buttons &= pad_buttons - 1) {
+        const int button = std::countr_zero(pad_buttons);
+        held |= pad_controls_[button];
+        if (keys) held |= mouse_controls_[button];
+    }
+    if (keys && display && !key_controls_.empty()) {
+        int key_count = 0;
+        if (const bool* down = display->keys_down(key_count))
+            for (const KeyInput& in : key_controls_)
+                if (in.key < key_count && down[in.key]) held |= in.controls;
+    }
     return held;
 }
 
@@ -175,9 +194,25 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
     // Which controller (a place in the order they joined, display.hpp) is whose: -1 every one, -2 none.
     int place[4] = {-2, -2, -2, -2};
     if (display) {
-        if (mode == 2) display->set_player_controllers({s.controller2, s.controller3, s.controller4, ""});
-        else display->set_player_controllers({s.controller1, mode == 1 ? s.controller2 : "", mode == 1 ? s.controller3 : "",
-                                              mode == 1 ? s.controller4 : ""});
+        // Keep storage for controller IDs across polls. Display still compares every request with
+        // its current selection, which can also change while the settings menu is open.
+        thread_local std::array<std::string, 4> requested;
+        if (mode == 2) {
+            requested[0] = s.controller2;
+            requested[1] = s.controller3;
+            requested[2] = s.controller4;
+            requested[3].clear();
+        } else {
+            requested[0] = s.controller1;
+            if (mode == 1) {
+                requested[1] = s.controller2;
+                requested[2] = s.controller3;
+                requested[3] = s.controller4;
+            } else {
+                for (size_t i = 1; i < requested.size(); ++i) requested[i].clear();
+            }
+        }
+        display->set_player_controllers(requested);
         display->set_input_thresholds(s.stick_threshold, s.trigger_threshold, s.pointer_deadzone);
         display->set_rumble_strength(s.rumble_strength);
     }
@@ -205,7 +240,8 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
     if (wait_release_ && display) display->take_motion(-1);
 
     std::array<RemoteInput, kRemotes> out;
-    std::array<std::vector<RealSample>, kRemotes> real_out;
+    // Reuse the sensor batches across polls instead of growing new vectors.
+    for (auto& samples : real_out_) samples.clear();
     std::array<bool, kRemotes> discard_real{};
     bool analog_held = false;
     // The press thresholds (analog.hpp's axis_pressed) in the units PadState carries: a stick's axes have
@@ -252,10 +288,10 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
         // the picture is the mouse (SDL's), aiming, and clicking unless the overlay's Tap says aim only.
         TouchHeld touch = keyboard ? android_touch::held(r.nunchuk) : TouchHeld{};
         if (keyboard) pad |= android_touch::tap_clicks() ? mouse : mouse & ~host::kPadClick;
-        uint32_t held = controls_held(bindings_, pad, display, keyboard) | scripted | touch.controls;
+        uint32_t held = controls_held(pad, display, keyboard) | scripted | touch.controls;
 #else
         if (keyboard) pad |= mouse;
-        uint32_t held = controls_held(bindings_, pad, display, keyboard) | scripted;
+        uint32_t held = controls_held(pad, display, keyboard) | scripted;
 #endif
         any_held |= held;
         any_held |= wii.buttons;
@@ -279,7 +315,7 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
         constexpr uint32_t kTriggers = host::kPadLT | host::kPadRT;
         uint32_t held_not_triggers = held;
         if (held && (pad & kTriggers)) {
-            held_not_triggers = controls_held(bindings_, pad & ~kTriggers, display, keyboard) | scripted;
+            held_not_triggers = controls_held(pad & ~kTriggers, display, keyboard) | scripted;
 #if defined(QILIN_ANDROID)
             held_not_triggers |= touch.controls;
 #endif
@@ -363,16 +399,16 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
                 pl.real_ns = m.ns;
                 if (restart_motion) {
                     pl.real_due = 0;
-                    real_out[i].clear();
+                    real_out_[i].clear();
                     discard_real[i] = true;
                 }
                 pl.real_force = remote(a) * (1 / motion::kGravity);
                 pl.real_rate = remote(g);
-                if (restart_motion) real_out[i].push_back({pl.real_force, pl.real_rate});
+                if (restart_motion) real_out_[i].push_back({pl.real_force, pl.real_rate});
                 pl.real_due += step;
                 while (pl.real_due >= 1 / motion::kSampleHz) {
                     pl.real_due -= 1 / motion::kSampleHz;
-                    real_out[i].push_back({pl.real_force, pl.real_rate});
+                    real_out_[i].push_back({pl.real_force, pl.real_rate});
                 }
                 // The pointer follows its turns: nose up, nose right.
                 pl.point_x = std::clamp(pl.point_x + static_cast<float>(-pl.real_rate.z * step) * kPointerPerRadian, -1.5f, 1.5f);
@@ -405,7 +441,7 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
         r.recentre_seq = pl.recentre_seq;
         r.point_x = pl.point_x, r.point_y = pl.point_y;
         // A remote held sideways points away from the sensor bar: no IR marks.
-        r.pointer_on = !pl.sideways && (!display || !display->sdl_window() || display->focused()) &&
+        r.pointer_on = !pl.sideways && focused &&
                        std::fabs(pl.point_x) <= 1.1f && std::fabs(pl.point_y) <= 1.1f;
 
         // The twist: a motion controller's own tilt, or the triggers (as far as pressed), the keys, the wheel.
@@ -413,10 +449,8 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
         if (keyboard && !wait_release_) pl.wheel_twist = std::clamp(pl.wheel_twist + wheel * 5.0f * static_cast<float>(kDeg), -1.6f, 1.6f);
         float twist = pl.wheel_twist;
         const auto analog = [&](Control c, float value) {
-            for (const Input& in : bindings_[c])
-                if (in.kind == Binding::kPad && (in.pad == host::kPadLT || in.pad == host::kPadRT))
-                    return in.pad == host::kPadLT ? ps.left_trigger : ps.right_trigger;
-            return value;
+            const uint32_t trigger = analog_triggers_[c];
+            return trigger == host::kPadLT ? ps.left_trigger : trigger == host::kPadRT ? ps.right_trigger : value;
         };
         // As far as pressed: all the way when a key or a button holds it, else its trigger's travel (the
         // trigger's own press bit, past the threshold, jumped it to all the way: a twist was 0 or 75 degrees).
@@ -436,15 +470,18 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
         r.tilt = pl.real ? 0.0f : std::clamp(tilt, static_cast<float>(-kTiltFull), static_cast<float>(kTiltFull));
 
         // The strokes: swings and thrusts drawn back while held, struck when let go; a flick and a shake at once.
-        const motion::GestureCommand kinds[] = {
+        static_assert(kCtlSwingRight == kCtlSwingLeft + 1 && kCtlSwingUp == kCtlSwingLeft + 2 &&
+                      kCtlSwingDown == kCtlSwingLeft + 3 && kCtlThrust == kCtlSwingLeft + 4 &&
+                      kCtlNunchukThrust == kCtlSwingLeft + 5);
+        static constexpr motion::GestureCommand kinds[] = {
             {motion::Gesture::swing, -1, 0, 1}, {motion::Gesture::swing, 1, 0, 1}, {motion::Gesture::swing, 0, 1, 1},
-            {motion::Gesture::swing, 0, -1, 1}, {motion::Gesture::thrust, 0, 0, 1}, {motion::Gesture::thrust, 0, 0, 1}};
-        const Control drawn[] = {kCtlSwingLeft, kCtlSwingRight, kCtlSwingUp, kCtlSwingDown, kCtlThrust, kCtlNunchukThrust};
-        motion::GestureCommand wind[2] = {};
-        for (size_t k = 0; k < 6; ++k) {
-            const size_t hand = drawn[k] == kCtlNunchukThrust ? 1 : 0;
-            if (on(drawn[k]) && wind[hand].kind == motion::Gesture::none) wind[hand] = kinds[k];
-        }
+            {motion::Gesture::swing, 0, -1, 1}, {motion::Gesture::thrust, 0, 0, 1}, {}};
+        // The first held Wii Remote gesture wins. With none held, select the empty entry.
+        const uint32_t remote_wind = (held & (kSwingControls | bit(kCtlThrust))) | bit(kCtlNunchukThrust);
+        constexpr unsigned thrust = kCtlThrust - kCtlSwingLeft;
+        constexpr unsigned no_gesture = kCtlNunchukThrust - kCtlSwingLeft;
+        motion::GestureCommand wind[2] = {kinds[std::countr_zero(remote_wind) - kCtlSwingLeft],
+                                          kinds[on(kCtlNunchukThrust) ? thrust : no_gesture]};
         if (pressed & bit(kCtlFlick)) ++pl.strike_seq[0], pl.strike[0] = {motion::Gesture::flick, 0, 0, 1};
         if (pressed & bit(kCtlShake)) ++pl.strike_seq[0], pl.strike[0] = {motion::Gesture::shake, 0, 0, 1};
         for (size_t hand = 0; hand < 2; ++hand) {
@@ -478,7 +515,7 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
     }
     {
         std::lock_guard lock(g_input_lock);
-        publish_real_motion(out, real_out, discard_real);
+        publish_real_motion(out, real_out_, discard_real);
     }
     if (display) {
         if (place[0] == -1) {

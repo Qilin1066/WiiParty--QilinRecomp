@@ -139,31 +139,33 @@ std::filesystem::path load_game(const std::filesystem::path& given) {
     // checksum (which only says that it differs).
     const auto boot_path = folder / "sys" / "boot.bin";
     const std::vector<uint8_t> boot = read_file(boot_path);
-    const std::string want = std::string(g.title) + " (" + g.region + ", " + g.id + ", revision " + std::to_string(g.revision) + ")";
     if (boot.size() < 0x20) rt::fatal(nullptr, "%s is cut short: extract the disc again", qilin::utf8_path(boot_path).c_str());
+    const auto want = [&g] {
+        return std::string(g.title) + " (" + g.region + ", " + g.id + ", revision " + std::to_string(g.revision) + ")";
+    };
     if (std::memcmp(boot.data(), g.id, 6) != 0) {
         std::string id;
         for (int i = 0; i < 6; ++i) id += boot[size_t(i)] >= 0x20 && boot[size_t(i)] < 0x7F ? char(boot[size_t(i)]) : '?';
         if (std::memcmp(boot.data(), g.id, 3) == 0)  // the same game, another release
             rt::fatal(nullptr, "%s is the %s release of %s (%s); this program plays only %s", qilin::utf8_path(folder).c_str(),
-                      region_of(id[3]), g.title, id.c_str(), want.c_str());
+                      region_of(id[3]), g.title, id.c_str(), want().c_str());
         rt::fatal(nullptr, "%s holds another game's disc (%s); this program plays only %s", qilin::utf8_path(folder).c_str(), id.c_str(),
-                  want.c_str());
+                  want().c_str());
     }
     if (boot[7] != g.revision)
         rt::fatal(nullptr, "%s is revision %u of %s; this program plays only %s", qilin::utf8_path(folder).c_str(), unsigned(boot[7]),
-                  g.title, want.c_str());
+                  g.title, want().c_str());
     const auto dol_path = folder / program.dol;
     auto dol = qilin::Dol::load(dol_path);
     if (!dol) rt::fatal(nullptr, "%s: %s", qilin::utf8_path(dol_path).c_str(), dol.error().c_str());
     if (dol->sha256 != program.sha256)
         rt::fatal(nullptr, "%s isn't the build of %s this program was made from (SHA-256 %s): it may be modified or damaged: "
                   "extract it again from your disc, or build the game again from this disc", qilin::utf8_path(dol_path).c_str(),
-                  want.c_str(), dol->sha256.c_str());
+                  want().c_str(), dol->sha256.c_str());
     if (g.standing != Standing::supported)
         rt::log("disc: %s is %s: not tried with this port, its addresses found by their shape when it was built. Anything "
                 "that goes wrong may be this build's own.",
-                want.c_str(), g.standing == Standing::described ? "a build described from a decompilation's map" : "a build taken unchecked");
+                want().c_str(), g.standing == Standing::described ? "a build described from a decompilation's map" : "a build taken unchecked");
     // The image covers every section and the BSS; bytes outside the sections are zero.
     std::memcpy(rt::guest_ptr(dol->base()), dol->image().data(), dol->image().size());
     write_boot_info(std::span(boot).first(0x20));
@@ -190,12 +192,17 @@ std::filesystem::path load_game(const std::filesystem::path& given) {
     rt::poke32(c.r[1] + 4, 0xFFFFFFFFu);
     // __init_data: copy each ROM section to its address (none moves in a DOL),
     // zero each BSS range.
-    for (uint32_t e = b.rom_copy_info; rt::peek32(e + 8) != 0; e += 12) {
-        const uint32_t rom = rt::peek32(e), to = rt::peek32(e + 4), size = rt::peek32(e + 8);
+    for (uint32_t e = b.rom_copy_info;; e += 12) {
+        const uint32_t size = rt::peek32(e + 8);
+        if (size == 0) break;
+        const uint32_t rom = rt::peek32(e), to = rt::peek32(e + 4);
         if (rom != to) std::memmove(rt::guest_ptr(to), rt::guest_ptr(rom), size);
     }
-    for (uint32_t e = b.bss_init_info; rt::peek32(e + 4) != 0; e += 8)
-        std::memset(rt::guest_ptr(rt::peek32(e)), 0, rt::peek32(e + 4));
+    for (uint32_t e = b.bss_init_info;; e += 8) {
+        const uint32_t size = rt::peek32(e + 4);
+        if (size == 0) break;
+        std::memset(rt::guest_ptr(rt::peek32(e)), 0, size);
+    }
     rt::poke32(0x80000044u, 0);  // the debugger's exception mask
     // DBInit (where the SDK still has one: Wii Party's start-up calls OSInit in its place), OSInit:
     // native (os.cpp). No debugger, so no MetroTRK.

@@ -106,7 +106,7 @@
           }
         },
         {
-          "label": "Fullscreen",
+          "label": "Borderless fullscreen",
           "set": {
             "display/fullscreen": "true"
           }

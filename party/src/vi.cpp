@@ -5,6 +5,8 @@
 // The console is a USA one at 60 Hz (NTSC) with a component cable and
 // progressive scan on (sc.hpp), so the games choose their 480p modes.
 #include <algorithm>
+#include <bit>
+#include <cstring>
 #include <chrono>
 #include <cmath>
 #include <atomic>
@@ -158,8 +160,8 @@ void report() {
 void poll_retrace() {
     if (g_next_retrace == 0) return;  // before VIInit
     const uint64_t now = time_base();
-    const uint64_t period = g_period.load(std::memory_order_relaxed);
     if (now >= g_next_retrace) {
+        const uint64_t period = g_period.load(std::memory_order_relaxed);
         const uint64_t late = now - g_next_retrace;
         const uint64_t late_us = late * 1000000 / kTimerHz;
         ++g_late.retraces, g_late.total_us += late_us;
@@ -223,8 +225,12 @@ void VIWaitForRetrace(Cpu& c) {
 // The render mode's frame buffer size: fbWidth at +4, xfbHeight at +8.
 void VIConfigure(Cpu& c) {
     g_mode = c.r[3];
-    g_set.width = rt::peek16(g_mode + 4);
-    g_set.height = rt::peek16(g_mode + 8);
+    const uint8_t* const base = rt::guest_base();
+    uint16_t width, height;
+    std::memcpy(&width, base + (g_mode + 4), sizeof width);
+    std::memcpy(&height, base + (g_mode + 8), sizeof height);
+    g_set.width = std::byteswap(width);
+    g_set.height = std::byteswap(height);
 }
 // The SDK's VIFlush copies the shadow registers for the next retrace and sets its flush flag;
 // the retrace interrupt applies them, after the pre-retrace callback, and clears it. Until a
