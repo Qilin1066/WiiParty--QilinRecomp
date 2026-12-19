@@ -13,6 +13,11 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 
 ## [Unreleased]
 
+## [0.2.6] - 2026-12-19
+
+- Reduce overhead in rendering, audio, input and runtime scheduling.
+- Fix resource allocation the first time MSAA is used.
+
 ## [0.2.5] - 2026-12-18
 
 - Add the supported Wii Party disc ID to the launcher regression test's disc fixture.
