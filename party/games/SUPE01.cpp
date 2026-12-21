@@ -22,6 +22,7 @@ constexpr Program kPrograms[] = {
                  .main = 0x800070E0u, .exit = 0x80143650u, .db_init = 0, .os_init = 0x80135E00u},
         // Natively, writing the same bytes (the plan replaces it); no call sites tagged yet, so no
         // pictures between frames.
+        .camera_set_perspective = 0x800E9410u,
         .gx_load_pos_mtx_imm = 0x80154D30u,
     },
 };

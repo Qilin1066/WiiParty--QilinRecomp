@@ -22,6 +22,7 @@
 #include <string>
 #include <vector>
 
+#include "qilin/disc_assets.hpp"
 #include "qilin/path.hpp"
 #include "qilin/rt/file.hpp"
 #include "qilin/rt/system.hpp"
@@ -191,7 +192,7 @@ std::span<const rt::FunctionEntry> modules_function_table(std::span<const rt::Fu
 }
 
 void modules_init(const std::filesystem::path& disc) {
-    const std::filesystem::path folder = disc / "files" / "rel";
+    const std::filesystem::path folder = qilin::disc_assets(disc) / "rel";
     std::vector<qilin::ModuleHead> heads;
     std::vector<std::string> names;
     std::map<std::string, std::filesystem::path> files;

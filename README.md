@@ -8,6 +8,12 @@ It is one of the QilinRecomp Wii projects and started from the runtime of the fa
 
 ## Your disc
 
+WIA and RVZ images support bzip2 compression.
+
+Point the launcher at the extracted folder with `sys/` and either `files/` or `root/`, or its enclosing folder if the data is in `DATA/`.
+
+Another revision of a supported disc ID can use the existing build if its `main.dol` matches exactly. This verifies the executable. Other disc files in that revision may differ. For a different executable, the plan generator accepts the extracted release with `identify_libraries.py --alternate`. It records that executable's hash in the plan, which the lifter checks before using it.
+
 | Game | Release | Disc ID | Revision | `main.dol` SHA-256 | Standing |
 |---|---|---|---|---|---|
 | Wii Party | USA | `SUPE01` | 0 | `f8f46694f942ded88fa6952ca5f93701100d304d63407978d4c700c1bdceab6c` (SHA-1 `93b41984897b3f1622dcf56a56d89b56a85bb47f`) | supported: played and checked here |
@@ -77,7 +83,7 @@ For a real Wii Remote on desktop, connect it through the operating system's Blue
 
 ### The downloads
 
-Each [release](https://github.com/Qilin1066/WiiParty--QilinRecomp/releases) has a download for Windows (`WiiParty--QilinRecomp-<version>-windows-x64.zip`), Linux (`...-linux-x86_64.tar.gz`, `...-linux-arm64.tar.gz`) and macOS (`...-macos.dmg`). None holds any of the game: unpack it, open **Play Wii Party**, and choose your disc image (`.rvz` or `.wia`, read by the launcher itself; `.wbfs`, `.iso`, `.gcz` or `.ciso`, unpacked by Dolphin's disc tool, which it downloads once) or the folder you extracted the disc into (the one holding `sys` and `files`; if Dolphin made a `DATA` folder inside the one you picked, that `DATA` folder). The launcher checks that it is Wii Party (USA, `SUPE01`, revision 0) and says so if it is another release or revision, then builds the game from it on your computer, once: about 10 minutes on a fast 8-core PC, half an hour or more on a slower one, and 3 GB of free space. Then click Play. The README in each download has the details (updates, removing a game, where the logs are).
+Each [release](https://github.com/Qilin1066/WiiParty--QilinRecomp/releases) has a download for Windows (`WiiParty--QilinRecomp-<version>-windows-x64.zip`), Linux (`...-linux-x86_64.tar.gz`, `...-linux-arm64.tar.gz`) and macOS (`...-macos.dmg`). None holds any of the game: unpack it, open **Play Wii Party**, and choose your disc image (`.rvz` or `.wia`, read by the launcher itself; `.wbfs`, `.iso`, `.gcz` or `.ciso`, unpacked by Dolphin's disc tool, which it downloads once) or the folder you extracted the disc into (the one holding `sys` and `files`; if Dolphin made a `DATA` folder inside the one you picked, that `DATA` folder). You can also choose `sys/main.dol` inside the extracted folder. The launcher checks that it is Wii Party (USA, `SUPE01`, revision 0) and says so if it is another release or revision, then builds the game from it on your computer, once: about 10 minutes on a fast 8-core PC, half an hour or more on a slower one, and 3 GB of free space. Then click Play. The README in each download has the details (updates, removing a game, where the logs are).
 
 To build it from the source instead, see [Building](#building), or on Windows double-click **`Play Wii Party.bat`** (it needs Visual Studio 2022 with "Desktop development with C++"), and on Linux or macOS run `./party.sh party`. Given a folder by hand, `wiiparty` also takes the one holding the disc's `DATA` folder, and says which folder it needs when it isn't given one with `sys/main.dol`.
 

@@ -176,7 +176,23 @@ set(WITH_SYSTEM_ZSTD OFF CACHE BOOL "" FORCE)
 set(WITH_LZMA_ASM OFF CACHE BOOL "" FORCE)  # plain C: no assembler needed on any target
 add_subdirectory(${libchdr_SOURCE_DIR} ${libchdr_BINARY_DIR} EXCLUDE_FROM_ALL SYSTEM)
 set(BUILD_SHARED_LIBS ${qilin_saved_shared})
-set(QILIN_DECOMPRESSORS chdr-lzma miniz zstd)
+# bzip2 is a separate dependency for WIA and RVZ. Build the library only.
+FetchContent_Declare(bzip2
+    URL https://sourceware.org/pub/bzip2/bzip2-1.0.8.tar.gz
+    URL_HASH SHA256=ab5a03176ee106d3f0fa90e381da478ddae405918153cca248e682cd0c4a2269
+    SOURCE_SUBDIR no-cmake)
+FetchContent_MakeAvailable(bzip2)
+add_library(qilin_bzip2 STATIC
+    ${bzip2_SOURCE_DIR}/blocksort.c ${bzip2_SOURCE_DIR}/huffman.c
+    ${bzip2_SOURCE_DIR}/crctable.c ${bzip2_SOURCE_DIR}/randtable.c
+    ${bzip2_SOURCE_DIR}/compress.c ${bzip2_SOURCE_DIR}/decompress.c
+    ${bzip2_SOURCE_DIR}/bzlib.c)
+target_include_directories(qilin_bzip2 SYSTEM PUBLIC ${bzip2_SOURCE_DIR})
+# bzlib.h uses DLL function pointers on Windows unless BZ_EXPORT is defined.
+target_compile_definitions(qilin_bzip2 PUBLIC
+    $<$<PLATFORM_ID:Windows>:BZ_EXPORT;NOMINMAX>)
+configure_file("${bzip2_SOURCE_DIR}/LICENSE" "${CMAKE_BINARY_DIR}/_deps/bzip2-LICENSE.txt" COPYONLY)
+set(QILIN_DECOMPRESSORS chdr-lzma miniz zstd qilin_bzip2)
 foreach(library IN LISTS QILIN_DECOMPRESSORS)
     set_target_properties(${library} PROPERTIES POSITION_INDEPENDENT_CODE ON)
     if(MSVC)
@@ -220,6 +236,12 @@ file(GLOB qilin_plan_files RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}/data" CONFIGURE
 list(TRANSFORM qilin_plan_files REPLACE "/plan\\.tsv$" "")
 list(SORT qilin_plan_files)
 list(JOIN qilin_plan_files "," qilin_plans)
+# Source builds use the same plan selection as the player kit.
+set(qilin_plan_dir "${CMAKE_CURRENT_SOURCE_DIR}/data")
+set(qilin_plan_dependencies)
+foreach(plan_id IN LISTS qilin_plan_files)
+    list(APPEND qilin_plan_dependencies "${qilin_plan_dir}/${plan_id}/plan.tsv")
+endforeach()
 set_property(SOURCE recomp/src/identify.cpp APPEND PROPERTY COMPILE_DEFINITIONS "QILIN_PLANS=\"${qilin_plans}\"")
 
 add_executable(qilin recomp/src/main.cpp)
@@ -463,7 +485,7 @@ endif()
 
 # ---- Tests (no game files needed) ----
 add_executable(qilin_tests recomp/tests/tests.cpp)
-target_link_libraries(qilin_tests PRIVATE qilin_core qilin_rt qilin_warnings)
+target_link_libraries(qilin_tests PRIVATE qilin_core qilin_bzip2 qilin_rt qilin_warnings)
 qilin_tool(qilin_tests)
 add_test(NAME qilin_tests COMMAND qilin_tests)
 # The SDK matcher (recomp/src/sdk_match.hpp): its shapes against the table the runtime has
@@ -772,11 +794,6 @@ function(party_game exe description id title lift_files dol_variable)
         return()
     endif()
     set(dol "${${dol_variable}}")
-    set(plan "${CMAKE_CURRENT_SOURCE_DIR}/data/${id}/plan.tsv")
-    if(dol AND NOT EXISTS "${plan}")
-        message(WARNING "${dol_variable} is set but there is no library plan for ${title} (data/${id}/plan.tsv): ${exe} isn't built")
-        set(dol "")
-    endif()
     if(NOT dol)
         if(NOT QILIN_IOS AND NOT ANDROID)
             # The selector is compiled into the program, not linked from party_game_<exe>:
@@ -792,6 +809,8 @@ function(party_game exe description id title lift_files dol_variable)
     if(QILIN_IOS)
         message(FATAL_ERROR "iOS builds make the iOS kit only: the game is linked by its Xcode project (tools/player-kit/ios)")
     endif()
+    get_filename_component(sys_dir "${dol}" DIRECTORY)
+    file(GLOB disc_headers CONFIGURE_DEPENDS "${sys_dir}/boot.bin" "${sys_dir}/../disc/header.bin")
     set(gen ${CMAKE_CURRENT_BINARY_DIR}/generated/${exe})
     set(gen_sources ${gen}/table.cpp ${gen}/replaced.cpp ${gen}/build_record.cpp)
     math(EXPR last "${lift_files} - 1")
@@ -806,15 +825,18 @@ function(party_game exe description id title lift_files dol_variable)
     endforeach()
     add_custom_command(
         OUTPUT ${gen}/functions.hpp ${gen_sources}
-        COMMAND qilin lift ${dol} -o ${gen} --plan ${plan} --files ${lift_files} --game ${id}
-        DEPENDS qilin ${dol} ${plan}
+        COMMAND qilin lift ${dol} -o ${gen} --plans "${qilin_plan_dir}" --files ${lift_files} --game ${id}
+        DEPENDS qilin ${dol} ${disc_headers} ${qilin_plan_dependencies}
         COMMENT "Lifting ${title}'s main.dol to C++"
         VERBATIM)
     # The relocatable modules (files/rel/<name>.rel.lz beside the disc's sys/main.dol): each lifted
     # on its own at its place in the module space (recomp/src/rel.hpp), the ones QILIN_PARTY_MODULES
     # names ("all": every one). A module the game links that isn't built stops the game, naming it.
-    get_filename_component(sys_dir "${dol}" DIRECTORY)
-    get_filename_component(rel_dir "${sys_dir}/../files/rel" ABSOLUTE)
+    set(asset_dir "${sys_dir}/../files")
+    if(NOT EXISTS "${asset_dir}" AND IS_DIRECTORY "${sys_dir}/../root")
+        set(asset_dir "${sys_dir}/../root")
+    endif()
+    get_filename_component(rel_dir "${asset_dir}/rel" ABSOLUTE)
     file(GLOB rel_files "${rel_dir}/*.rel.lz")
     set(module_decls "")
     set(module_list "")
@@ -847,8 +869,8 @@ function(party_game exe description id title lift_files dol_variable)
         endforeach()
         add_custom_command(
             OUTPUT ${mgen}/module.hpp ${module_sources}
-            COMMAND qilin lift-rel ${dol} --rel ${rel_dir} --module ${module} -o ${mgen} --plan ${plan} --files ${module_files}
-            DEPENDS qilin ${dol} ${plan} ${rel} ${gen}/functions.hpp
+            COMMAND qilin lift-rel ${dol} --rel ${rel_dir} --module ${module} -o ${mgen} --plans "${qilin_plan_dir}" --files ${module_files}
+            DEPENDS qilin ${dol} ${disc_headers} ${qilin_plan_dependencies} ${rel} ${gen}/functions.hpp
             COMMENT "Lifting ${title}'s module ${module} to C++"
             VERBATIM)
         list(APPEND gen_sources ${module_sources})

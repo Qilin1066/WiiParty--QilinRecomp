@@ -73,7 +73,7 @@ write_game_txt() {
         # `qilin extract`, the others by Dolphin's DolphinTool, which the
         # launcher downloads once; an extracted disc's folder is taken as it is.
         printf 'input=folder\ninput_noun=disc\ndolphin_images=wbfs;iso;rvz;wia;gcz;ciso\nnative_images=rvz;wia\n'
-        printf 'input_hint=Choose your disc image (.wbfs, .iso, .rvz, .wia, .gcz or .ciso), or the folder you extracted the disc into (the one holding sys and files, or the DATA folder inside it). Nothing is uploaded: an .rvz or .wia image is read by this download, the others by Dolphin\x27s disc tool, which it downloads once from dolphin-emu.org.\n'
+        printf 'input_hint=Choose your disc image (.wbfs, .iso, .rvz, .wia, .gcz or .ciso), or the folder you extracted the disc into (the one holding sys and either files or root, or the DATA folder inside it), or sys/main.dol inside the extracted disc. Nothing is uploaded: an .rvz or .wia image is read by this download, the others by Dolphin\x27s disc tool, which it downloads once from dolphin-emu.org.\n'
         # The disc's sys folder or its main.dol, chosen or dropped, stands for the disc's folder (the launcher
         # refused them: "That's a file, not a folder"); ADOPTING.md's input_inside.
         printf 'input_inside=sys/main.dol\n'
@@ -89,7 +89,7 @@ write_game_txt() {
             printf 'game=%s\ntitle=%s\nexe=%s%s\n' "$g" "$GAME_TITLE" "$g" "$suffix"
             printf 'build=%s\nproduct=%s\ndisc_version=%s\n' "$BUILD_TITLE" "$PRODUCT" "$DISC_VERSION"
             printf 'step.1={qilin} lift {input}/sys/main.dol -o {gen} --plans {kit}/plans --files %s --stamp {work}/lift-main.stamp\n' "$LIFT_FILES"
-            printf 'step.2={qilin} lift-rel {input}/sys/main.dol --rel {input}/files/rel --module all -o {gen}/rel --plans {kit}/plans --stamp {work}/lift-rel.stamp\n'
+            printf 'step.2={qilin} lift-rel {input}/sys/main.dol --module all -o {gen}/rel --plans {kit}/plans --stamp {work}/lift-rel.stamp\n'
             printf 'ios_settings=QILIN_GAME=%s "QILIN_DISPLAY_NAME=%s" PRODUCT_NAME=%s\n' "$g" "$GAME_TITLE" "$g"
         } | game_txt_ends > "$kit_folder/games/$g.txt"
     done

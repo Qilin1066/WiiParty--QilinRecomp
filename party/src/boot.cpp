@@ -152,9 +152,6 @@ std::filesystem::path load_game(const std::filesystem::path& given) {
         rt::fatal(nullptr, "%s holds another game's disc (%s); this program plays only %s", qilin::utf8_path(folder).c_str(), id.c_str(),
                   want().c_str());
     }
-    if (boot[7] != g.revision)
-        rt::fatal(nullptr, "%s is revision %u of %s; this program plays only %s", qilin::utf8_path(folder).c_str(), unsigned(boot[7]),
-                  g.title, want().c_str());
     const auto dol_path = folder / program.dol;
     auto dol = qilin::Dol::load(dol_path);
     if (!dol) rt::fatal(nullptr, "%s: %s", qilin::utf8_path(dol_path).c_str(), dol.error().c_str());
@@ -162,6 +159,8 @@ std::filesystem::path load_game(const std::filesystem::path& given) {
         rt::fatal(nullptr, "%s isn't the build of %s this program was made from (SHA-256 %s): it may be modified or damaged: "
                   "extract it again from your disc, or build the game again from this disc", qilin::utf8_path(dol_path).c_str(),
                   want().c_str(), dol->sha256.c_str());
+    if (boot[7] != g.revision)
+        rt::log("disc: partition revision %u has the same main.dol as this build", unsigned(boot[7]));
     if (g.standing != Standing::supported)
         rt::log("disc: %s is %s: not tried with this port, its addresses found by their shape when it was built. Anything "
                 "that goes wrong may be this build's own.",

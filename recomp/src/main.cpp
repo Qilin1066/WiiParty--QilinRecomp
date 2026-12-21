@@ -19,7 +19,7 @@
 //   qilin sdk     <main.dol> [--game ID] [--from ID] [-o out.inc]
 //                                                the SDK functions and variables found by their shape
 //                                                (exit 0 all found, and as the table says for a known build)
-//   qilin lift-rel <main.dol> --rel <folder> --module <name|all> -o <dir> [--plan plan.tsv | --plans <dir>] [--files n]
+//   qilin lift-rel <main.dol> [--rel <folder>] --module <name|all> -o <dir> [--plan plan.tsv | --plans <dir>] [--files n]
 //                                                one relocatable module (<folder>/<name>.rel.lz) as C++
 //                                                (<name>_lifted_NNN.cpp, <name>_table.cpp: names unique
 //                                                across modules, so MSBuild compiles them side by side),
@@ -68,6 +68,7 @@
 #include "sdk_match.hpp"
 #include "sha256.hpp"
 #include "qilin/command_line.hpp"
+#include "qilin/disc_assets.hpp"
 #include "qilin/path.hpp"
 #include "qilin/rt/file.hpp"
 #if defined(__APPLE__)
@@ -99,7 +100,7 @@ int usage() {
                "  qilin suspects <main.dol>\n"
                "  qilin lift    <main.dol> -o <dir> [--plan plan.tsv | --plans <dir>] [--files n] [--game ID] [--leaf-single] [--no-ps-vectors] [--full-sync] [--stamp <file>]\n"
                "  qilin sdk     <main.dol> [--game ID] [--from ID] [-o out.inc]\n"
-               "  qilin lift-rel <main.dol> --rel <folder> --module <name|all> -o <dir> [--plan plan.tsv | --plans <dir>] [--files n] [--stamp <file>]\n"
+               "  qilin lift-rel <main.dol> [--rel <folder>] --module <name|all> -o <dir> [--plan plan.tsv | --plans <dir>] [--files n] [--stamp <file>]\n"
                "  qilin identify <disc image or extracted disc folder> [--json] [--build <title>]\n"
                "  qilin extract <image> --out <folder>\n"
                "  qilin --version\n");
@@ -364,7 +365,8 @@ struct Disc {
 };
 Disc disc_of(const Args& a) {
     Disc d;
-    const auto boot = native_path(a.input).parent_path() / "boot.bin";
+    const auto sys = native_path(a.input).parent_path();
+    const auto boot = sys / "boot.bin";
     std::ifstream f(boot, std::ios::binary);
     char header[8] = {};
     std::error_code ec;
@@ -378,6 +380,10 @@ Disc disc_of(const Args& a) {
         for (const char c : d.id)
             if (!((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z')))
                 throw Failure{std::format("{} isn't a disc header (its game ID is unreadable)", utf8_path(boot))};
+        std::ifstream outer(sys.parent_path() / "disc" / "header.bin", std::ios::binary);
+        char disc_header[8]{};
+        if (outer.read(disc_header, sizeof disc_header) && d.id == std::string_view(disc_header, 6))
+            d.revision = static_cast<unsigned char>(disc_header[7]);
     }
     if (a.game) {
         if (a.game->size() < 3) throw Failure{std::format("--game {}: a disc's game ID, as SUPE01", *a.game)};
@@ -605,12 +611,22 @@ bool take_plan(Args& a, const Dol& dol, const Disc& disc) {
                                       disc.id, dol.sha256)};
         name = std::format("{}_{:02}", disc.id, disc.revision);
     }
-    const std::filesystem::path file = std::filesystem::path(native_path(*a.plans)) / (name + ".tsv");
+    const auto root = native_path(*a.plans);
+    auto file = root / (name + ".tsv");
     std::error_code ec;
+    if (!std::filesystem::is_regular_file(file, ec)) file = root / name / "plan.tsv";
     if (!std::filesystem::is_regular_file(file, ec))
         throw Failure{std::format("{} revision {} (main.dol SHA-256 {}): no library plan of its own in {} ({}.tsv). It needs one "
                                   "(data/{}/plan.tsv, made from this main.dol with tools/analysis/identify_libraries.py --plan-out)",
                                   disc.id.empty() ? name : disc.id, revision_text(disc.revision), dol.sha256, *a.plans, name, name)};
+    std::ifstream plan(file);
+    constexpr std::string_view digest_prefix = "# main.dol SHA-256: ";
+    for (std::string line; std::getline(plan, line) && (line.empty() || line.front() == '#');) {
+        if (!line.starts_with(digest_prefix)) continue;
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (std::string_view(line).substr(digest_prefix.size()) != dol.sha256)
+            throw Failure{std::format("{} is for a different main.dol (this one has SHA-256 {})", utf8_path(file), dol.sha256)};
+    }
     a.plan = utf8_path(file);
     a.plans.reset();
     return true;
@@ -1033,7 +1049,11 @@ std::string module_symbol(std::string_view name, uint32_t id) {
 
 int cmd_lift_rel(const Args& given) {
     Args a = given;
-    if (!a.out || !a.rel || !a.module) throw Failure{"lift-rel needs --rel <folder>, --module <name> (or all) and -o <directory>"};
+    if (!a.out || !a.module) throw Failure{"lift-rel needs --module <name> (or all) and -o <directory>"};
+    if (!a.rel) {
+        const auto disc = native_path(a.input).parent_path().parent_path();
+        a.rel = utf8_path(qilin::disc_assets(disc) / "rel");
+    }
     const auto files = module_files(*a.rel);
     std::vector<std::filesystem::path> inputs = lift_inputs(a);
     for (const auto& [name, path] : files) inputs.push_back(path);

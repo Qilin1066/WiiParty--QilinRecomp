@@ -61,6 +61,7 @@
 #include "qilin/rt/lifted_build.hpp"
 #include "qilin/command_line.hpp"
 #include "qilin/host/paths.hpp"
+#include "qilin/disc_assets.hpp"
 #include "qilin/path.hpp"
 #include "qilin/rt/file.hpp"
 #include "qilin/rt/options.hpp"
@@ -656,6 +657,8 @@ int main(int argc, char** argv) {
     rt::provide(party::coroutine_replacements());
     rt::provide(party::mtxtag::replacements());  // the tagged matrix loader: pictures between frames (interp.hpp)
     rt::provide(party::game().main_program().hooks);  // the game's own (game.hpp)
+    party::enhance::install_draw_distance(party::game().main_program().camera_set_perspective,
+                                       std::span(qilin::gen::kReplaced, qilin::gen::kReplacedCount));
     party::init_hardware();
     if (bench_dff) {  // then out at once: the GPU thread is waiting, and exit's destructors would wait for it
         const int code = party::bench_recording(bench_dff, bench_times);
@@ -741,6 +744,7 @@ int main(int argc, char** argv) {
     // where the settings ask (enhance.hpp): each frame buffer keeps the shape of the frame copied to it.
     const float console_shape = party::console_aspect(settings);
     party::enhance::set_aspect(party::aspect_ratio(settings, console_shape), console_shape, settings.hud);
+    party::enhance::set_draw_distance(settings.draw_distance);
     party::enhance::set_hud_insets(settings);
     std::unordered_map<uint32_t, float> xfb_widening;
     // The VI usually rotates through only a few external framebuffers.
@@ -1054,6 +1058,7 @@ int main(int argc, char** argv) {
             }
         }
         apply_texture_packs();
+        party::enhance::set_draw_distance(settings.draw_distance);
         if (display) {  // the picture's shape and the HUD's place, as they are now (auto: the window's own)
             float screen_shape = console_shape;
             if (settings.aspect_auto) {
@@ -1311,7 +1316,7 @@ std::string disc_in_documents() {
         if (const fs::path here = disc_folder_in(documents); !here.empty()) found.push_back(here);
         for (fs::directory_iterator it(documents, ec), end; !ec && it != end; it.increment(ec)) {
             const std::string name = qilin::utf8_path(it->path().filename());
-            if (name.empty() || name[0] == '.' || name == "sys" || name == "files" || name == "DATA") continue;
+            if (name.empty() || name[0] == '.' || name == "sys" || name == "files" || name == "root" || name == "DATA") continue;
             std::error_code type_ec;
             if (!it->is_directory(type_ec)) continue;
             if (const fs::path disc = disc_folder_in(it->path()); !disc.empty()) found.push_back(disc);
@@ -1328,7 +1333,7 @@ std::string disc_in_documents() {
             const fs::path& disc = found[0];
             std::error_code e1, e2, e3;
             if (fs::is_regular_file(disc / "sys" / "boot.bin", e1) && fs::is_regular_file(disc / "sys" / "fst.bin", e2) &&
-                fs::is_directory(disc / "files", e3))
+                fs::is_directory(qilin::disc_assets(disc), e3))
                 return qilin::utf8_path(disc);
             title = "The disc isn't all there";
             text = shown(disc) + " has the game's main.dol but not the rest of the disc (sys/boot.bin, sys/fst.bin and files). Copy "
