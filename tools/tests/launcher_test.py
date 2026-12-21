@@ -36,6 +36,7 @@ if "--build" in sys.argv:
                 (disc / "files").mkdir()
                 (disc / "sys" / "main.dol").touch()
                 (disc / "sys" / "fst.bin").touch()
+                (disc / "sys" / "boot.bin").write_bytes(b"SUPE01")
             def run(*args, fail=False):
                 return subprocess.run(["sh", str(root / "party.sh"), "party", *map(str, args)],
                                       env=dict(env, FAIL_CMAKE="1") if fail else env,

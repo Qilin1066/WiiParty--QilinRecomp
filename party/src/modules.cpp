@@ -14,16 +14,21 @@
 #include "modules.hpp"
 
 #include <algorithm>
+#include <cstdint>
+#include <cstdio>
 #include <cstring>
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
 
+#include "qilin/disc_assets.hpp"
 #include "qilin/path.hpp"
 #include "qilin/rt/file.hpp"
 #include "qilin/rt/system.hpp"
 #include "dol.hpp"
 #include "rel.hpp"
+#include "sdk.hpp"
 #include "sha256.hpp"
 
 namespace qilin::gen {
@@ -43,7 +48,7 @@ constexpr uint32_t kModuleListHead = 0x800030C8u, kModuleListTail = 0x800030CCu,
 struct Modules {
     qilin::Layout layout;
     std::vector<std::string> names;  // by the layout's order: the file each module came from
-    std::vector<rt::FunctionEntry> table;  // main.dol's functions and every built module's
+    std::map<uint32_t, uint32_t> linked_headers;  // guest header address to active module ID
 };
 std::optional<Modules> g_modules;
 
@@ -53,22 +58,51 @@ const rt::ModuleEntry* built(uint32_t id) {
     return nullptr;
 }
 
-std::vector<uint8_t> read_all(const std::filesystem::path& path) {
+// A file's first `most` bytes (all of it if it's shorter); `whole` says whether that was all of it.
+std::vector<uint8_t> read_start(const std::filesystem::path& path, size_t most, bool& whole) {
     std::vector<uint8_t> out;
-    if (std::FILE* f = rt::open_file(path, "rb")) {
-        uint8_t buffer[65536];
-        for (size_t n; (n = std::fread(buffer, 1, sizeof buffer, f)) > 0;) out.insert(out.end(), buffer, buffer + n);
-        std::fclose(f);
-    } else {
-        rt::fatal(nullptr, "cannot read %s", qilin::utf8_path(path).c_str());
-    }
+    std::FILE* f = rt::open_file(path, "rb");
+    if (!f) rt::fatal(nullptr, "cannot read %s: extract the whole disc again (files/rel next to sys)", qilin::utf8_path(path).c_str());
+    uint8_t buffer[65536];
+    for (size_t n; out.size() < most && (n = std::fread(buffer, 1, std::min(sizeof buffer, most - out.size()), f)) > 0;)
+        out.insert(out.end(), buffer, buffer + n);
+    whole = out.size() < most || std::fgetc(f) == EOF;
+    const bool failed = std::ferror(f) != 0;  // (after the probe for more, which can fail too)
+    std::fclose(f);
+    if (failed) rt::fatal(nullptr, "cannot finish reading %s (the drive it is on stopped answering?)", qilin::utf8_path(path).c_str());
     return out;
+}
+
+// A compressed module's header and section table (its head), from as little of the file as holds
+// them: its first 4 KiB, or the whole file where they reach past those (none of Wii Party's do).
+// Reading every file whole took 29.6 MB from the disc at each start for 115 heads of a few hundred
+// bytes.
+std::vector<uint8_t> module_head(const std::filesystem::path& path, uint32_t& size) {
+    constexpr size_t kStart = 4096;
+    bool whole = false;
+    std::vector<uint8_t> raw = read_start(path, kStart, whole);
+    for (;;) {
+        size = qilin::lz11_size(raw);
+        auto first = qilin::lz11_decompress(raw, 0x4C);
+        auto head = first ? qilin::lz11_decompress(raw, qilin::rel_head_size(*first)) : first;
+        if (head) return std::move(*head);
+        if (whole) rt::fatal(nullptr, "%s: %s", qilin::utf8_path(path).c_str(), head.error().c_str());
+        raw = read_start(path, SIZE_MAX, whole);
+    }
 }
 
 // OSLink(module, bss) -> BOOL
 void OSLink(Cpu& c) {
     const uint32_t m = c.r[3], game_bss = c.r[4];
+    if (!g_modules || g_modules->linked_headers.contains(m)) {
+        c.r[3] = 0;
+        return;
+    }
     const uint32_t id = rt::peek32(m);
+    if (std::ranges::any_of(g_modules->linked_headers, [id](const auto& entry) { return entry.second == id; })) {
+        c.r[3] = 0;
+        return;
+    }
     const qilin::ModulePlace* place = g_modules->layout.find(id);
     if (!place) rt::fatal(&c, "OSLink: module %u at %08X isn't one of the disc's", id, m);
     const auto index = static_cast<size_t>(place - g_modules->layout.modules().data());
@@ -79,9 +113,12 @@ void OSLink(Cpu& c) {
                   "(CMake's QILIN_PARTY_MODULES)", name, id);
     const std::span<const uint8_t> file(rt::guest_ptr(m), place->size);
     if (qilin::sha256_hex(file) != code->sha256)
-        rt::fatal(&c, "module %s as the game loaded it at %08X isn't the one this program was built from", name, m);
+        rt::fatal(&c, "module %s as the game loaded it at %08X isn't the one this program was built from: the disc's "
+                  "files/rel/%s.rel.lz differs from the one the build lifted (modified or damaged, or the game was built from another "
+                  "copy): extract the disc again, or build the game again from this one", name, m, name);
     auto linked = qilin::link_module(file, *place, g_modules->layout);
     if (!linked) rt::fatal(&c, "module %s: %s", name, linked.error().c_str());
+    g_modules->linked_headers.emplace(m, id);
     std::memcpy(rt::guest_ptr(place->address), linked->image.data(), linked->image.size());
     std::memset(rt::guest_ptr(place->bss), 0, place->bss_size);
 
@@ -121,6 +158,10 @@ void OSLink(Cpu& c) {
 // was linked against every other at its place.
 void OSUnlink(Cpu& c) {
     const uint32_t m = c.r[3];
+    if (!g_modules || !g_modules->linked_headers.erase(m)) {
+        c.r[3] = 0;
+        return;
+    }
     const uint32_t next = rt::peek32(m + 4), prev = rt::peek32(m + 8);
     if (next) rt::poke32(next + 8, prev);
     else rt::poke32(kModuleListTail, prev);
@@ -132,9 +173,10 @@ void OSUnlink(Cpu& c) {
     c.r[3] = 1;
 }
 
-const rt::Provided kReplacements[] = {
-    {0x8013CE00u, "OSLink", OSLink},  // li r5,0; b Link (8013CB10)
-    {0x8013D050u, "OSUnlink", OSUnlink},
+// By name: the SDK table's (sdk.hpp), found in any build at lift time by their shape.
+const Hle kReplacements[] = {
+    {"OSLink", OSLink},  // li r5,0; b Link (8013CB10 in SUPE01)
+    {"OSUnlink", OSUnlink},
 };
 
 }  // namespace
@@ -150,26 +192,24 @@ std::span<const rt::FunctionEntry> modules_function_table(std::span<const rt::Fu
 }
 
 void modules_init(const std::filesystem::path& disc) {
-    const std::filesystem::path folder = disc / "files" / "rel";
+    const std::filesystem::path folder = qilin::disc_assets(disc) / "rel";
     std::vector<qilin::ModuleHead> heads;
     std::vector<std::string> names;
+    std::map<std::string, std::filesystem::path> files;
     std::error_code ec;
     for (const auto& e : std::filesystem::directory_iterator(folder, ec)) {
         std::string name = qilin::utf8_path(e.path().filename());
-        if (!name.ends_with(".rel.lz")) continue;
+        if (!name.ends_with(".rel.lz") || !e.is_regular_file()) continue;
         name.resize(name.size() - 7);
-        const std::vector<uint8_t> raw = read_all(e.path());
-        qilin::ModuleHead h;
-        h.size = qilin::lz11_size(raw);
-        auto first = qilin::lz11_decompress(raw, 0x4C);
-        if (!first) rt::fatal(nullptr, "%s: %s", qilin::utf8_path(e.path()).c_str(), first.error().c_str());
-        auto head = qilin::lz11_decompress(raw, qilin::rel_head_size(*first));
-        if (!head) rt::fatal(nullptr, "%s: %s", qilin::utf8_path(e.path()).c_str(), head.error().c_str());
-        h.head = std::move(*head);
-        heads.push_back(std::move(h));
-        names.push_back(std::move(name));
+        if (!name.empty()) files.emplace(std::move(name), e.path());
     }
-    if (ec || heads.empty()) rt::fatal(nullptr, "the disc has no modules in %s", qilin::utf8_path(folder).c_str());
+    if (ec || files.empty()) rt::fatal(nullptr, "the disc has no modules in %s", qilin::utf8_path(folder).c_str());
+    for (const auto& [name, path] : files) {
+        qilin::ModuleHead h;
+        h.head = module_head(path, h.size);
+        heads.push_back(std::move(h));
+        names.push_back(name);
+    }
     auto layout = qilin::Layout::make(heads);
     if (!layout) rt::fatal(nullptr, "the disc's modules: %s", layout.error().c_str());
     Modules m{std::move(*layout), {}, {}};
@@ -192,7 +232,10 @@ void modules_init(const std::filesystem::path& disc) {
     g_modules = std::move(m);
 }
 
-std::span<const rt::Provided> module_replacements() { return kReplacements; }
+std::span<const rt::Provided> module_replacements() {
+    static const auto list = resolve(kReplacements);
+    return list;
+}
 
 uint32_t module_space_end() { return g_modules ? g_modules->layout.end() : qilin::kModuleSpace; }
 

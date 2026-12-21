@@ -1,25 +1,23 @@
 # The runtime (roadmap step 3)
 
-How the lifted games run: one shared runtime, three programs, the guest machine, booting, and the native replacements for the libraries each game's plan replaces.
+How the lifted game runs: the runtime, its program, the guest machine, booting, and the native replacements for the libraries the game's plan replaces.
 
-## One runtime, three programs
+## One runtime, one program
 
-Wii Sports, Wii Play and Wii Sports Resort share Nintendo's RP engine and the Revolution SDK, so they share one runtime (`party/src`) and differ in data:
+Wii Party's runtime (`party/src`) came from the family's Wii Sports / Wii Play / Wii Sports Resort project, whose games share Nintendo's RP engine and the Revolution SDK with it; what is particular to the game is in its description:
 
 | Program | Game | Disc | Description | Plan | CMake cache path |
 |---|---|---|---|---|---|
-| `wiisports` | Wii Sports | `RSPE01` rev 1 | `party/games/RSPE01.cpp` | `data/RSPE01/plan.tsv` | `QILIN_SPORTS_DOL` |
-| `wiiplay` | Wii Play | `RHAE01` rev 1 | `party/games/RHAE01.cpp` | `data/RHAE01/plan.tsv` | `QILIN_PLAY_DOL` |
-| `wiisportsresort` | Wii Sports Resort | `RZTE01` rev 1 | `party/games/RZTE01.cpp` | `data/RZTE01/plan.tsv` | `QILIN_RESORT_DOL` |
+| `wiiparty` | Wii Party | `SUPE01` rev 0 | `party/games/SUPE01.cpp` | `data/SUPE01/plan.tsv` | `QILIN_PARTY_DOL` |
 
 CMake targets (`CMakeLists.txt`, `party_game()`):
 
 - **`party_runtime`**: a static library, compiled once: every `party/src` source and every game's description. It links the host layer, Dear ImGui, SDL3, the DOL loader and the guest machine.
-- **`party_game_<exe>`**: one small file, `party/games/select.cpp` compiled with `-DRP_GAME=<name>`, which defines `party::game()` as that game's description. It is all that tells the programs apart.
-- **`<exe>`**: the game's program, built when its cache path names the player's `main.dol` and its plan is in `data/<id>/`: `qilin lift` writes the game's C++ into `build/generated/<exe>` (32 files; Wii Sports Resort, about twice the size, 64), compiled with `/MP6` under MSVC (`QILIN_MSVC_MP`) and linked with `party_game_<exe>` and `party_runtime`.
+- **`party_game_<exe>`**: one small file, `party/games/select.cpp` compiled with `-DPARTY_GAME=<name>` (`wii_party`), which defines `party::game()` as that game's description. It is all that tells the programs apart.
+- **`<exe>`**: the game's program, built when its cache path names the player's `main.dol` and its plan is in `data/<id>/`: `qilin lift` writes main.dol's C++ into `build/generated/<exe>` (64 files) and `qilin lift-rel` each of its modules' (`files/rel`), compiled with `/MP6` under MSVC (`QILIN_MSVC_MP`) and linked with `party_game_<exe>` and `party_runtime`.
 - **`<exe>_link_check`**: without that `main.dol`, the runtime and the selector linked with empty tables (`tools/player-kit/link_check.cpp`), so every compiler checks each program is complete.
 - **`wii_kit`**, **`<exe>_kit_link_check`** (with `QILIN_PLAYER_KIT`, `tools/player-kit/kit.cmake`): the player kit's shared archive, `party_runtime` and what it links merged into one (`kit/lib/libwii_kit.a`; iOS: `wii_ios_kit`), with each game's `party_game_<exe>` beside it as `lib<exe>.a`; the link check links each game's program from the two with empty tables.
-- **`party_test_game`**: the descriptions with Wii Play's chosen, for the unit tests (`party_*_test`) that compile runtime sources on their own.
+- **`party_test_game`**: the description with Wii Party's chosen, for the unit tests (`party_*_test`) that compile runtime sources on their own.
 
 Per game, at run time: the window's title is the game's, the data folder is `qilin/<exe>` in the platform's per-user application data (`host/paths.hpp`, `set_app`; `PARTY_SAVE_DIR` overrides it), the settings file `<exe>.ini` and the log `<exe>.log` (`<exe>.old.log` the run before) are in it. Environment variables are shared: `PARTY_*`.
 
@@ -28,13 +26,13 @@ Per game, at run time: the window's title is the game's, the data folder is `qil
 Each game is built only from the player's own `main.dol`; nothing derived from it enters the repository.
 
 ```sh
-cmake -S . -B build-game -DQILIN_PLAY_DOL="<extracted Wii Play disc>/sys/main.dol"   # and/or QILIN_SPORTS_DOL, QILIN_RESORT_DOL
-cmake --build build-game --target wiiplay
-build-game/wiiplay "<extracted disc>"      # the folder with sys/ and files/
+cmake -S . -B build-game -DQILIN_PARTY_DOL="<extracted Wii Party disc>/sys/main.dol"
+cmake --build build-game --target wiiparty
+build-game/wiiparty "<extracted disc>"     # the folder with sys/ and files/
                                             # --offscreen: draw without a window; --headless: don't draw
 ```
 
-With none of the three, the tree builds the runtime, the link checks and the tests. `tools/build-party.ps1 -Game <exe>` (the `Play <game>.bat` files) and `./party.sh sports|play|resort` do the same for players, each game remembering its own disc.
+Without it, the tree builds the runtime, the link check and the tests. `tools/build-party.ps1` (the `Play` .bat file) and `./party.sh party` do the same for players, remembering the disc.
 
 ## The game's description (`party/src/game.hpp`, `party/games/<id>.cpp`)
 
@@ -47,9 +45,24 @@ Everything that names a place in a game's code is in its description, as data; t
   - `hooks`: replacements particular to the program (widescreen and other enhancements, fixes), given to `rt::provide` beside the shared SDK ones.
   - `gx_load_pos_mtx_imm` and `matrix_sites`: pictures between frames (`docs/enhancements.md`, B). Each site is a call of `GXLoadPosMtxImm` by its return address, what tells one thing drawn from another (a register, or a word it points at; none: the n-th load pairs with the n-th) and where the camera's view is (a 4x4 at an address, a 3x4 at an address, or a 3x4 in the caller's frame). With no sites, the frame-rate setting isn't offered.
   - `wenc_get_encode_data`: the SDK's speaker encoder, for `--check-speaker`.
+  - `kpad` (`KpadLayout`): KPAD's channels, for the aiming height KPADSetSensorHeight keeps. 0 (Wii Party's aren't found yet): the console's usual height.
 - **More than one program.** Wii Sports Resort hands over to a second program, the MotionPlus introduction movie (`files/sys/mpls_movie/player.dol`, with its RELs): its description lists it with `built = false`. Building it means lifting it into a namespace of its own beside main.dol's, linking it into the same program (`party_game()` has the place), and a hand-over in the runtime.
 
-The shared SDK replacements (`os.cpp`, `dvd.cpp`, `nand.cpp`, ...) still name their addresses in their own tables; as they are checked against each game's SDK, those addresses move into the descriptions too.
+The shared SDK replacements (`os.cpp`, `dvd.cpp`, `nand.cpp`, ...) and Wii Party's own (`sdk_party.cpp`, `coroutines.cpp`'s `__setjmp` and `longjmp`, `modules.cpp`'s `OSLink` and `OSUnlink`) name their functions by the SDK's names; where each sits in a build is found by its shape (`docs/system-services.md`).
+
+## Builds: supported, described, unchecked
+
+The game's program is built from the player's own `main.dol`, so it runs the build it was lifted from. `qilin lift` records that build in `build_record.cpp` beside the lifted code (`runtime/include/qilin/rt/lifted_build.hpp`): main.dol's SHA-256 and SHA-1, the disc's ID and revision (its `sys/boot.bin`, or `--game`), what `__start`'s shape gives (the stack and small-data bases, `__init_data`'s tables, `__init_user`, `main`, `exit`), and where each SDK function and variable the runtime uses was found by its shape. The runtime chooses its description of the game by it (`party/games/all.cpp`, `choose_game`), in this order:
+
+1. **By main.dol's SHA-256**: the **supported** build (`SUPE01` revision 0), its description as it stands; what the lift found must agree with it, or start-up stops saying where.
+2. **By its SHA-1, then by the disc's ID and revision**: a **described** build, one described from a decompilation's map without its disc here to try it on. Wii Party has none (there is no decompilation of it); the code is the family's, ready for one.
+3. **Any other build of the game** (another region, another revision, a modified main.dol) is taken **unchecked**: the game's description with the build's own start-up and SDK addresses from the lift, the disc's own ID, revision and region, the region's languages (when the description's region isn't the disc's), and every address only the supported build has left out (pictures between frames, KPAD's channels, hooks): those features are off.
+
+Start-up logs which it is. A build's library plan (and so its modules' lifts) is still its own: `qilin lift --plan` refuses the supported build's plan for any other build, naming the build and saying how to make its plan (`tools/analysis/identify_libraries.py --plan-out`), so an unchecked build can't be built until it has one.
+
+**The console's region follows the disc's** (the fourth letter of its game ID: `game.hpp`'s `area_of`): `SCGetProductArea` (Japan 0, USA 1, Europe 2, Korea 7), and on a European disc `SCGetEuRgb60Mode` 1, `VIGetTvFormat` EuRGB60 and the IPL's video mode in low memory EuRGB60, a 60 Hz PAL console as a modern television takes it, so a PAL disc runs at the same rate as the USA one. The description's `languages` are the disc's; an unchecked disc of another region gets its region's (Europe: English, German, French, Spanish, Italian, Dutch; Japan: Japanese; Korea: Korean).
+
+**One save for every region** (`nand.cpp`): the title folders of the game's American, European, Japanese and Korean discs (`/title/00010000/<SUPE, SUPP, SUPJ, SUPK in hex>/...`) are one folder in the data folder, the supported build's (`nand/title/00010000/53555045`), so a save carries over from one region's disc to another's. The game is still told its own home (`NANDGetHomeDir`). Whether another region's game reads the USA game's save as its own is to be tried on such a disc.
 
 ## The library plan as data
 
@@ -73,8 +86,8 @@ The shared SDK replacements (`os.cpp`, `dvd.cpp`, `nand.cpp`, ...) still name th
 
 ## Booting (`party/src/boot.cpp`)
 
-1. **Load and check.** The game's `main.dol` must be its description's build (SHA-256), and `sys/boot.bin` its disc's ID; the image is copied into MEM1.
-2. **Boot information.** Low memory gets what the boot program, IOS and the apploader leave on a retail console: the disc header, MEM1 and MEM2 sizes and arenas, the IPC buffer, the clocks, the console type, and NTSC video (the games are USA discs).
+1. **Load and check.** The game's `main.dol` must be the build the program was lifted from (SHA-256; above, "Builds"), and `sys/boot.bin` its disc's ID and revision; the image is copied into MEM1.
+2. **Boot information.** Low memory gets what the boot program, IOS and the apploader leave on a retail console: the disc header, MEM1 and MEM2 sizes and arenas, the IPC buffer, the clocks, the console type, and NTSC video (EuRGB60 for a European disc).
 3. **`__start`, natively**, from the description's `BootAddresses`, in the same order:
    - set `r1`, `r2` and `r13`;
    - write the outermost frame (back chain and LR of −1);
@@ -142,6 +155,7 @@ Replacements take arguments in `r3`–`r10` and return in `r3` (with `r4` for 64
 - **NAND** (`nand.cpp`, v0.11.0): the Wii's flash file system as a folder, `<user folder>/nand/...`. The user folder is the game's data folder, `qilin/<exe>` in the platform's per-user application data (Windows: `%LOCALAPPDATA%\qilin\wiiplay`; until v0.18.0 SDL's `%APPDATA%\Qilin\WiiSports-WiiPlay-QilinComp`, shared by the three games: each copies it at its first run, and it is removed once all three have), or `PARTY_SAVE_DIR`.
   - **Paths:** absolute or relative to the current directory (the game's home, `/title/00010000/<game ID in hex>/data`, to start with).
   - **Coverage:** create, delete, open, read, write, seek, length, move, type, change directory, the free-space check, and the asynchronous forms, whose callbacks run as interrupts. Errors are NAND's codes.
+  - **Time to write:** a synchronous write is done at once, then its thread sleeps as long as the console's flash would take (a millisecond and 2 MB a second, `io_wait` in `threads.cpp`), so the game's other threads run meanwhile. Wii Party's save thread sets a busy flag, writes and clears it, while the main thread waits a retrace at a time to see it set and then cleared; a save finished within one retrace left the main thread waiting for good (every first save under `PARTY_REPLAY`, and possibly in real time on a fast disk).
   - **Safe writes:** the "safe" open writes to a copy in `/tmp`; the close flushes it to the disk and renames it over the save, so a write cut short leaves the old save. Leftover copies are removed at start.
 - **Console settings** (`sc.cpp`): 16:9, English, stereo, from the settings file's `[console]`.
 - **WPAD** (`wpad.cpp`): the Wii Remotes the game sees, their buttons, motion and pointer from the player's controllers (`## Input`). Connecting runs the game's connect and extension callbacks as interrupts, and the sampling callback runs at the remote's 200 Hz. Rumble reaches the pad.
@@ -162,7 +176,7 @@ Replacements take arguments in `r3`–`r10` and return in `r3` (with `r4` for 64
 
 Two threads share the work. The game's thread records what the command stream asks for; the main thread owns Vulkan and draws it.
 - **Recording** (`recorder.cpp`): each primitive's vertices are decoded by the current vertex format into one canonical vertex (position, normal, binormal and tangent, two colours, eight texture coordinates, matrix indices, and bits saying which are present). Quads, strips and fans become index lists. The XF, BP and TEV state the shaders read is mirrored in a `gx::State` (std430). A new one is snapshotted only when a register it depends on changes. Viewport and scissor follow the hardware's rules as Dolphin documents them.
-- **Textures** (`texture.cpp`): TMEM is modelled for palettes and preloads. Every format (I4, I8, IA4, IA8, RGB565, RGB5A3, RGBA8, C4, C8, C14X2, CMPR) is decoded on the CPU, with mip levels, into a cache keyed by address, format, size, levels and palette, and checked by a hash of the data. A texture that an EFB copy wrote is used straight from the GPU while guest memory still holds what the copy left there. Entries unused for 600 frames go.
+- **Textures** (`texture.cpp`): TMEM is modelled for palettes and preloads. Every format (I4, I8, IA4, IA8, RGB565, RGB5A3, RGBA8, C4, C8, C14X2, CMPR) is decoded on the CPU, with mip levels, into a cache keyed by address, format, size, levels and palette, and checked by a hash of the data. A texture that an EFB copy wrote is used straight from the GPU while guest memory still holds what the copy left there. Entries unused for 600 frames go, except an EFB copy's: it can't be decoded from memory again, so (as in Dolphin) it goes only once its memory no longer holds what the copy left there (Wii Sports, for one, makes its players' Mii faces as it starts and shows them long after).
   - Checking for changes hashes a texture's data (four independent lanes, about 11 GB/s on a desktop core). It does so once between invalidations of the GPU's texture cache (BP `0x66`) and frame ends, however many draws use the texture. On the Wii, the GPU keeps what it fetched until the game invalidates, so until then the data it would use is the data hashed.
 - **Frames:** a copy to the XFB ends a frame. The main thread takes it, at most two frames behind (otherwise the game waits).
 - **Drawing** (`renderer.cpp`): the EFB is RGBA8 plus a 32-bit depth buffer at a whole-number scale of 640×528 (`PARTY_SCALE`). Draws use dynamic rendering. Pipelines are keyed by blending and primitive type; cull mode and depth test are dynamic state. GX's reversed depth range goes into the viewport's min and max depth.
@@ -206,6 +220,7 @@ Two threads share the work. The game's thread records what the command stream as
 - **Testing without a screen:**
   - `--offscreen` draws with no window, for example on llvmpipe.
   - `PARTY_DUMP=dir` writes every 60th frame shown as a PPM at 1280×720 and logs the time of each; `PARTY_DUMP_EVERY=n` changes the 60.
+  - `PARTY_GPU_SLOTS=2` has the renderer keep two frames in flight on the GPU instead of three (renderer.cpp), to compare the two.
   - Pictures between frames (`frame_rate`, `enhancements.md`): `PARTY_PRESENT_HZ=120` stands in for a display's refresh where there is none (`--offscreen`), `PARTY_DUMP_BURST=n` also dumps the two frames held at phases 1/n to n/n with each dumped picture, and `PARTY_INTERP_LOG=file` writes what the pairing finds every 600 frames (and the log what the pictures cost).
   - `PARTY_INPUT="Y@16,Start@20.5"` presses pad buttons at those seconds of game time, for a fifth of a second each; `B@12+1.5` holds one for a second and a half. A Wii Remote control by its name in the settings file (`swing_up@14+0.4`, `thrust@20`, `sideways@3`) is held the same way, as if its binding were: a stroke draws back while held and strikes when let go. Game time is the frames the game has handed VI, over 60: the game waits for the GPU, so on a slow one this keeps a script in step with the screen where the clock would drift.
   - `PARTY_POINTER="x,y"` holds the pointer at a point (−1 to 1, y up); `"x,y;x,y@40;x,y@52"` moves it at those times.
@@ -217,7 +232,7 @@ Two threads share the work. The game's thread records what the command stream as
     - The scripted input (`PARTY_INPUT`, `PARTY_POINTER`, at seconds of game time as above) is sampled at each retrace on the guest's thread: the same point of the game every run.
     - `PARTY_PICTURE_HASHES=<file>` (`--offscreen`; the family's `MKDD_PICTURE_HASHES`) reads back every frame's own picture and hashes it, and hashes the sound of each retrace, into the file by retrace number (`1`: into the log). The lines come from two threads: compare the file sorted.
     - `PARTY_REPLAY_RETRACES=n` ends the run at retrace n, once every frame drawn before is hashed.
-    - `tools/check/replay_check.py run` plays the scenes in `replay_scenes.json` (the menus, Derby Dash, Flap Hurdles) from a copy of a save, with `--times 2` twice each, and `compare` checks two runs or two builds' hashes and names the retrace where they part. Derby Dash's 25,000 retraces take about 8 minutes here (a GTX 1080 Ti, the picture read back every frame).
+    - `tools/check/replay_check.py run` plays the scenes in `replay_scenes.json` (the menus, Derby Dash, Flap Hurdles) from a copy of a save (without `--save`, one made by the game's first start, its "New save data has been created" OK pressed), with `--times 2` twice each, and `compare` checks two runs or two builds' hashes and names the retrace where they part. Derby Dash's 25,000 retraces take about 8 minutes here (a GTX 1080 Ti, the picture read back every frame).
     - `tools/check/minigame_sweep.py` plays Free Play's minigames one by one under `PARTY_REPLAY` (`minigame_sweep.json`: each tile's place in the lists, its module, and the minigames that first ask the player to point at their Mii) and checks each runs to its results: the module linked, then unlinked with the instructions' module (`inst`) linked again. `--jobs` runs several at once, `--only mg422,mg433` some.
   - `PARTY_FULL_VERTICES=1` stores every vertex in the full 132-byte layout instead of the compact one where it fits (v0.16.0; 76 bytes and up to four texture coordinates since the recording work of v0.22.0).
   - Draws of triangle lists and strips, lines, line strips and points have `Draw::direct` set (1 list, 2 strip) and no indices: `first_index` and `index_count` are then the first vertex and the count, and the renderer sets the topology (dynamic, within the pipeline's class) and calls vkCmdDraw.
@@ -249,9 +264,9 @@ The strokes (`motion.cpp`) are drawn as a hand moves the remote, and the acceler
 One copy of the game runs on a data folder at a time: it takes `<exe>.lock` there at start (an unshared handle on Windows, `flock` elsewhere), and a second copy says so and closes (exit code 3); the game's reset lets go of it for the copy it starts. Side-by-side runs give each its own folder (`PARTY_SAVE_DIR`).
 
 `<exe>.ini` sits in the game's data folder, next to the saves. The first run writes it with every key and comments; the settings menu (`menu.cpp`) changes it and saves it back through a temporary file. Its layout follows the other Qilin recomps (BeatTheBeat's `beatthebeat.ini`):
-- `[display]`: `preset` (original, low-end, desktop: sets `internal_scale`, `anisotropy`, `msaa`, `vsync` and `true_color`; keys after it override it), `fullscreen`, `monitor`, `aspect` (console, auto or width:height from 4:3 to 4:1: a picture wider than the console's, `enhancements.md`) and `hud` (edges, middle, stretched), `scaling` (integer, fit, stretch), `smooth`, `look` (plain, crt), `scanlines` and `mask` (0-100), `internal_scale` (1-8; `PARTY_SCALE` overrides it), `anisotropy` (1, 2, 4, 8, 16), `msaa` (off, 2, 4 or 8 samples a pixel, at most what the GPU has; off by default and in the original and low-end presets, 4 in desktop: polygons' edges smoothed, and alpha-tested cut-outs' with the test made for each sample; the games' EFB copies read the samples resolved; multisampled draws interpolate their colours and texture coordinates at the centroid, `renderer.cpp`'s `with_centroid`, so a texture seam shows no dots of the wrong colour), `true_color` (on: every pixel keeps its 24 bits, as Dolphin's "Force 24-Bit Color"; off: the console's 18-bit colour with its dither wherever the game draws with alpha, and its copies narrowed as the console narrows them), `vsync`, `gpu`.
+- `[display]`: `fullscreen`, `monitor`, `aspect` (console, auto or width:height from 4:3 to 4:1: a picture wider than the console's, `enhancements.md`) and `hud` (edges, middle, stretched), `scaling` (integer, fit, stretch), `smooth`, `look` (plain, crt), `scanlines` and `mask` (0-100), `internal_scale` (1-8; `PARTY_SCALE` overrides it), `anisotropy` (1, 2, 4, 8, 16), `msaa` (off, 2, 4 or 8 samples a pixel, at most what the GPU has; off by default: polygons' edges smoothed, and alpha-tested cut-outs' with the test made for each sample; the games' EFB copies read the samples resolved; multisampled draws interpolate their colours and texture coordinates at the centroid, `renderer.cpp`'s `with_centroid`, so a texture seam shows no dots of the wrong colour), `true_color` (on: every pixel keeps its 24 bits, as Dolphin's "Force 24-Bit Color"; off: the console's 18-bit colour with its dither wherever the game draws with alpha, and its copies narrowed as the console narrows them), `vsync`, `gpu`.
 - `[controls]`: `sound_device` (a playback device by its name, from the next start; empty, one that isn't connected or one that won't open: the system's default, which SDL follows when the system's changes), `sound_latency` (the sound queued ahead of the device, 10 to 200 ms, from the next start; 40, the default; raised to what the device can be kept fed with), `rumble`, `second_player` (off, second controller, first controller), and each of the remote's buttons, in the player's terms (`up down left right one two a plus minus home`), with a comma-separated list of inputs:
-  - `pad:<Xbox name>` (Up Down Left Right A B X Y Start Back Guide LB RB LT RT L3 R3);
+  - `pad:<Xbox name>` (Up Down Left Right A B X Y Start Back Guide LB RB LT RT L3 R3). A B X Y are the buttons printed with those letters wherever SDL reports all four (a Switch Pro Controller or Joy-Cons: B at the bottom, A on the right, Y on the left, X at the top; a GameCube-style pad), and otherwise by an Xbox pad's places (bottom A, right B, left X, top Y: a PlayStation pad's cross, circle, square, triangle) (`pad.hpp`'s `face_buttons`);
   - `key:<SDL key name>` (not Escape, F1, F3, F9 or F11, which are the program's);
   - `mouse`, its left button.
 
@@ -262,7 +277,7 @@ v0.17.0's `settings.ini` (`[video] scale` and `[controls]`) is read once, writte
 
 The main thread turns the pad, the keys and the mouse into the remote's buttons after each poll; WPAD turns those into its own bits. Mistakes stop the program at start-up, naming the line or the key, rather than leaving a button dead without saying why: an unknown name, section, button, key, preset or look; a number out of range; a control set twice; a reserved key.
 
-`party_settings_test` checks that every setting reads back as written, that edits and presets are read, that the old file carries over, and that mistakes are reported.
+`party_settings_test` checks that every setting reads back as written, that edits and legacy settings files are read, that the old file carries over, and that mistakes are reported.
 
 ## The settings menu and the window's picture (`menu.cpp`, `host/src/display.cpp`, v0.18.0)
 
@@ -275,12 +290,12 @@ The main thread turns the pad, the keys and the mouse into the remote's buttons 
 
 - **Retraces** come from the host clock, one at a time (`poll_retrace`). The period is 60 Hz until the main loop matches it to the display (`set_retrace_rate`, checked every second): the display's refresh, or a whole fraction of it (up to an eighth), when that is within half a percent of 59.94 or 60 Hz (`host/pacing.hpp`, the same test fullscreen picks an even mode by); otherwise, and without vsync, a free 60 Hz. (Before, only fractions up to a quarter counted, so a 300, 360 or 480 Hz mode that fullscreen took as even ran free, with uneven frames.) More than a frame late, the schedule restarts from now rather than posting the missed retraces in a burst.
 - **Idle waits** (`idle_sleep`) to a timer's deadline sleep on the condition variable until 1.5 ms (Windows, with `timeBeginPeriod(1)`) or 0.25 ms (elsewhere) before it, then yield until it; a wake (`wake_idle`) ends either part. A wait that is only an upper bound (the millisecond cap in `poll_loop`) just sleeps.
-- **Priorities** (`priority.cpp`): game threads, the GPU command thread and the main loop high; shader compilers and the cache saver background.
+- **Priorities** (`priority.cpp`): game threads, the GPU command thread and the main loop high; shader compilers and the cache saver background. On Windows the process itself runs at above-normal priority (`tune_process`; `PARTY_PRIORITY=normal` leaves it normal), so another program's busy threads (a build) don't hold the game's back: in a normal process our high threads are only one level above theirs, which Windows' temporary boosts (input, I/O completion, the foreground) catch up with; now they are three above, and the background ones one. From Mario Kart: Double Dash!! QilinRecomp.
 - **Presenting**: with vsync and `VK_KHR_present_wait`, a frame waits for the previous one to reach the screen before acquiring an image (bounded at 50 ms), keeping one frame queued at most. `QILIN_NO_PRESENT_WAIT=1` disables it. Where the driver has `VK_EXT_swapchain_maintenance1`, each present carries a fence, and a swapchain image's semaphore is signalled again, or destroyed with an old swapchain, only once its last present's fence has come; `QILIN_NO_PRESENT_FENCES=1` leaves that off.
 - **Vblank steering** (`main.cpp`, `steer_to_vblank`; Windows): with the retraces locked to the display, the time from each present to the next vblank (DwmGetCompositionTimingInfo) is held at max(3 ms, 1 ms + 4σ) by a PI loop on the retrace clock's speed (`set_retrace_speed`, ±0.2%; Kp 1/s, Ki 0.25/s²), as in Beat the Beat.
 - **Sound** (`host/src/audio.cpp`): the sound waits in a queue of our own (`AudioQueue`), which SDL's device thread empties as it plays (the stream's callback asks for what it needs, so nothing waits inside SDL and the queue's length is exact). It is steered to its target with SDL's frequency ratio (±0.5%, `audio_rate_ratio`): 40 ms, or twice the device's piece and 10 ms where the device takes more than 15 ms at a time. Past twice the target the oldest sound is dropped down to the target, and a queue run dry plays nothing until the target's worth is back; the device is still given all it asks for, the missing part as silence, and each such edge (and a trim) is ramped over 2 ms (`AudioTransitions`), so neither clicks. A device that won't start, or that SDL fails on, is retried every second while the game plays on silently; one chosen by name that stops asking for sound for a second (unplugged) is given up for the system's default. Before (to 2026-11-21) the queue was SDL's, dropped only over 200 ms and "dry" only when SDL reported exactly nothing queued: after either side stopped for a moment (the sound device under load) the queue stayed that much longer, 110-200 ms, heard as sound lagging the picture, and at 0.5% it took minutes to play off. The log's sound line has the target, the times it ran dry, and how much was dropped. `PARTY_AUDIO=1` gives a headless run its sound (with `SDL_AUDIO_DRIVER=dummy` in tests); `qilin_frame_times_test` checks the queue's rules.
 - **Where the time goes**: the renderer writes GPU timestamps at the start and end of each frame's command buffer (`RecorderStats::gpu_ns`); `Display::take_present_stats()` is the time spent waiting to present. `report_timing` in main.cpp puts them, the recording and drawing times and the sound queue under F3's graph each second and in the log each 5 s.
-- **Logs and crashes** (`runtime/include/qilin/rt/report.hpp`): rt::log and rt::fatal also write to `<exe>.log` in the user folder (`<exe>.old.log` the run before). The crash handler (signals; Windows' unhandled-exception filter; std::terminate) reports with the registers and back chain of the guest thread it happened on (`set_thread_cpu`, set by start_game and each guest thread's host thread). A watchdog thread in main.cpp logs a game that draws nothing for 10 s unpaused, or a main loop stopped for 5 s.
+- **Logs and crashes** (`runtime/include/qilin/rt/report.hpp`): rt::log and rt::fatal also write to `<exe>.log` in the user folder (`<exe>.old.log` the run before), which starts with the build, `<the game> QilinRecomp <version> (<OS> <arch>)` (`set_build`), named again in a fatal error's or a crash's report. The crash handler (signals; Windows' unhandled-exception filter; std::terminate) reports with the registers and back chain of the guest thread it happened on (`set_thread_cpu`, set by start_game and each guest thread's host thread). A watchdog thread in main.cpp logs a game that draws nothing for 10 s unpaused, or a main loop stopped for 5 s.
 - **Dynamic blend state** (`Gpu::dynamic_blend`, `dynamic_logic`): with VK_EXT_extended_dynamic_state3 the renderer keys pipelines on `base_key` (topology, depth output, vertex layout; the logic op only where it's static) and sets blending per draw (`set_dynamic_blend`, again after each copy, whose pipelines don't have it dynamic); the full keys are still what `pipelines.keys` remembers.
 - **Measuring**: `Display::frame_times()` keeps the intervals between new frames presented (`host/include/qilin/host/frame_times.hpp`, 1200 frames); F3 or `performance_overlay` shows them, and the log has them and the retraces' lateness every 5 s.
 

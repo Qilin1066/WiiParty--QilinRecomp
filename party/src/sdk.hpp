@@ -3,7 +3,9 @@
 // The replacements are written by the SDK's names, as in the family's Wii
 // project they came from; Wii Party's addresses come from sdk_symbols.inc
 // (tools/analysis/sdk_symbols.py writes it, by matching Wii Sports Resort's
-// SDK code against Wii Party's).
+// SDK code against Wii Party's). A lifted program takes them from where the
+// lift found each by its shape (qilin/rt/lifted_build.hpp: for the supported
+// build, the same as the table's; for any other build, its own).
 //
 // Header-only: every file that replaces SDK functions includes it.
 #pragma once
@@ -15,6 +17,7 @@
 #include <vector>
 
 #include "game.hpp"
+#include "qilin/rt/lifted_build.hpp"
 #include "qilin/rt/system.hpp"
 
 namespace party {
@@ -35,9 +38,11 @@ inline uint32_t (*g_lookup)(std::string_view name) = nullptr;
 inline void set_symbol_lookup(uint32_t (*lookup)(std::string_view name)) { sdk_detail::g_lookup = lookup; }
 
 // The address of an SDK function or variable in the game; 0 if the game has
-// none, or it isn't known yet.
+// none, or it isn't known yet: where the lift found it by its shape
+// (lifted_build.hpp), else the table's.
 inline uint32_t sdk_address(std::string_view name) {
     if (sdk_detail::g_lookup) return sdk_detail::g_lookup(name);
+    if (const qilin::lifted::Build* b = qilin::lifted::build()) return b->symbol(name);
     for (const auto& s : sdk_detail::kSymbols)
         if (name == s.name) return s.address;
     return 0;
@@ -46,7 +51,7 @@ inline uint32_t sdk_address(std::string_view name) {
 inline uint32_t sdk_required(std::string_view name) {
     const uint32_t a = sdk_address(name);
     if (!a)
-        qilin::rt::fatal(nullptr, "%.*s's address in %s isn't known (party/src/sdk_symbols.inc)", int(name.size()), name.data(),
+        qilin::rt::fatal(nullptr, "%.*s's address in %s isn't known (party/src/sdk_symbols.inc, or the lift's build_record.cpp)", int(name.size()), name.data(),
                          game().title);
     return a;
 }

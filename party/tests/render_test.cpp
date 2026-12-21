@@ -224,37 +224,8 @@ struct Target {
         return x ? read(x) : std::vector<uint8_t>{};
     }
     std::vector<uint8_t> read(const host::Image* x) {
-        vkDeviceWaitIdle(gpu.device);
         if (!x) rt::fatal(nullptr, "render_test: no XFB image");
-        const VkImage image = x->image;
-        const uint32_t w = x->width, h = x->height;
-        host::Buffer buf = host::Buffer::host_visible(gpu, VkDeviceSize(w) * h * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT);
-        VkCommandPoolCreateInfo pci{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
-        pci.queueFamilyIndex = gpu.family;
-        VkCommandPool pool;
-        vkCreateCommandPool(gpu.device, &pci, nullptr, &pool);
-        VkCommandBufferAllocateInfo cai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
-        cai.commandPool = pool;
-        cai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-        cai.commandBufferCount = 1;
-        VkCommandBuffer cmdbuf;
-        vkAllocateCommandBuffers(gpu.device, &cai, &cmdbuf);
-        VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
-        vkBeginCommandBuffer(cmdbuf, &bi);
-        VkBufferImageCopy r{};
-        r.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-        r.imageExtent = {w, h, 1};
-        vkCmdCopyImageToBuffer(cmdbuf, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, buf.buffer, 1, &r);
-        vkEndCommandBuffer(cmdbuf);
-        VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
-        si.commandBufferCount = 1;
-        si.pCommandBuffers = &cmdbuf;
-        vkQueueSubmit(gpu.queue, 1, &si, VK_NULL_HANDLE);
-        vkQueueWaitIdle(gpu.queue);
-        std::vector<uint8_t> px(static_cast<const uint8_t*>(buf.mapped), static_cast<const uint8_t*>(buf.mapped) + size_t(w) * h * 4);
-        vkDestroyCommandPool(gpu.device, pool, nullptr);
-        buf.destroy(gpu);
-        return px;
+        return host::read_image(gpu, *x, party::kXfbLayout);
     }
 };
 
@@ -593,17 +564,19 @@ void many_textures(Target& t, Gx& g) {
 }
 
 // A texture's LOD bias, the game's (in 1/32) and the player's (set_lod_bias, as Billy Hatcher's):
-// drawn one texel a pixel, a bias of +1 takes the second level (black here; the first is white).
+// drawn one texel a pixel, a bias of +1 takes the second level (black here; the first is white),
+// not the third (grey): the game's bias counted once, though both the sampler and the shader could give it.
 void lod_bias(Target& t, Gx& g) {
     constexpr uint32_t kMip = 0x00380000u;
     uint8_t* levels = rt::guest_ptr(0x80000000u | kMip);
     std::memset(levels, 0xFF, 256), std::memset(levels + 256, 0x00, 64);  // I8 16x16, then 8x8
+    std::memset(levels + 320, 0x80, 32);                                  // and 4x4 (one 8x4 tile)
     int got[3] = {};
     for (int pass = 0; pass < 3; ++pass) {  // no bias, the game's, the player's
         t.renderer.set_lod_bias(pass == 2 ? 1.0f : 0.0f);
         g.texture(kMip, 16, 16, 1);
         g.BP(0x80, 1u | (1u << 2) | (1u << 5) | (pass == 1 ? 32u << 9 : 0u));  // repeat; the nearest level, nearest texel
-        g.BP(0x84, 16u << 8);                                                // levels 0 to 1
+        g.BP(0x84, 32u << 8);                                                // levels 0 to 2
         g.color_from(8, 5);                                                  // the texture's colour
         quad(g, 0, 0, 16, 16, -0.5f, 255, 255, 255, true);
         // (Off the quad's diagonals: multisampled, the pixels along the edge its two triangles share
@@ -613,7 +586,7 @@ void lod_bias(Target& t, Gx& g) {
     }
     t.renderer.set_lod_bias(0.0f);
     g.no_texture();
-    check(got[0] == 255 && got[1] == 0 && got[2] == 0, "a LOD bias of +1, the game's or the player's, samples the next mip level: " +
+    check(got[0] == 255 && got[1] == 0 && got[2] == 0, "a LOD bias of +1, the game's or the player's, samples the next mip level (once): " +
                                                        std::to_string(got[0]) + " without, " + std::to_string(got[1]) + " the game's, " +
                                                        std::to_string(got[2]) + " the player's");
 }
@@ -921,7 +894,9 @@ int pack_test() {
     check(!gx::parse_pack_name("c4b1ffd06c9b3d39_I8_32x16.jpg", parsed) && !gx::parse_pack_name("c4b1ffd06c9b3d3_I8_32x16.png", parsed) &&
               !gx::parse_pack_name("c4b1ffd06c9b3d39_I9_32x16.png", parsed) && !gx::parse_pack_name("c4b1ffd06c9b3d39_I8_32y16.png", parsed) &&
               !gx::parse_pack_name("c4b1ffd06c9b3d39_C8_32x16.png", parsed) && !gx::parse_pack_name("c4b1ffd06c9b3d39_I8_32x16_0000000000000000.png", parsed) &&
-              !gx::parse_pack_name("c4b1ffd06c9b3d39_I8_32x16x.png", parsed) && !gx::parse_pack_name("notes.txt", parsed),
+              !gx::parse_pack_name("c4b1ffd06c9b3d39_I8_4294967297x16.png", parsed) &&
+              !gx::parse_pack_name("c4b1ffd06c9b3d39_I8_32x4294967297.png", parsed) &&
+              !gx::parse_pack_name("c4b1ffd06c9b3d39_I8_+32x16.png", parsed) && !gx::parse_pack_name("c4b1ffd06c9b3d39_I8_32x16x.png", parsed) && !gx::parse_pack_name("notes.txt", parsed),
           "packs: other names aren't a texture's");
 
     // PNG files.

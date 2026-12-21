@@ -112,14 +112,19 @@ int main(int argc, char** argv) {
     const uint32_t first = cpu.r[3];
     cpu.r[3] = fi, cpu.r[4] = 0x666; party::DVDCancelAsync(cpu);
     const uint32_t second = cpu.r[3];
+    party::DVDGetDriveStatus(cpu);
+    const uint32_t drive_stopping = cpu.r[3];
     cpu.r[3] = fi; party::DVDCancel(cpu);
-    if (first != 1 || second != 0 || cpu.r[3] != 0xFFFFFFFFu || qilin::rt::peek32(fi + 0x0C) != 1 || !party::called.empty()) {
-        std::fprintf(stderr, "FAIL DVDCancelAsync of the read in flight: TRUE, busy and nothing told until the interrupt, a second cancel refused\n");
+    if (first != 1 || second != 0 || cpu.r[3] != 0xFFFFFFFFu || qilin::rt::peek32(fi + 0x0C) != 1 || !party::called.empty() ||
+        drive_stopping != 1) {
+        std::fprintf(stderr, "FAIL DVDCancelAsync of the read in flight: TRUE, busy (block and drive) and nothing told until the interrupt, a second cancel refused\n");
         ++failures;
     }
     for (size_t i = 0; i < party::posted.size(); ++i) party::posted[i](cpu);
     party::posted.clear();
-    if (party::called != std::vector<std::pair<uint32_t, int32_t>>{{0x444, -3}, {0x555, 0}} || qilin::rt::peek32(fi + 0x0C) != 10) {
+    party::DVDGetDriveStatus(cpu);
+    if (party::called != std::vector<std::pair<uint32_t, int32_t>>{{0x444, -3}, {0x555, 0}} || qilin::rt::peek32(fi + 0x0C) != 10 ||
+        cpu.r[3] != 0) {
         std::fprintf(stderr, "FAIL the cancelled read's interrupt: not canceled, then -3 and 0\n");
         ++failures;
     }
@@ -148,11 +153,12 @@ int main(int argc, char** argv) {
 
     // A read rounded up to the drive's 32 bytes past a file's end gets what follows it on the
     // disc: the gap after a.dat's five bytes (zeros), then b.dat, 4-byte aligned after it.
-    data = Bytes(3*12 + 12); data[0] = 1; put(data,8,3);
+    data = Bytes(4*12 + 24); data[0] = 1; put(data,8,4);
     put(data,16,0x10); put(data,20,5);                  // a.dat at 0x40, 5 bytes
     put(data,24,6); put(data,28,0x12); put(data,32,8);  // b.dat at 0x48, 8 bytes
-    std::memcpy(data.data()+36, "a.dat\0b.dat", 11);
-    check(data,true,"two packed files");
+    put(data,36,12); put(data,40,0x12);   // an empty entry sharing b.dat's offset
+    std::memcpy(data.data()+48, "a.dat\0b.dat\0empty.dat", 22);
+    check(data,true,"two packed files and an empty alias");
     { std::ofstream file(folder/"files"/"a.dat",std::ios::binary); file.write("AAAAA",5); }
     { std::ofstream file(folder/"files"/"b.dat",std::ios::binary); file.write("BBBBBBBB",8); }
     qilin::rt::poke32(fi + 0x30, 0x10);
@@ -164,5 +170,101 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "FAIL a read past a file's end: not the next file's bytes\n");
         ++failures;
     }
+    fs::rename(folder / "files", folder / "root");
+    check(data, true, "assets under root");
+    if (party::read_file(cpu, 0x12, buffer, 8, 0) != 8 ||
+        std::memcmp(qilin::rt::guest_ptr(buffer), "BBBBBBBB", 8) != 0) {
+        std::fprintf(stderr, "FAIL reading disc data under root/\n");
+        ++failures;
+    }
+    fs::rename(folder / "root", folder / "files");
+    check(data, true, "assets under files again");
+    // The requested range is wholly in the padding after a.dat. Its bytes
+    // come from b.dat even when the nominal file is not present.
+    fs::remove(folder / "files" / "a.dat");
+    bool tail_ok = false;
+    try {
+        tail_ok = party::read_file(cpu, 0x10, buffer, 8, 8) == 8 &&
+                  std::memcmp(qilin::rt::guest_ptr(buffer), "BBBBBBBB", 8) == 0;
+    } catch (const std::runtime_error&) {}
+    if (!tail_ok) {
+        std::fprintf(stderr, "FAIL a padding-only read still needed the nominal file\n");
+        ++failures;
+    }
+    { std::ofstream file(folder / "files" / "a.dat", std::ios::binary); file.write("AAAAA", 5); }
+
+    cpu.r[3] = 1, cpu.r[4] = fi;
+    party::DVDFastOpen(cpu);
+    if (cpu.r[3] != 1 || qilin::rt::peek32(fi + 0x20) != 0) {
+        std::fprintf(stderr, "FAIL a newly opened file retained the last transfer count\n");
+        ++failures;
+    }
+    qilin::rt::poke32(fi + 0x20, 32);
+    cpu.r[3] = fi, cpu.r[4] = buffer, cpu.r[5] = 4, cpu.r[6] = 0, cpu.r[7] = 0, cpu.r[8] = 2;
+    party::DVDReadAsyncPrio(cpu);
+    party::DVDGetDriveStatus(cpu);
+    if (cpu.r[3] != 1 || qilin::rt::peek32(fi + 0x20) != 0) {
+        std::fprintf(stderr, "FAIL an async read awaiting its interrupt reported stale status or count\n");
+        ++failures;
+    }
+    for (auto& work : party::posted) work(cpu);
+    party::posted.clear();
+    party::DVDGetDriveStatus(cpu);
+    if (cpu.r[3] != 0 || qilin::rt::peek32(fi + 0x20) != 4) {
+        std::fprintf(stderr, "FAIL an async read's interrupt did not publish the final status and count\n");
+        ++failures;
+    }
+
+    // A file shorter than the disc says (an extraction cut short) stops at once, not after the
+    // 6.3 s of tries meant for a drive that stopped answering.
+    {
+        { std::ofstream file(folder/"files"/"b.dat", std::ios::binary | std::ios::trunc); file.write("BBB", 3); }
+        const auto start = std::chrono::steady_clock::now();
+        bool failed = false;
+        try { (void)party::read_file(cpu, 0x12, buffer, 8, 0); } catch (const std::runtime_error&) { failed = true; }
+        if (!failed || std::chrono::steady_clock::now() - start > std::chrono::seconds(2)) {
+            std::fprintf(stderr, "FAIL a disc file cut short was not refused at once\n");
+            ++failures;
+        }
+        { std::ofstream file(folder/"files"/"b.dat", std::ios::binary | std::ios::trunc); file.write("BBBBBBBB", 8); }
+    }
+    // A missing-file report can be temporarily unwritable. A later read
+    // retries logging, and the first successful append marks it as reported.
+    fs::remove(folder/"files"/"b.dat");
+    const fs::path log = folder/"missing-files.log";
+    fs::create_directory(log);
+#if defined(_WIN32)
+    if (_putenv_s("PARTY_DEV_MISSING_FILES", log.string().c_str()) != 0) return 2;
+#else
+    if (setenv("PARTY_DEV_MISSING_FILES", log.c_str(), 1) != 0) return 2;
+#endif
+    const auto missing_read = [&] { return party::read_file(cpu, 0x12, buffer, 8, 0); };
+    const bool blocked_read = missing_read() == 8;
+    fs::remove(log);
+    const bool retry_read = missing_read() == 8;
+    const bool duplicate_read = missing_read() == 8;
+    std::ifstream report(log);
+    std::string line, extra;
+    if (!blocked_read || !retry_read || !duplicate_read || !std::getline(report, line) || line != "b.dat" || std::getline(report, extra)) {
+        std::fprintf(stderr, "FAIL missing-file report did not retry or was duplicated\n");
+        ++failures;
+    }
+    const fs::path original_folder = folder;
+#if defined(_WIN32)
+    folder /= "invalid|folder";
+#else
+    folder /= std::string(5000, 'x');
+#endif
+    std::error_code status_error;
+    (void)fs::status(folder/"files"/"b.dat", status_error);
+    if (status_error) {
+        bool failed = false;
+        try { (void)missing_read(); } catch (const std::runtime_error&) { failed = true; }
+        if (!failed) {
+            std::fprintf(stderr, "FAIL a filesystem error was treated as a missing disc file\n");
+            ++failures;
+        }
+    }
+    folder = original_folder;
     return failures ? 1 : 0;
 }

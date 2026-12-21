@@ -4,7 +4,31 @@ A static recompilation of **Wii Party** (Nintendo / NDcube, 2010), disc `SUPE01`
 
 It is one of the QilinRecomp Wii projects and started from the runtime of the family's Wii Sports / Wii Play / Wii Sports Resort project, which it shares: the recompiler, the Revolution SDK's natives (OS, DVD, NAND, VI, WPAD, AX/DSP sound), the GX renderer, input, Miis, settings and the menu.
 
-> **No game data is included, and none ever will be.** You need your own copy of Wii Party: the USA release, extracted from your disc by your own Dolphin. The tools read `main.dol` and the disc's files from a path you give them; nothing here decrypts a disc.
+> **No game data is included, and none ever will be.** You need your own copy of Wii Party: the USA release, as a disc image (`.rvz`, `.wia`, `.wbfs`, `.iso`, `.gcz`, `.ciso`) or extracted from your disc. The tools read `main.dol` and the disc's files from a path you give them; nothing here decrypts a disc.
+
+## Your disc
+
+WIA and RVZ images support bzip2 compression.
+
+Point the launcher at the extracted folder with `sys/` and either `files/` or `root/`, or its enclosing folder if the data is in `DATA/`.
+
+Another revision of a supported disc ID can use the existing build if its `main.dol` matches exactly. This verifies the executable. Other disc files in that revision may differ. For a different executable, the plan generator accepts the extracted release with `identify_libraries.py --alternate`. It records that executable's hash in the plan, which the lifter checks before using it.
+
+| Game | Release | Disc ID | Revision | `main.dol` SHA-256 | Standing |
+|---|---|---|---|---|---|
+| Wii Party | USA | `SUPE01` | 0 | `f8f46694f942ded88fa6952ca5f93701100d304d63407978d4c700c1bdceab6c` (SHA-1 `93b41984897b3f1622dcf56a56d89b56a85bb47f`) | supported: played and checked here |
+| Wii Party | Europe, Japan, Korea (`SUPP01`, `SUPJ01`, `SUPK01`), or another revision | | any | | unchecked: not buildable yet, needs a library plan of its own (its `main.dol` and its REL modules); please report yours with its SHA-256 |
+
+No Wii Party build is described from a decompilation.
+
+The supported releases are the ones played and checked here. Another region or revision of the same game is not refused from its image's header: it is unpacked, and `qilin identify` then names it with its `main.dol`'s SHA-256 and says whether every SDK function the game needs was found in it by its shape. It can't be built until it has a library plan of its own (`data/SUPP01_00/plan.tsv` for a European revision 0, covering its REL modules too (they still use the supported build's plan)); with one it would be built **unchecked**: the game's description with that build's own addresses, and what is known only of the supported build (control and engine addresses found by hand) off until found. Please report such a disc, with the SHA-256 identify gives, in an issue. Once a plan for it is in `data/<ID>_<revision>/`, `qilin identify` accepts that disc (`"checked": false`), and the downloads lift it with it: their lift step takes the plan of `main.dol`'s own build from the kit's plans (`qilin lift --plans`), and `qilin lift` refuses the supported build's plan for any other build.
+
+- **Saves:** one folder whatever the disc's region, in the game's data folder (below, "Settings"): `nand/title/00010000/53555045`, for `SUPE`, `SUPP`, `SUPJ` and `SUPK` alike, so a save carries over between regions; the game is still told its own home. Whether another region's game accepts a USA save is still to confirm.
+- **Another region's console:** the console the game sees follows its disc's region: the product area (Japan 0, USA 1, Europe 2, Korea 7), and on a European disc a EuRGB60 console (`SCGetEuRgb60Mode` 1, `VIGetTvFormat` EuRGB60 and the low-memory video mode (`0x800000CC`) is 5, EuRGB60), so it runs at 60 Hz like the others. The languages offered are the game's description's (USA: English, French, Spanish); an unchecked disc of another region gets its region's (Europe: English, German, French, Spanish, Italian, Dutch; Japan: Japanese; Korea: Korean).
+- **File types:** a disc image (`.rvz`, `.wia`, `.wbfs`, `.iso`, `.gcz` or `.ciso`), or the folder you extracted the disc into with Dolphin (the one holding `sys` and `files`). Nothing to install, and nothing is uploaded.
+- **How they are read:** `.rvz` and `.wia` images keep the game's data unencrypted, and this download reads them itself; for the encrypted ones (`.wbfs`, `.iso`, `.gcz`, `.ciso`), which this project never decrypts, the launcher downloads Dolphin's disc tool once (Dolphin 2609 from dolphin-emu.org, checked against its SHA-256 and kept in `qilin/tools` in your data folder for every QilinRecomp game) and runs it in the background, Dolphin being free software under the [GPL, version 2 or later](https://github.com/dolphin-emu/dolphin/blob/master/COPYING) ([source](https://github.com/dolphin-emu/dolphin)) and no part of this download. On Linux, which has no Dolphin download to fetch, those four need an installed Dolphin (Flatpak or your distribution's package), or convert the image to `.rvz` once (Dolphin: right-click the game, Convert File).
+- **From your own console:** dump your disc with your Wii as in [Dolphin's guide to ripping games](https://dolphin-emu.org/docs/guides/ripping-games/) (Dolphin's Properties, Info tab, shows the disc's ID and revision).
+- **Checking a dump:** the launcher checks it when you choose it, and so can you, in the download folder: `kit\qilin.exe identify <image or folder> --json --build "Wii Party (USA)"` (`kit/qilin` on Linux and macOS). An image is checked by its disc header (ID and revision), the unpacked disc by `sys/main.dol`'s SHA-256 (above). The right disc says `This is Wii Party (USA), disc SUPE01 revision 0: the right disc.`; anything else says what it is and what is needed, for example a European disc's folder says `This is Wii Party (Europe and Australia), disc SUPP01 revision 0, main.dol SHA-256 … (SHA-1 …): a build this project has never checked (this project supports Wii Party (USA), disc SUPE01 revision 0).`, then whether its SDK was found and the library plan it needs
 
 ## Status
 
@@ -16,10 +40,10 @@ It is one of the QilinRecomp Wii projects and started from the runtime of the fa
 | `main.dol`: library plan (`data/SUPE01/plan.tsv`), SDK symbols | ✅ lifted whole (7,459 functions); 200 of the SDK functions the runtime replaces are found |
 | Relocatable modules (`files/rel/*.rel.lz`: the scenes, the menus, ~100 minigames) | ✅ all 115 lift (206,097 functions, no stubs), each at a place of its own; linked natively by OSLink ([docs/modules.md](docs/modules.md)) |
 | Boot to the title screen and menus | ✅ safety screen, title screen, the host's introduction, the main menu, Minigames → Free Play: players, Miis, CPU skill, minigame type, the 4 Player list, the instructions |
-| Minigames, party modes | ✅ Derby Dash (mg400) and Flap Hurdles (mg405, which rewinds processes to checkpoints: [coroutines.cpp](party/src/coroutines.cpp)) play through to their podiums; the other ~80 and the party modes not tried. A build has the modules `QILIN_PARTY_MODULES` names (all of them by default) and says which one the game wanted if it lacks it |
+| Minigames, party modes | ✅ Derby Dash (mg400) and Flap Hurdles (mg405, which rewinds processes to checkpoints: [coroutines.cpp](party/src/coroutines.cpp)) play through to their podiums; Free Play's other minigames run to their results in a scripted sweep (`tools/check/minigame_sweep.py`), apart from two Pair puzzles that wait for both players. Board Game Island plays its first minigame and the board's turns (the dice, Challenge Time) and Globe Trot starts its first minigame (scripted, 2026-12-18); the other party modes not tried. A build has the modules `QILIN_PARTY_MODULES` names (all of them by default) and says which one the game wanted if it lacks it |
 | Miis (the family's collection as the console's Mii database) | ✅ the starter Miis on the title screen, in Mii selection, as CPU players and as jockeys in Derby Dash; 🔧 a player's own Miis not tried |
 | Sound, input (pointer, motion, up to four players) | ✅ the pointer and buttons drive the menus (scripted, PARTY_POINTER/PARTY_INPUT); 🔧 sound plays (music-like in a PARTY_WAV capture, not listened to); motion in a minigame not checked |
-| Player downloads, launcher | ❌ still the base's; to adapt |
+| Player downloads, launcher | ✅ Windows, Linux and macOS downloads (the launcher builds the game on your computer from your own disc); 🔧 Android experimental |
 | CI | 🔧 the base's workflows, warnings as errors; the game-specific jobs to adapt |
 
 ## Features
@@ -30,7 +54,7 @@ What the runtime offers (from the family's Wii runtime; each still to be checked
 
 - **Ultrawide:** the game's own 16:9 and beyond it, 21:9, 32:9 or the screen's own, with the HUD at the edges, in the middle or stretched, and moved in from the screen's edges by up to a quarter each way if you like.
 - **Higher resolution:** the game drawn at 1x to 8x the Wii's native size, or at whatever fills the screen line for line.
-- **Anti-aliasing and upscaling:** multisample anti-aliasing (MSAA, 2x, 4x or 8x: polygons' and alpha-tested cut-outs' edges smoothed), SMAA, and AMD FSR 1 upscaling with adjustable sharpening.
+- **Anti-aliasing and upscaling:** multisample anti-aliasing (MSAA, 2x, 4x or 8x: polygons' and alpha-tested cut-outs' edges smoothed), SMAA, AMD FSR 1 upscaling with adjustable sharpening, and AMD FSR 3 (temporal anti-aliasing and upscaling of the 3D scene, and its frame generation for the pictures between frames) at internal resolutions of 2x and up.
 - **Sharper textures and colour:** anisotropic filtering up to 16x, and 24-bit colour in place of the console's 18-bit dither.
 - **Texture packs:** replacement textures as PNG files at any size, with a dump of the game's own to start from.
 - **Picture size and look:** whole multiples for the sharpest picture, fit or fill, and an optional CRT look.
@@ -47,7 +71,9 @@ What the runtime offers (from the family's Wii runtime; each still to be checked
 - **Sound device:** the output chosen in the menu.
 - **Save protection:** up to five earlier copies of each changed save, restored from the menu.
 - **Settings menu:** in the game (F1 or Esc), pausing it, for every option above.
-- **Platforms:** Windows, Linux on x86-64 and ARM64, macOS on Apple silicon and Intel, iPad through the Mac download, and experimental Android (ARM64) through a personal APK built on your PC.
+- **Platforms:** Windows, Linux on x86-64 and ARM64, macOS on Apple silicon and Intel, iPad through the Mac download, and experimental Android (ARM64): an APK that builds the game on the phone, or (the older way) a personal APK built on your PC.
+
+In F1, tick **Original** to compare the original picture with your current display settings. Untick it to restore your settings.
 
 ## Playing
 
@@ -57,27 +83,52 @@ For a real Wii Remote on desktop, connect it through the operating system's Blue
 
 ### The downloads
 
-Not yet: the player downloads and the launcher are still the base project's and will be adapted once the game plays. Until then, build it from the source (below), or on Windows double-click **`Play Wii Party.bat`** (it needs Visual Studio 2022 with "Desktop development with C++"), and on Linux or macOS run `./party.sh party`.
+Each [release](https://github.com/Qilin1066/WiiParty--QilinRecomp/releases) has a download for Windows (`WiiParty--QilinRecomp-<version>-windows-x64.zip`), Linux (`...-linux-x86_64.tar.gz`, `...-linux-arm64.tar.gz`) and macOS (`...-macos.dmg`). None holds any of the game: unpack it, open **Play Wii Party**, and choose your disc image (`.rvz` or `.wia`, read by the launcher itself; `.wbfs`, `.iso`, `.gcz` or `.ciso`, unpacked by Dolphin's disc tool, which it downloads once) or the folder you extracted the disc into (the one holding `sys` and `files`; if Dolphin made a `DATA` folder inside the one you picked, that `DATA` folder). You can also choose `sys/main.dol` inside the extracted folder. The launcher checks that it is Wii Party (USA, `SUPE01`, revision 0) and says so if it is another release or revision, then builds the game from it on your computer, once: about 10 minutes on a fast 8-core PC, half an hour or more on a slower one, and 3 GB of free space. Then click Play. The README in each download has the details (updates, removing a game, where the logs are).
+
+To build it from the source instead, see [Building](#building), or on Windows double-click **`Play Wii Party.bat`** (it needs Visual Studio 2022 with "Desktop development with C++"), and on Linux or macOS run `./party.sh party`. Given a folder by hand, `wiiparty` also takes the one holding the disc's `DATA` folder, and says which folder it needs when it isn't given one with `sys/main.dol`.
 
 ### Android
 
-An experimental Android download (as Mario Kart: Double Dash!! QilinRecomp's), `WiiParty--QilinRecomp-<version>-android-setup-windows-x64.zip`, builds a personal app from your own extracted disc on a Windows PC: extract it, open **Set up Wii Party for Android.exe**, choose the disc's folder (the one holding `sys` and `files`) and click **Create Android app**. The setup downloads Python, Java and the Android build tools it needs from their official sources, lifts `main.dol` and every module in `files/rel` with the game's plan, and builds `WiiParty-Android.apk`. Copy it and the disc's folder to the phone, install it, choose that folder in the app and tap **Play**. `...-android-arm64.zip` builds the same on Windows, Linux or macOS by hand ([Android instructions](tools/player-kit/android/README.txt)). No game code or playable app is in the downloads.
+**On Android, on the phone itself** (experimental; Android 13 or newer, an ARM64 phone or tablet with a Vulkan 1.3 driver; not yet tried on a real device by the maintainer): no PC build is needed. Download `WiiParty--QilinRecomp-<version>-android.apk` from the release and open it on the phone to install it (Android asks you to allow installs from your browser or file manager). The phone's build lifts `main.dol` and every module in `files/rel`, as the PC's does. In the app, choose your extracted disc's folder, the one holding `sys` and `files`; it is copied into the app and checked. Then tap **Build game**: the phone recompiles the game from your disc and compiles it with the compiler the app carries, which takes a while and needs several GB of free space. Then tap **Play**. The app takes an extracted folder only, as the Android PC setup does: from a `.wbfs`, `.iso` or `.rvz` image, extract the whole disc with Dolphin on a computer (right-click the game, *Properties*, the *Filesystem* tab, right-click the disc, *Extract Entire Disc*) and copy that folder to the phone. The APK is signed with the project's own key, the same in every release, so a newer release installs over it and keeps your saves. If you installed the earlier on-device preview APK (the `android-on-device-preview.1` release), uninstall it first: it was signed with another key, and Android won't install over it.
 
-**Android disclaimer:** the phone needs a GPU driver with **Vulkan 1.3**. This ARM64 build is experimental and has not been tested on a physical Android device by the maintainer. The touch controls can be switched off in the app, for a controller. A touch on the picture points the Wii Remote there and presses A (the overlay's **Tap** switches to pointing only). The overlay has the remote's A, B, 1, 2, −, Home and +, a stick that is the remote's cross pad (the Nunchuk's, with C, Z and its thrust, when the Nunchuk is set to always), and the desktop's motion keys: **Swing** (drag the way to swing, let go to strike), **Tilt** (hold to twist or tilt), Thrust, Flick, Shake, Sideways and Recentre. **Settings** opens the settings menu, which takes touch. One player plays by touch; others need controllers. The game's reset and restoring a save close the app; open it again.
+**The older way, with a PC:** an experimental Android download (as Mario Kart: Double Dash!! QilinRecomp's), `WiiParty--QilinRecomp-<version>-android-setup-windows-x64.zip`, builds a personal app from your own extracted disc on a Windows PC: extract it, open **Set up Wii Party for Android.exe**, choose the disc's folder (the one holding `sys` and `files`) and click **Create Android app**. The setup downloads Python, Java and the Android build tools it needs from their official sources, lifts `main.dol` and every module in `files/rel` with the game's plan, and builds `WiiParty-Android.apk`. Copy it and the disc's folder to the phone, install it, choose that folder in the app and tap **Play**. `...-android-arm64.zip` builds the same on Windows, Linux or macOS by hand ([Android instructions](tools/player-kit/android/README.txt)). No game code or playable app is in the downloads.
+
+**Android disclaimer:** the phone needs a GPU driver with **Vulkan 1.3**. This ARM64 build is experimental and has not been tested on a physical Android device by the maintainer. The touch controls can be switched off in the app, for a controller. A touch on the picture points the Wii Remote there and presses A (the overlay's **Tap** switches to pointing only). The overlay has the remote's A, B, 1, 2, −, Home and +, a stick that is the remote's cross pad (the Nunchuk's, with C, Z and its thrust, when the Nunchuk is set to always), and the desktop's motion keys: **Swing** (drag the way to swing, let go to strike), **Tilt** (hold to twist or tilt), Thrust, Flick, Shake, Sideways and Recentre. **Settings** opens the settings menu, which takes touch. One player plays by touch; others need controllers. **Back** opens the settings menu too (Quit the game is there). The game's reset and restoring a save close the game and bring you back to the app's screen; tap **Play** to start it again.
 
 ### Controls
 
-The Wii Remote's pointer and motion are mapped to what you have: the mouse and keyboard, a gamepad's sticks, buttons and motion sensors, or a real Wii Remote. The settings menu's Controls page lists every input and rebinds each by pressing it; the table of the default inputs will be listed here.
+The Wii Remote's pointer and motion are mapped to what you have: the mouse and keyboard, a gamepad's sticks, buttons and motion sensors, or a real Wii Remote. The settings menu's Controls page lists every input and rebinds each by pressing it. The defaults (gamepad buttons by an Xbox pad's names; on a Switch Pro Controller, Joy-Cons or a GameCube-style pad, A, B, X and Y are the buttons printed with those letters, and on a PlayStation pad they go by place: A is cross, B circle, X square, Y triangle):
+
+| Wii Remote | Gamepad | Keyboard and mouse |
+|---|---|---|
+| Pointer | right stick (or the controller's motion sensors) | the mouse |
+| A | A | left mouse button, Space |
+| B | B | right mouse button, Left Shift |
+| 1, 2 | X, Y | 1, 2 |
+| +, − | Start, Back | Return, Backspace |
+| Home | Guide | H |
+| Cross pad | D-pad (and the left stick, without a Nunchuk; held sideways, the left stick tilts and turns the remote) | arrow keys |
+| Swing left, right, up, down | | J, L, I, K |
+| Thrust; Nunchuk thrust | R3; L3 | U; O |
+| Flick up, shake | | Y, G |
+| Twist left, right | LT, RT | Q, E (and the mouse wheel) |
+| Tilt forward, back | | F, V |
+| Hold sideways (switch) | | Tab |
+| Point at the middle (recentre) | | middle mouse button, R |
+| Nunchuk C, Z | LB, RB | C, Z |
+| Nunchuk stick | left stick (with a Nunchuk plugged in) | W, A, S, D |
+
+Escape, F1, F3, F9 and F11 are kept for the program (below) and can't be bound.
 
 ### Settings
 
 F1 or Esc (on a controller, Back and Start together) opens the settings menu over the paused game; closing it saves.
 
 - **Controls:** every input of the Wii Remote and Nunchuk, rebound by pressing it; controller assignments per player; stick and trigger thresholds, pointer dead zone, rumble strength, volume and background muting, and the sound device (from the next start).
-- **Display:** full screen (also F11 or Alt+Enter) and which display; picture size, smooth or sharp, SMAA, AMD FSR 1 with its sharpness, plain or a CRT look; vsync; internal resolution, anisotropic filtering, MSAA anti-aliasing (off, 2x, 4x or 8x), true colour; the graphics device; texture packs. F3 shows the frame rate, F9 captures the next frames for a bug report.
+- **Display:** full screen (also F11 or Alt+Enter) and which display; picture size, smooth or sharp, SMAA, AMD FSR 1 with its sharpness, plain or a CRT look; vsync; internal resolution, anisotropic filtering, MSAA anti-aliasing (off, 2x, 4x or 8x); the graphics device; texture packs. F3 shows the frame rate, F9 captures the next frames for a bug report. 24-bit colour is enabled by default.
 - **Game:** the Wii settings the game reads (language, widescreen or 4:3, mono or stereo). Previous saves lists up to five earlier copies of each changed save file ([recovery details](docs/reliability-and-recovery.md)).
 
-The settings (`wiiparty.ini`, editable by hand), the saves (`nand/`), the pipeline cache and the log live in `qilin/wiiparty` in your per-user application data (Windows: `%LOCALAPPDATA%\qilin\wiiparty`). Send a capture (F9) or `wiiparty.log` with any bug report.
+The settings (`wiiparty.ini`, editable by hand), the saves (`nand/`), the pipeline cache and the log live in `qilin/wiiparty` in your per-user application data (Windows: `%LOCALAPPDATA%\qilin\wiiparty`), or in `PARTY_SAVE_DIR` when it is set, or `QILIN_SAVE_DIR` (the launcher's): the download's launcher gives it `<its folder>/wiiparty`. Send a capture (F9) or `wiiparty.log` with any bug report.
 
 ### Texture packs
 
@@ -92,7 +143,7 @@ The whole project (recompiler, runtime and generated code) is C++23. You need CM
 | GCC | 14 | Debian 13 / Raspberry Pi OS (Trixie) and Ubuntu 24.04 (`g++-14`) have it |
 | Clang | 19 | Older Clang can't use libstdc++'s `std::expected` |
 | Apple Clang | Xcode 16 | |
-| MSVC | Visual Studio 2022 17.10 | |
+| MSVC | Visual Studio 2022 17.10 | or Visual Studio 2026 |
 
 CMake stops with a message if the compiler is older or the target is 32-bit. It fetches the rest at pinned versions and builds it in: SDL3, the Vulkan headers, volk, Dear ImGui, and the few source files of SMAA and AMD FSR 1 that the picture's passes are built from (pinned in `host/shaders/post/third_party.txt`). Running needs a Vulkan 1.3 driver.
 
@@ -110,6 +161,8 @@ cmake --build build-game --parallel --target wiiparty
 build-game/wiiparty "<disc>"
 ```
 
+With Visual Studio's generator (Windows) add `--config Release` to the build, and the program is in `build-game\Release\`. Or let a script do all of it: on Windows double-click `Play Wii Party.bat` (it asks for the extracted disc's folder the first time, builds, and starts the game; `Update.bat` gets the latest code and rebuilds), and on Linux or macOS run `./party.sh party` (`./party.sh --help` for its options). Each remembers the disc, and takes the folder Dolphin's *Extract Entire Disc* made (or the `DATA` folder in it).
+
 All of the game's modules lift to about 1.2 GB of C++, which takes a long time to compile. `-DQILIN_PARTY_MODULES="boot;loading;menu;..."` builds only the ones named (the module's file name in `files/rel`); a module the game loads that isn't built stops it with a message naming it.
 
 `-DQILIN_SANITIZE=address,undefined` builds with the sanitizers (GCC, Clang). CI builds and tests on every platform in the Status table (graphics tests under Xvfb and Mesa on Linux), runs the scheduler, save and audio tests under ASan/UBSan and the decoder sweep, and checks the committed SPIR-V shaders against their sources.
@@ -117,12 +170,12 @@ All of the game's modules lift to about 1.2 GB of C++, which takes a long time t
 **Raspberry Pi 4** (4 GB or more, 64-bit Raspberry Pi OS based on Debian 13 "Trixie"):
 
 ```sh
-sudo apt install git cmake g++-14 libx11-dev libxext-dev libwayland-dev libxkbcommon-dev libegl-dev \
+sudo apt install git cmake make g++-14 libx11-dev libxext-dev libwayland-dev libxkbcommon-dev libegl-dev \
                  libasound2-dev libpulse-dev libudev-dev libdbus-1-dev
 git clone https://github.com/Qilin1066/WiiParty--QilinRecomp && cd WiiParty--QilinRecomp
 ```
 
-then build as above. Use the `low-end` or `original` preset (both draw the console's own picture), keep vsync on, and play full screen (F11). `tools/check/arm64_build.sh` cross-builds everything for the Pi's Cortex-A72.
+then build as above. Set the internal resolution to 1x, keep vsync on, and play full screen (F11). `tools/check/arm64_build.sh` cross-builds everything for the Pi's Cortex-A72.
 
 ## Using the recompiler
 
@@ -136,6 +189,7 @@ build/qilin coverage path/to/main.dol [--list]             # every word: code, p
 build/qilin suspects path/to/main.dol                      # functions with problems, and rejected starts, for review
 build/qilin lift     path/to/main.dol -o generated         # every function as C++ (or a stub saying why not); keep out of git
 build/qilin lift-rel path/to/main.dol --rel <disc>/files/rel --module mg100 -o generated/rel/mg100  # one module, at its place
+build/qilin identify <disc image or extracted disc folder> [--json]  # which game, disc and build it is, in words (or JSON)
 build/qilin --version
 ```
 
@@ -154,6 +208,7 @@ build/qilin --version
 | `tools/check/` | Decoder, picture and timing checks; the ARM64 cross-build |
 | `tools/analysis/` | Library identification, hardware access, replacement checks, profiling and FIFO-log tools |
 | `tools/player-kit/` | The Windows, Linux and macOS downloads, the iOS kit the Mac download carries, and the experimental Android kit (`android/`, `android-builder/`): packaging, checks, README templates; `launcher/` is the players' launcher |
+| `third_party/fsr3/` | AMD FidelityFX SDK v2.4.0's licence (MIT), for FSR 3's passes compiled into `host/src/fsr3/` |
 | `third_party/rhf/` | The Rhythm Heaven Fever decomp's symbols and splits (CC0), for the libraries the games share with it |
 | `docs/` | Roadmap and design targets, prior art, naming, analysis and status notes |
 
@@ -163,7 +218,7 @@ Releases are tagged `vX.Y.Z` on GitHub, and every release is recorded in [`CHANG
 
 ## Licence
 
-All rights reserved. No license is granted for this project's own code or documentation. Previously released versions remain subject to the licenses under which they were distributed. `third_party/ogws/`, `third_party/rhae/` and `third_party/rhf/` (symbols and splits from the Wii Sports, Wii Play and Rhythm Heaven Fever decompilations) keep their own licence, CC0 1.0 (the `LICENSE` in each). The glyphs of the system font the runtime makes for the game (`party/src/rom_font.cpp`, standing in for the console's boot ROM font) are Daniel Hepper's font8x8, public domain. The dependencies CMake fetches keep theirs: SDL3 (zlib), the Vulkan headers (Apache-2.0 or MIT), volk (MIT), Dear ImGui (MIT), SMAA (MIT) and AMD FidelityFX FSR 1 (MIT); each download carries them under `LICENSES/`, with its compiler's (llvm-mingw, zig) and, on macOS, MoltenVK's.
+All rights reserved. No license is granted for this project's own code or documentation. Previously released versions remain subject to the licenses under which they were distributed. `third_party/ogws/`, `third_party/rhae/` and `third_party/rhf/` (symbols and splits from the Wii Sports, Wii Play and Rhythm Heaven Fever decompilations) keep their own licence, CC0 1.0 (the `LICENSE` in each). The glyphs of the system font the runtime makes for the game (`party/src/rom_font.cpp`, standing in for the console's boot ROM font) are Daniel Hepper's font8x8, public domain. The dependencies CMake fetches keep theirs: SDL3 (zlib), the Vulkan headers (Apache-2.0 or MIT), volk (MIT), Dear ImGui (MIT), SMAA (MIT) and AMD FidelityFX FSR 1 (MIT); each download carries them under `LICENSES/`, with its compiler's (llvm-mingw, zig) and, on macOS, MoltenVK's. AMD FSR 3's passes in `host/src/fsr3/` keep their licence, MIT (`third_party/fsr3/LICENSE.txt`).
 
 Wii Party, its code and data, belong to Nintendo and are not covered by anything here: you need your own copy, and nothing built from it may be shared.
 

@@ -12,7 +12,9 @@
 80083A30	80083B14	lift	NW4R (NintendoWare for Revolution: ut, ef, math, snd, g3d, lyt)
 80083B20	8009A108	lift	HBM (HOME Button Menu (homebuttonMiniLib, with its own nw4hbm))
 8009A110	800A441C	lift	RFL (RVLFaceLibrary (Miis); its database comes through the replaced NAND)
-800A4420	80135120	lift	NW4R (NintendoWare for Revolution: ut, ef, math, snd, g3d, lyt)
+800A4420	800E9410	lift	NW4R (NintendoWare for Revolution: ut, ef, math, snd, g3d, lyt)
+800E9410	800E9448	replace	NW4R/g3d: Camera::SetPerspective (draw distance)
+800E9448	80135120	lift	NW4R (NintendoWare for Revolution: ut, ef, math, snd, g3d, lyt)
 80135120	80135340	replace	RVL/BASE (CPU registers: HID, MMCR ...)
 80135340	8014369C	replace	RVL/OS
 801436A0	80145468	replace	RVL/EXI

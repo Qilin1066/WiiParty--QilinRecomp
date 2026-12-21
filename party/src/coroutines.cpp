@@ -44,6 +44,7 @@
 #include "qilin/rt/fiber.hpp"
 #include "qilin/rt/system.hpp"
 #include "modules.hpp"
+#include "sdk.hpp"
 
 namespace party {
 namespace rt = qilin::rt;
@@ -68,18 +69,11 @@ double load_double(uint32_t a) {
     std::memcpy(&d, &v, 8);
     return d;
 }
-void store_single(uint32_t a, double d) {
-    const float f = static_cast<float>(d);
-    uint32_t v;
-    std::memcpy(&v, &f, 4);
-    rt::poke32(a, v);
-}
-double load_single(uint32_t a) {
-    const uint32_t v = rt::peek32(a);
-    float f;
-    std::memcpy(&f, &v, 4);
-    return f;
-}
+// psq_stx and psq_lx through GQR0 (type 0), as Broadway does them: the store truncates (it doesn't
+// round) and flushes a single subnormal to zero, and the load keeps a NaN's bits (the host's float
+// conversions round to nearest and quiet a signalling NaN).
+void store_single(uint32_t a, double d) { rt::poke32(a, rt::fp::store_single_ftz(d)); }
+double load_single(uint32_t a) { return rt::fp::load_single(rt::peek32(a)); }
 
 void save(const Cpu& c, uint32_t jb) {
     rt::poke32(jb + kLr, c.lr);
@@ -139,6 +133,7 @@ struct State {
     uint32_t serial = 0;
     std::unordered_map<uint32_t, Point> points;       // by serial
     std::unordered_map<rt::Fiber*, uint32_t> at;      // the point each suspended fiber is at, if any
+    std::unordered_map<rt::Fiber*, uint32_t> holding;  // how many points each fiber made (collect's "needed")
     std::vector<std::unique_ptr<Started>> started;
     size_t saved_bytes = 0;
     // The helper that puts back the fiber running now (a process rewinding itself).
@@ -181,6 +176,7 @@ void run_helper(void*) {
 
 void drop(std::unordered_map<uint32_t, Point>::iterator p) {
     if (p->second.saved) t_state.saved_bytes -= p->second.saved->bytes.size();
+    if (const auto h = t_state.holding.find(p->second.fiber); h != t_state.holding.end() && --h->second == 0) t_state.holding.erase(h);
     t_state.points.erase(p);
 }
 
@@ -222,11 +218,12 @@ void collect_saved() {
 void collect() {
     if (t_state.saved_bytes > kSavedBudget) collect_saved();
     rt::Fiber* here = &rt::Fiber::current();
-    std::unordered_map<rt::Fiber*, bool> needed;
-    for (const auto& [serial, p] : t_state.points) needed[p.fiber] = true;
+    // (By the points' count per fiber, kept as they come and go: a map of every point's fiber was
+    // made again at each longjmp, and with the thousands of points a menu's processes leave, that
+    // was most of the game thread's time, the menus at 20 to 30 frames a second.)
     std::erase_if(t_state.started, [&](const std::unique_ptr<Started>& s) {
         rt::Fiber* f = s->fiber.get();
-        return f != here && !needed.contains(f) && t_state.put_back != f;
+        return f != here && !t_state.holding.contains(f) && t_state.put_back != f;
     });
 }
 
@@ -243,6 +240,7 @@ void setjmp(Cpu& c) {
     }
     if (const auto clash = t_state.points.find(serial); clash != t_state.points.end()) drop(clash);  // (wrapped)
     t_state.points[serial] = {here, c.lr, c.r[1], nullptr};
+    ++t_state.holding[here];
     t_state.at[here] = serial;
     if (kTrace) rt::log("setjmp %08X (%08X) from %08X, sp %08X, fiber %p", jb, serial, c.lr, c.r[1], static_cast<void*>(here));
     c.r[3] = 0;
@@ -322,13 +320,17 @@ void longjmp(Cpu& c) {
     collect();
 }
 
-const rt::Provided kReplacements[] = {
-    {0x801C8A1Cu, "__setjmp", setjmp},
-    {0x801C8B20u, "longjmp", longjmp},
+// By name: the SDK table's (sdk.hpp), found in any build at lift time by their shape.
+const Hle kReplacements[] = {
+    {"__setjmp", setjmp},
+    {"longjmp", longjmp},
 };
 
 }  // namespace
 
-std::span<const rt::Provided> coroutine_replacements() { return kReplacements; }
+std::span<const rt::Provided> coroutine_replacements() {
+    static const auto list = resolve(kReplacements);
+    return list;
+}
 
 }  // namespace party

@@ -27,9 +27,9 @@ void check(bool ok, const char* what) {
 }
 
 bool same(const party::Settings& a, const party::Settings& b) {
-    if (a.scale != b.scale || a.preset != b.preset || a.fullscreen != b.fullscreen || a.monitor != b.monitor ||
+    if (a.scale != b.scale || a.fullscreen != b.fullscreen || a.monitor != b.monitor ||
         a.scaling != b.scaling || a.smooth != b.smooth || a.smaa != b.smaa || a.fsr != b.fsr || a.sharpness != b.sharpness || a.look != b.look || a.scanlines != b.scanlines || a.mask != b.mask ||
-        a.anisotropy != b.anisotropy || a.msaa != b.msaa || a.lod_bias != b.lod_bias || a.true_color != b.true_color || a.vsync != b.vsync || a.low_latency != b.low_latency || a.gpu != b.gpu || a.rumble != b.rumble || a.second_player != b.second_player || a.speaker != b.speaker ||
+        a.anisotropy != b.anisotropy || a.msaa != b.msaa || a.fsr3 != b.fsr3 || a.fsr3_frame_generation != b.fsr3_frame_generation || a.draw_distance != b.draw_distance || a.lod_bias != b.lod_bias || a.true_color != b.true_color || a.vsync != b.vsync || a.low_latency != b.low_latency || a.gpu != b.gpu || a.rumble != b.rumble || a.second_player != b.second_player || a.speaker != b.speaker ||
         a.controller1 != b.controller1 || a.controller2 != b.controller2 || a.stick_threshold != b.stick_threshold ||
         a.trigger_threshold != b.trigger_threshold || a.pointer_deadzone != b.pointer_deadzone || a.rumble_strength != b.rumble_strength ||
         a.volume != b.volume || a.mute_unfocused != b.mute_unfocused || a.language != b.language || a.widescreen != b.widescreen || a.sound != b.sound ||
@@ -58,10 +58,47 @@ std::string error_of(const std::string& text, bool legacy = false) {
 }  // namespace
 
 int main() {
+    {
+        party::Settings display;
+        display.scale = 3;
+        display.anisotropy = 8;
+        display.scaling = qilin::host::Scaling::stretch;
+        const std::string saved = party::settings_text(display);
+        party::set_original_display(display, true);
+        check(display.scaling == qilin::host::Scaling::fit, "Original keeps the console picture's shape");
+        check(display.scale == 1 && display.anisotropy == 1, "Original uses native resolution and filtering");
+        check(party::settings_text(display) == saved, "Original does not change the saved picture settings");
+        party::set_original_display(display, false);
+        check(display.scaling == qilin::host::Scaling::stretch, "leaving Original restores stretch scaling");
+        check(display.scale == 3 && display.anisotropy == 8, "leaving Original restores the enhanced settings");
+    }
     test_cross_game_settings();
+    {
+        std::vector<std::string> errors;
+        const auto settings = party::parse_settings_keeping_going("[display]\nvsync = invalid\nvsync = false\nvsync = true\n", errors);
+        check(!settings.vsync && errors.size() == 2 && errors.back().find("set twice") != std::string::npos,
+              "settings recovery keeps the first valid declaration of a key");
+        errors.clear();
+        const auto recovered = party::parse_settings_keeping_going("[old]\nfuture = \"unterminated\n  [display]\nvsync = false\n", errors);
+        check(!recovered.vsync && errors.size() == 1, "recovery skips unknown section contents until the next header");
+    }
     using party::Binding;
     namespace host = qilin::host;
     const party::Settings d = party::default_settings();
+    {
+        // On a Switch Pro Controller (B bottom, A right, Y left, X top), the defaults put the Wii Remote's
+        // A on the button printed A (east), B on B (south), 1 on X (north) and 2 on Y (west).
+        using host::FaceLabel;
+        const auto faces = host::face_buttons({FaceLabel::b, FaceLabel::a, FaceLabel::y, FaceLabel::x});
+        const auto bound = [&](party::Control c, uint32_t bit) {
+            for (const Binding& b : d.controls[c])
+                if (b.kind == Binding::kPad && b.pad == bit) return true;
+            return false;
+        };
+        check(bound(party::kCtlA, faces[1]) && bound(party::kCtlB, faces[0]) && bound(party::kCtlOne, faces[3]) &&
+                  bound(party::kCtlTwo, faces[2]),
+              "the defaults put A, B, 1 and 2 on a Switch pad's buttons printed A, B, X and Y");
+    }
 
     {
         party::Settings s;
@@ -116,8 +153,8 @@ int main() {
     {
         party::Settings s;
         std::string e;
-        check(party::parse_settings("[display]\ninternal_scale = auto\nmatch_refresh = false\nvariable_refresh = true\n", s, e) &&
-                  s.scale == 0 && !s.match_refresh && s.variable_refresh,
+        check(party::parse_settings("[display]\ninternal_scale = auto\nmatch_refresh = true\nvariable_refresh = true\n", s, e) &&
+                  s.scale == 0 && !party::picture_of(s).match_refresh && s.variable_refresh,
               "auto scale and the refresh switches");
     }
     check(error_of("[video]\nscale = 2\n").rfind("line 1: there's no section [video]", 0) == 0, "v0.17.0's [video] only in the old file");
@@ -157,7 +194,7 @@ int main() {
         party::Settings s;
         std::string e;
         const bool ok = party::parse_settings("[display]\npreset = desktop\nanisotropy = 4\n", s, e);
-        check(ok && s.scale == 0 && s.anisotropy == 4 && s.preset == "desktop", "a preset, then a key that overrides it");
+        check(ok && s.scale == 0 && s.anisotropy == 4, "a preset, then a key that overrides it");
         check(!party::parse_settings("[display]\npreset = huge\n", s, e) && e.find("presets are") != std::string::npos,
               "an unknown preset");
         check(error_of("[display]\nanisotropy = 3\n").find("1, 2, 4, 8 or 16") != std::string::npos, "anisotropy is a power of two");
@@ -177,6 +214,19 @@ int main() {
                   error_of("[display]\nmsaa = 16\n").find("msaa is off, 2, 4 or 8") != std::string::npos &&
                   error_of("[display]\nmsaa = lots\n").find("msaa is off, 2, 4 or 8") != std::string::npos,
               "msaa that isn't off or a power of two up to 8");
+        check(party::Settings{}.fsr3 == party::Fsr3::off && !party::Settings{}.fsr3_frame_generation &&
+                  party::settings_text(party::Settings{}).find("\nfsr3 = off\nfsr3_frame_generation = false\n") != std::string::npos,
+              "FSR 3: off by default, and written so");
+        check(party::parse_settings("[display]\nfsr3 = quality\nfsr3_frame_generation = true\n", s, e) && s.fsr3 == party::Fsr3::quality &&
+                  s.fsr3_frame_generation && party::settings_text(s).find("\nfsr3 = quality\nfsr3_frame_generation = true\n") != std::string::npos &&
+                  error_of("[display]\nfsr3 = ultra\n").find("fsr3 is off, native") != std::string::npos,
+              "fsr3: its modes, written back as read");
+        check(!party::fsr3_allowed(party::Fsr3::native, 1) && party::fsr3_allowed(party::Fsr3::native, 2) &&
+                  !party::fsr3_allowed(party::Fsr3::quality, 2) && party::fsr3_allowed(party::Fsr3::quality, 3) &&
+                  !party::fsr3_allowed(party::Fsr3::balanced, 3) && party::fsr3_allowed(party::Fsr3::balanced, 4) &&
+                  !party::fsr3_allowed(party::Fsr3::performance, 3) && party::fsr3_allowed(party::Fsr3::performance, 4) &&
+                  !party::fsr3_allowed(party::Fsr3::off, 8),
+              "FSR 3 is offered where it's given at least twice the console's resolution");
         party::Settings o, l, t;
         std::string eo;
         check(party::parse_settings("[display]\npreset = original\n", o, eo) && !o.true_color &&
@@ -186,8 +236,8 @@ int main() {
     }
     {
         party::Settings s = d;
-        s.preset = "desktop", s.fullscreen = true, s.monitor = "DELL U2720Q", s.scaling = qilin::host::Scaling::integer;
-        s.smooth = false, s.look = qilin::host::Look::crt, s.scanlines = 80, s.mask = 0, s.scale = 5, s.anisotropy = 8, s.msaa = 8;
+        s.fullscreen = true, s.monitor = "DELL U2720Q", s.scaling = qilin::host::Scaling::integer;
+        s.smooth = false, s.look = qilin::host::Look::crt, s.scanlines = 80, s.mask = 0, s.scale = 5, s.anisotropy = 8, s.msaa = 8, s.fsr3 = party::Fsr3::balanced, s.fsr3_frame_generation = true;
         s.vsync = false, s.gpu = "AMD Radeon RX 6600", s.rumble = false, s.second_player = 1, s.speaker = false, s.language = 3, s.widescreen = false, s.sound = 0;
         s.controller1 = "guid:n:70616431:0", s.controller2 = "guid:n:70616432:0";
         s.stick_threshold = 20, s.trigger_threshold = 30, s.pointer_deadzone = 10, s.rumble_strength = 45;
@@ -196,8 +246,8 @@ int main() {
         s.sound_device = "Speakers (High Definition Audio Device)", s.sound_latency_ms = 15;
         s.hud_placement = party::HudPlacement::custom, s.hud_inset_x = 5, s.hud_inset_y = 25;
         s.aspect_w = 64, s.aspect_h = 27, s.hud = party::Hud::middle, s.frame_rate = party::FrameRate::unlimited;
-        s.low_latency = false, s.match_refresh = false, s.variable_refresh = true, s.performance_overlay = true;
-        s.texture_dump = true, s.texture_load = false, s.lod_bias = -3, s.true_color = false;
+        s.low_latency = false, s.variable_refresh = true, s.performance_overlay = true;
+        s.texture_dump = true, s.texture_load = false, s.draw_distance = 16, s.lod_bias = -3, s.true_color = false;
         s.controller3 = "guid:n:70616433:0", s.controller4 = "guid:n:70616434:0", s.nunchuk = 2, s.motion_controls = false;
         for (unsigned c = 0; c < party::kControlCount; ++c) s.controls[c] = {{Binding::kKey, 0, "Keypad " + std::to_string(c)}};
         s.controls[party::kCtlOne] = {{Binding::kPad, host::kPadLT, {}}, {Binding::kKey, 0, "Left Shift"}};
@@ -231,6 +281,8 @@ int main() {
         party::Settings s;
         std::string e;
         check(d.aspect_w == 0 && d.aspect_h == 0 && !d.aspect_auto && d.hud == party::Hud::edges, "the console's shape by default");
+        check(party::aspect_ratio(d, 3.0f, 4.0f / 3.0f) == 4.0f / 3.0f,
+              "a console that started 4:3 stays 4:3 when Widescreen is ticked before its next start");
         check(party::aspect_ratio(d, 3.0f) == 16.0f / 9.0f, "by default the console's 16:9 whatever the screen");
         check(party::parse_settings("[display]\naspect = 21:9\nhud = middle\n", s, e) && s.aspect_w == 21 && s.aspect_h == 9 &&
                   s.hud == party::Hud::middle && party::aspect_ratio(s, 1.0f) == 21.0f / 9.0f,
@@ -331,6 +383,13 @@ int main() {
                   !std::filesystem::exists(dir / "wiiparty.ini.tmp"),
               "saving, then loading, in a Unicode-named folder");
         {
+            const auto old_temporary = dir / "wiiparty.ini.tmp";
+            std::filesystem::create_directory(old_temporary);
+            check(party::save_settings(dir, changed) && std::filesystem::is_directory(old_temporary),
+                  "saving uses a fresh temporary without consuming an existing .tmp path");
+            std::filesystem::remove(old_temporary);
+        }
+        {
             // wiiparty.ini held for a moment while it's replaced (a virus scanner or the search indexer reading
             // it, as they do a file just written; the C runtime's open doesn't share deletion, as theirs
             // don't): the save waits for it. (It failed at once.)
@@ -351,9 +410,30 @@ int main() {
     }
     check(error_of("[controls]\na = pad:A\na = pad:B\n").rfind("line 3: 'a' is set twice", 0) == 0, "a control set twice");
     check(error_of("[controls]\r\na = pad:A\r\n").empty(), "Windows line endings");
+    {
+        // A file saved as UTF-16 (Notepad's "Unicode", either byte order) or with CR-only line ends reads.
+        const std::string plain = "[display]\r\nlook = crt\r\n[controls]\r\nvolume = 40\r\n";
+        std::string le = "\xFF\xFE", be = "\xFE\xFF";
+        for (char ch : plain) le += ch, le += '\0', be += '\0', be += ch;
+        party::Settings u;
+        std::string e;
+        check(party::parse_settings(le, u, e) && u.look == qilin::host::Look::crt && u.volume == 40, "a UTF-16 (little-endian) settings file reads");
+        u = party::Settings{};
+        check(party::parse_settings(be, u, e) && u.look == qilin::host::Look::crt && u.volume == 40, "a UTF-16 (big-endian) settings file reads");
+        u = party::Settings{};
+        check(party::parse_settings("[display]\rlook = crt\r[controls]\rvolume = 40\r", u, e) && u.look == qilin::host::Look::crt && u.volume == 40,
+              "a settings file with CR-only line ends reads");
+        check(!error_of(le + "x").empty(),
+              "a UTF-16 file cut in the middle of a character is refused, not read as something else");
+    }
 
-    check(error_of("[controls]\ncontroller1 = same\ncontroller2 = same\n").find("same explicit controller") != std::string::npos,
+    check(error_of("[controls]\nsecond_player = second controller\ncontroller1 = same\ncontroller2 = same\n").find("same explicit controller") !=
+              std::string::npos,
           "one device cannot be assigned to both players");
+    check(error_of("[controls]\ncontroller1 = same\ncontroller2 = same\n").empty() &&
+              error_of("[controls]\nsecond_player = first controller\ncontroller1 = same\ncontroller2 = same\n").empty() &&
+              !error_of("[controls]\nsecond_player = first controller\ncontroller2 = same\ncontroller4 = same\n").empty(),
+          "a place the second-player mode doesn't play may name a used place's controller (the file isn't refused for it)");
     check(error_of("[controls]\nstick_threshold = 0\n").find("from 5 to 95") != std::string::npos, "stick threshold range");
     check(error_of("[controls]\nvolume = 101\n").find("from 0 to 100") != std::string::npos, "volume range");
     {
@@ -413,7 +493,7 @@ int main() {
         std::vector<std::string> errors;
         const party::Settings kept = party::parse_settings_keeping_going(
             "[display]\nlook = crt\nvsync = maybe\nanisotropy = 3\n[nonsense]\nvolume = 3\n[controls]\nvolume = 40\n"
-            "a = key:Q, pad:Nope\none = key:W\ncontroller1 = same\ncontroller2 = same\n", errors);
+            "a = key:Q, pad:Nope\none = key:W\nsecond_player = second controller\ncontroller1 = same\ncontroller2 = same\n", errors);
         check(kept.look == qilin::host::Look::crt && kept.vsync == d.vsync && kept.anisotropy == d.anisotropy && kept.volume == 40 &&
                   kept.controls[party::kCtlA].size() == d.controls[party::kCtlA].size() &&
                   kept.controls[party::kCtlOne].size() == 1 && kept.controls[party::kCtlOne][0].key == "W" &&
@@ -455,6 +535,16 @@ int main() {
         const party::Settings unwritable = party::load_settings(dir / "not-a-folder", &problems);
         check(same(unwritable, d) && !problems.empty(), "a folder that can't be written: the defaults, without stopping, and said");
         check(!party::save_settings(dir / "not-a-folder", kept), "and saving there says it failed");
+        // An earlier version's settings.ini that can't be read (here: a folder) doesn't stop every start.
+        {
+            const auto fresh = dir / "legacy";
+            std::filesystem::create_directories(fresh / "settings.ini");
+            problems.clear();
+            const party::Settings legacy = party::load_settings(fresh, &problems);
+            check(same(legacy, d) && !problems.empty() && std::filesystem::is_directory(fresh / "settings.ini") &&
+                      std::filesystem::exists(party::settings_file(fresh)),
+                  "an unreadable old settings.ini: the defaults, said, and the old one left alone");
+        }
         std::filesystem::remove_all(dir);
     }
     std::printf("%s\n", g_failures ? "FAILED" : "all passed");

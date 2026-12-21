@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run scripted scenes deterministically and compare their pictures and sound, hash for hash.
 
-    tools/check/replay_check.py run --game <wiiparty> --disc <extracted disc> --save <user folder>
+    tools/check/replay_check.py run --game <wiiparty> --disc <extracted disc> [--save <user folder>]
                                     --out <dir> [--only name,...] [--times n]
     tools/check/replay_check.py compare <hashes or dir> <hashes or dir>
 
@@ -10,7 +10,10 @@ PARTY_REPLAY=1 (docs/runtime.md: guest time, as fast as the host runs it, the
 scripted input sampled by retrace), from a fresh copy of --save (a user folder
 whose save has the players the scenes expect; it is only read), --offscreen,
 with PARTY_PICTURE_HASHES: every frame's picture and every retrace's sound,
-hashed. Each scene ends at its retrace count. The hashes go to
+hashed. Each scene ends at its retrace count. Without --save (or given an
+empty folder) the save is made first, by the game's own first start: the
+safety screen, then "New save data has been created", whose OK is pressed
+(first_save; minigame_sweep.py does the same). The hashes go to
 <out>/<scene>.txt, sorted; with --times 2 the scene runs twice and the two
 must match (the mode's own check). It prints each run's time and CPU time.
 
@@ -77,6 +80,50 @@ def cpu_seconds(proc: subprocess.Popen) -> float:
     return -1.0  # (POSIX: run() reads it from os.wait4 instead)
 
 
+# The game's first start in an empty data folder, under PARTY_REPLAY: the safety screen, then "New save
+# data has been created" over a black screen, its OK waiting for a press (from about 23 s of
+# game time). The pointer is on OK and A pressed a few times over the dialog; the run ends at the title
+# screen, the save written, as the scenes expect to start from (with their own title screen).
+FIRST_OK_AT = 25
+FIRST_START = {
+    "retraces": 60 * (FIRST_OK_AT + 10),
+    "input": ",".join(f"A@{FIRST_OK_AT + k}" for k in range(0, 6, 2)),
+    "pointer": f"0,-0.4;0,-0.4@{FIRST_OK_AT - 2}",
+}
+
+
+def first_save(game: str, disc: str, into: Path, log: Path) -> None:
+    """A user folder with the game's save in it, made by the game's own first start (FIRST_START)."""
+    into.mkdir(parents=True, exist_ok=True)
+    env = dict(os.environ)
+    env.update({
+        "PARTY_SAVE_DIR": str(into),
+        "PARTY_REPLAY": "1",
+        "PARTY_REPLAY_RETRACES": str(FIRST_START["retraces"]),
+        "PARTY_INPUT": FIRST_START["input"],
+        "PARTY_POINTER": FIRST_START["pointer"],
+    })
+    for name in ("PARTY_PICTURE_HASHES", "PARTY_DUMP", "PARTY_WAV"):
+        env.pop(name, None)
+    with open(log, "wb") as lf:
+        code = subprocess.run([game, "--offscreen", disc], env=env, stdout=lf, stderr=subprocess.STDOUT).returncode
+    title = into / "nand" / "title"
+    if code != 0 or not title.is_dir() or not any(f.is_file() for f in title.rglob("*")):
+        sys.exit(f"the game's first start made no save in {into} (exit {code}; its log: {log})")
+
+
+def prepared_save(game: str, disc: str, save: str | None, scratch: Path, out: Path) -> Path:
+    """--save as given; or, none given (or an empty folder), one made by the game's first start in scratch."""
+    if save and any(Path(save).iterdir()):
+        return Path(save)
+    if save is None or Path(save).is_dir():
+        made = scratch / "first-save"
+        first_save(game, disc, made, out / "first-save.log")
+        print(f"made a save by the game's first start (its log: {out / 'first-save.log'})")
+        return made
+    sys.exit(f"--save {save}: no such folder")
+
+
 def run_scene(args, name: str, scene: dict, out: Path) -> tuple[Path, float, float]:
     with tempfile.TemporaryDirectory(prefix="replay-") as tmp:
         save = Path(tmp) / "save"
@@ -112,10 +159,17 @@ def run_scene(args, name: str, scene: dict, out: Path) -> tuple[Path, float, flo
 
 
 def cmd_run(args) -> int:
+    if args.times < 1:
+        sys.exit(f"--times {args.times}: at least 1 (2 or more compares the runs)")
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
+    if args.save is not None and not Path(args.save).is_dir():
+        sys.exit(f"--save {args.save}: no such folder")
+    scenes = load_scenes(args.only)
+    scratch = tempfile.TemporaryDirectory(prefix="replay-save-")
+    args.save = str(prepared_save(args.game, args.disc, args.save, Path(scratch.name), out))
     failed = False
-    for name, scene in load_scenes(args.only).items():
+    for name, scene in scenes.items():
         runs = []
         for n in range(args.times):
             path, wall, cpu = run_scene(args, name, scene, out)
@@ -143,7 +197,12 @@ def cmd_compare(args) -> int:
                 pairs.append((f.stem, f, b / f.name))
         if not pairs:
             sys.exit("no scene's hashes in both folders")
+    elif a.is_dir() or b.is_dir():
+        sys.exit(f"compare two hash files or two --out folders, not one of each ({a}, {b})")
     else:
+        for f in (a, b):
+            if not f.is_file():
+                sys.exit(f"no hashes at {f}")
         pairs.append((a.name, a, b))
     failed = False
     for name, x, y in pairs:
@@ -159,7 +218,7 @@ def main() -> int:
     r = sub.add_parser("run")
     r.add_argument("--game", required=True)
     r.add_argument("--disc", required=True)
-    r.add_argument("--save", required=True)
+    r.add_argument("--save", help="a user folder with the game's save (default: one made by the game's first start)")
     r.add_argument("--out", required=True)
     r.add_argument("--only")
     r.add_argument("--times", type=int, default=1)

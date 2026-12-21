@@ -5,7 +5,10 @@
 // The console is a USA one at 60 Hz (NTSC) with a component cable and
 // progressive scan on (sc.hpp), so the games choose their 480p modes.
 #include <algorithm>
+#include <bit>
+#include <cstring>
 #include <chrono>
+#include <cmath>
 #include <atomic>
 
 #include "boot.hpp"
@@ -15,6 +18,7 @@
 #include "speaker.hpp"
 #include "gpu.hpp"
 #include "video.hpp"
+#include "sc.hpp"
 #include "os.hpp"
 #include "threads.hpp"
 #include "sdk.hpp"
@@ -29,11 +33,13 @@ constexpr uint64_t kRetraceTicks = kTimerHz / 60;  // 60 Hz until the main threa
 // The retrace period in time-base ticks: set by the main thread, read by the game's.
 std::atomic<uint64_t> g_period{kRetraceTicks};
 constexpr uint32_t kVI_NTSC = 0;
+constexpr uint32_t kVI_EURGB60 = 5;  // VI_EURGB60: a PAL console's 60 Hz
 constexpr uint32_t kRetraceQueue = 0x00000100u;  // threads in VIWaitForRetrace (a key of our own)
 
 uint32_t g_pre_cb = 0, g_post_cb = 0;
 uint32_t g_retraces = 0;       // VIGetRetraceCount
 uint64_t g_next_retrace = 0;   // time base of the next retrace
+bool g_retrace_pending = false;
 // What the game has set, what VIFlush has passed on for the next retrace, and what is on the
 // screen: as the SDK's shadow registers, which VIFlush copies and the retrace interrupt applies.
 struct Picture {
@@ -74,7 +80,7 @@ void report() {
             static_cast<unsigned long long>(a.voices - a_last.voices), static_cast<unsigned long long>(a.mails_in - a_last.mails_in),
             static_cast<unsigned long long>(a.mails_out - a_last.mails_out));
     a_last = a;
-    for (int r = 0; r < 2; ++r) {
+    for (int r = 0; r < int(std::size(g_speakers)); ++r) {  // (each of the four remotes)
         uint64_t blocks, loud;
         g_speakers[r].take_counts(blocks, loud);
         if (loud) rt::log("  the Wii Remote %d's speaker: %llu blocks of sound, %llu of them not silent", r + 1, static_cast<unsigned long long>(blocks),
@@ -154,8 +160,8 @@ void report() {
 void poll_retrace() {
     if (g_next_retrace == 0) return;  // before VIInit
     const uint64_t now = time_base();
-    const uint64_t period = g_period.load(std::memory_order_relaxed);
     if (now >= g_next_retrace) {
+        const uint64_t period = g_period.load(std::memory_order_relaxed);
         const uint64_t late = now - g_next_retrace;
         const uint64_t late_us = late * 1000000 / kTimerHz;
         ++g_late.retraces, g_late.total_us += late_us;
@@ -168,8 +174,17 @@ void poll_retrace() {
         } else {
             g_next_retrace += period;
         }
+        // Keep counting deadlines while a masked retrace waits for delivery: one waits at most,
+        // as the VI's interrupt is one bit, however many retraces pass meanwhile.
+        if (g_retrace_pending) return;
+        g_retrace_pending = true;
         post_interrupt([](Cpu& c) {
             park_if_requested();  // the settings menu's pause: here, between frames
+            // Taken: acknowledged first, as the SDK's __VIRetraceHandler clears the VI's interrupt
+            // before its callbacks (and a periodic alarm is rearmed before its handler, threads.cpp).
+            // A retrace due while the callbacks run is then delivered after them, as on the console,
+            // and the retrace never depends on this handler reaching its end.
+            g_retrace_pending = false;
             ++g_retraces;
             gx::g_retraces_seen.store(g_retraces, std::memory_order_relaxed);
             if (g_on_retrace) g_on_retrace(g_retraces);
@@ -210,8 +225,12 @@ void VIWaitForRetrace(Cpu& c) {
 // The render mode's frame buffer size: fbWidth at +4, xfbHeight at +8.
 void VIConfigure(Cpu& c) {
     g_mode = c.r[3];
-    g_set.width = rt::peek16(g_mode + 4);
-    g_set.height = rt::peek16(g_mode + 8);
+    const uint8_t* const base = rt::guest_base();
+    uint16_t width, height;
+    std::memcpy(&width, base + (g_mode + 4), sizeof width);
+    std::memcpy(&height, base + (g_mode + 8), sizeof height);
+    g_set.width = std::byteswap(width);
+    g_set.height = std::byteswap(height);
 }
 // The SDK's VIFlush copies the shadow registers for the next retrace and sets its flush flag;
 // the retrace interrupt applies them, after the pre-retrace callback, and clears it. Until a
@@ -227,7 +246,8 @@ void VISetNextFrameBuffer(Cpu& c) {
 }
 void VISetBlack(Cpu& c) { g_set.black = c.r[3] != 0; }
 void VIGetRetraceCount(Cpu& c) { c.r[3] = g_retraces; }
-void VIGetTvFormat(Cpu& c) { c.r[3] = kVI_NTSC; }
+// NTSC, or EuRGB60 on a European console (sc.hpp): 60 Hz either way.
+void VIGetTvFormat(Cpu& c) { c.r[3] = eu_rgb60() ? kVI_EURGB60 : kVI_NTSC; }
 void VIGetDTVStatus(Cpu& c) { c.r[3] = 1; }  // a component cable: progressive scan offered
 // The scan of the mode last configured (its viTVmode's low bits: 0 interlaced,
 // 1 non-interlaced, 2 progressive), as the hardware's registers say; before
@@ -291,7 +311,8 @@ void set_retrace_rate(uint32_t num, uint32_t den) {
     apply_period();
 }
 void set_retrace_speed(double speed) {
-    g_speed.store(std::clamp(speed, 0.99, 1.01), std::memory_order_relaxed);
+    // (Not a number, from a steering loop gone wrong, made the period undefined: the clock's own speed instead.)
+    g_speed.store(std::isfinite(speed) ? std::clamp(speed, 0.99, 1.01) : 1.0, std::memory_order_relaxed);
     apply_period();
 }
 

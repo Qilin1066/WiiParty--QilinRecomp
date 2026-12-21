@@ -28,11 +28,15 @@ const ConsoleSettings& console_settings();
 bool mpls_movie_seen();
 void set_mpls_movie_seen();
 
-// Fixed, as the console reports them: a USA console (SC_PRODUCT_AREA_USA),
-// 60 Hz with progressive scan on and a component cable connected, so the
-// games pick their 480p mode without asking.
+// As the console reports them: a console of the disc's region (game.hpp's
+// area_of: SC_PRODUCT_AREA_JPN 0, USA 1, EUR 2, KOR 7), 60 Hz with progressive
+// scan on and a component cable connected, so the game picks its 480p mode
+// without asking. A European console is set to 60 Hz (EuRGB60: its TV format
+// VI_EURGB60, vi.cpp), as a modern television takes it, so a PAL disc runs at
+// the same rate as the USA one.
 inline constexpr uint32_t kProductAreaUsa = 1;
 inline constexpr uint32_t kProgressive = 1;
-inline constexpr uint32_t kEuRgb60 = 0;  // a PAL console's setting: none on an NTSC one
+uint32_t product_area();  // SCGetProductArea's, for the game's region
+uint32_t eu_rgb60();      // SCGetEuRgb60Mode's: 1 on a European console, none (0) on an NTSC one
 
 }  // namespace party
