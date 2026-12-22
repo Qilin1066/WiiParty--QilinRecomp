@@ -3,6 +3,7 @@
 // (formatting, stdio), but the program is ending either way; SA_RESETHAND
 // means a second fault inside the handler just ends it.
 #include "qilin/rt/report.hpp"
+#include "qilin/rt/system.hpp"
 
 #include <cstdio>
 #include <cstdlib>
@@ -45,6 +46,15 @@ namespace {
     std::_Exit(70);
 }
 
+// ", guest 80123456" when a faulting host address lies in the guest's memory window (the report named
+// only the host address, which says nothing of where in the game's memory it was).
+void guest_note(const void* host, char* out, size_t size) {
+    out[0] = 0;
+    const uint8_t* base = guest_base();
+    const auto p = reinterpret_cast<uintptr_t>(host), b = reinterpret_cast<uintptr_t>(base);
+    if (base && p >= b && p - b < (uintptr_t{1} << 32)) std::snprintf(out, size, ", guest %08X", unsigned(p - b));
+}
+
 #if defined(_WIN32)
 LONG WINAPI on_exception(EXCEPTION_POINTERS* e) {
     const EXCEPTION_RECORD& r = *e->ExceptionRecord;
@@ -54,10 +64,12 @@ LONG WINAPI on_exception(EXCEPTION_POINTERS* e) {
                        : r.ExceptionCode == EXCEPTION_INT_DIVIDE_BY_ZERO    ? "an integer division by zero"
                        : r.ExceptionCode == EXCEPTION_IN_PAGE_ERROR         ? "a page that couldn't be read in"
                                                                             : "an exception";
-    char what[160];
-    if (r.ExceptionCode == EXCEPTION_ACCESS_VIOLATION && r.NumberParameters >= 2)
-        std::snprintf(what, sizeof what, "%s (%s address %p) at %p", kind, r.ExceptionInformation[0] == 1 ? "writing" : "reading",
-                      reinterpret_cast<void*>(r.ExceptionInformation[1]), r.ExceptionAddress);
+    char what[192], guest[32];
+    if (r.ExceptionCode == EXCEPTION_ACCESS_VIOLATION && r.NumberParameters >= 2) {
+        guest_note(reinterpret_cast<void*>(r.ExceptionInformation[1]), guest, sizeof guest);
+        std::snprintf(what, sizeof what, "%s (%s address %p%s) at %p", kind, r.ExceptionInformation[0] == 1 ? "writing" : "reading",
+                      reinterpret_cast<void*>(r.ExceptionInformation[1]), guest, r.ExceptionAddress);
+    }
     else
         std::snprintf(what, sizeof what, "%s (code %08lX) at %p", kind, static_cast<unsigned long>(r.ExceptionCode), r.ExceptionAddress);
     report_crash(what);
@@ -70,8 +82,9 @@ void on_signal(int sig, siginfo_t* info, void*) {
                        : sig == SIGILL ? "an illegal instruction"
                        : sig == SIGFPE ? "an arithmetic fault"
                                        : "an abort";
-    char what[128];
-    std::snprintf(what, sizeof what, "%s (address %p)", kind, info ? info->si_addr : nullptr);
+    char what[160], guest[32];
+    guest_note(info ? info->si_addr : nullptr, guest, sizeof guest);
+    std::snprintf(what, sizeof what, "%s (address %p%s)", kind, info ? info->si_addr : nullptr, guest);
     report_crash(what);
     std::_Exit(70);
 }

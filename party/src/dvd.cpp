@@ -226,7 +226,10 @@ int32_t read_file(Cpu& c, uint32_t start, uint32_t addr, uint32_t length, uint32
     if (it == g_by_start.end()) rt::fatal(&c, "DVD read from %09llX, which starts no file",
                                              static_cast<unsigned long long>(uint64_t{start} << 2));  // (past 4 GB on a Wii disc)
     const Entry& e = g_fst[it->second];
-    if (uint64_t{offset} + length > ((uint64_t{e.size} + 31) & ~uint64_t{31}))
+    // As the SDK checks (DVDReadAsyncPrio), the read ending less than
+    // 32 bytes (its least transfer) past the file's end. Rounding the size up to 32 refused reads it allows: a
+    // 0x100-byte file read for 0x20 at 0xF4 ends at 0x114, inside 0x120, and stopped the game.
+    if (uint64_t{offset} + length >= uint64_t{e.size} + 32)
         rt::fatal(&c, "DVD read past the end of %s (%u bytes at %u)", e.path.c_str(), length, offset);
     if (length == 0) return 0;
     const auto host = disc_file(e.path);

@@ -370,8 +370,16 @@ int main() {
         check(call("NANDMove", path, buffer) == 0 && read(home / "moved.dat") == "moved-save" && !fs::exists(folder / "nand/tmp/moved.dat"),
               "a file is moved from /tmp into the save's folder");
         { std::ofstream(folder / "nand/tmp/moved.dat", std::ios::binary) << "second"; }
-        check(call("NANDMove", path, buffer) == -6 && read(home / "moved.dat") == "moved-save" && read(folder / "nand/tmp/moved.dat") == "second",
-              "onto a file that is there: EXISTS, both left as they were");
+        check(call("NANDMove", path, buffer) == 0 && read(home / "moved.dat") == "second" && !fs::exists(folder / "nand/tmp/moved.dat"),
+              "onto a file that is there: it is replaced, as IOS's rename does");
+        fs::create_directories(folder / "nand/tmp/clash.dat");
+        { std::ofstream(home / "clash.dat", std::ios::binary) << "file"; }
+        std::strcpy(reinterpret_cast<char*>(rt::guest_ptr(path)), "/tmp/clash.dat");
+        check(call("NANDMove", path, buffer) == -8 && read(home / "clash.dat") == "file" && fs::is_directory(folder / "nand/tmp/clash.dat"),
+              "a folder onto a file: INVALID, both left as they were");
+        fs::remove_all(folder / "nand/tmp/clash.dat");
+        fs::remove(home / "clash.dat");
+        std::strcpy(reinterpret_cast<char*>(rt::guest_ptr(path)), "/tmp/moved.dat");
         fs::create_directories(folder / "nand/tmp/folder");
         { std::ofstream(folder / "nand/tmp/folder/inside.dat", std::ios::binary) << "inside"; }
         std::strcpy(reinterpret_cast<char*>(rt::guest_ptr(path)), "/tmp/folder");

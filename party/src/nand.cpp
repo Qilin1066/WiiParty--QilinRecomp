@@ -485,11 +485,27 @@ int32_t do_move(const std::string& path, const std::string& dir) {
     const fs::path to = destination / from.filename();
     std::error_code ec;
     if (!fs::exists(from, ec) || !fs::is_directory(destination, ec)) return kNoExists;
-    if (fs::exists(to, ec)) return kExists;
+    // A file or folder of the same kind there is replaced, as IOS's rename does (the one before kept in
+    // the save history first); one of the other kind is INVALID. (EXISTS failed a save made in /tmp
+    // and moved home over the last one.)
+    if (fs::exists(to, ec)) {
+        if (fs::is_directory(to, ec) != fs::is_directory(from, ec)) return kInvalid;
+        if (fs::is_directory(to, ec)) {
+            if (!fs::is_empty(to, ec)) return kExists;  // (a folder's files aren't merged)
+            fs::remove(to, ec);
+            if (ec) return kAccess;
+        } else {
+            std::string error;
+            if (!backup_save(g_root, to, error)) {
+                rt::log("saves: %s: %s isn't replaced", error.c_str(), qilin::utf8_path(to).c_str());
+                return kAccess;
+            }
+        }
+    }
     // The new name is on the disk before the game hears "moved" (write-through on Windows, the folder
     // synced elsewhere: rt::rename_file, as the safe close's), so a power cut just after a save made in
     // /tmp and moved home can't leave it in /tmp, where the game doesn't look for it. (A plain rename,
-    // as Rhythm Heaven Fever's was. Never over a file: that is EXISTS, above.)
+    // as Rhythm Heaven Fever's was.)
     rt::rename_file(from, to, ec);
     return ec ? kAccess : kOk;
 }
@@ -551,14 +567,32 @@ void NANDGetCurrentDir(Cpu& c) {
 }
 void NANDChangeDir(Cpu& c) { reply(c, do_change_dir(guest_string(c.r[3]))); }
 void NANDChangeDirAsync(Cpu& c) { reply_async(c, do_change_dir(guest_string(c.r[3])), c.r[4], c.r[5]); }  // (path, cb, block)
-void NANDGetType(Cpu& c) {  // (path, u8* type): 1 file, 2 directory
-    if (odd_path(guest_string(c.r[3]))) return reply(c, kInvalid);
-    const fs::path p = host_path(guest_string(c.r[3]));
+int32_t do_get_type(const std::string& path, uint32_t type) {  // 1 file, 2 directory
+    if (odd_path(path)) return kInvalid;
+    const fs::path p = host_path(path);
     std::error_code ec;
-    if (!fs::exists(p, ec)) return reply(c, kNoExists);
-    rt::poke8(c.r[4], fs::is_directory(p, ec) ? 2 : 1);
-    reply(c, kOk);
+    if (!fs::exists(p, ec)) return kNoExists;
+    rt::poke8(type, fs::is_directory(p, ec) ? 2 : 1);
+    return kOk;
 }
+void NANDGetType(Cpu& c) { reply(c, do_get_type(guest_string(c.r[3]), c.r[4])); }  // (path, u8* type)
+// The same, asynchronously (path, u8* type, cb, block). Wii Party has this form only: its lifted
+// body asked IOS, which isn't there, and stopped the game.
+void NANDPrivateGetTypeAsync(Cpu& c) { reply_async(c, do_get_type(guest_string(c.r[3]), c.r[4]), c.r[5], c.r[6]); }
+// (path, NANDStatus* {u32 owner, u16 group, u8 attribute, u8 permission}, cb, block): the game's
+// own files, read and written by it (owner and group both), no attributes. Its lifted body asked
+// IOS as well.
+int32_t do_get_status(const std::string& path, uint32_t status) {
+    if (odd_path(path)) return kInvalid;
+    std::error_code ec;
+    if (!fs::exists(host_path(path), ec)) return kNoExists;
+    rt::poke32(status, 0);
+    rt::poke16(status + 4, 0);
+    rt::poke8(status + 6, 0);
+    rt::poke8(status + 7, 0x3C);  // NAND_PERM_OWNER_READ | WRITE | GROUP_READ | WRITE
+    return kOk;
+}
+void NANDPrivateGetStatusAsync(Cpu& c) { reply_async(c, do_get_status(guest_string(c.r[3]), c.r[4]), c.r[5], c.r[6]); }
 // (NANDBanner*, flags, title, subtitle): a save's banner, blank, with its two
 // lines (UTF-16, 32 characters each; an empty one becomes a space).
 void NANDInitBanner(Cpu& c) {
@@ -643,6 +677,8 @@ const Hle kReplacements[] = {
     {"NANDGetCurrentDir", NANDGetCurrentDir},
     {"NANDGetHomeDir", NANDGetHomeDir},
     {"NANDGetType", NANDGetType},
+    {"NANDPrivateGetTypeAsync", NANDPrivateGetTypeAsync},
+    {"NANDPrivateGetStatusAsync", NANDPrivateGetStatusAsync},
     {"NANDInitBanner", NANDInitBanner},
     {"NANDCheck", NANDCheck},
     {"NANDCheckAsync", NANDCheckAsync},

@@ -111,6 +111,12 @@ void OSLink(Cpu& c) {
     if (!code)
         rt::fatal(&c, "the game links module %s (%u), which this program wasn't built with: build it with every module "
                   "(CMake's QILIN_PARTY_MODULES)", name, id);
+    // The module the game loaded lies in its memory (MEM1 or MEM2) as far as the disc's file reaches: a
+    // header elsewhere, or one the game hadn't read whole, was hashed from past the memory's end.
+    const uint32_t physical = m & 0x1FFFFFFFu;
+    const uint64_t module_end = uint64_t{physical} + place->size;
+    if (!((physical < 0x01800000u && module_end <= 0x01800000u) || (physical >= 0x10000000u && module_end <= 0x14000000u)))
+        rt::fatal(&c, "OSLink: module %s at %08X (%u bytes) doesn't lie in memory", name, m, place->size);
     const std::span<const uint8_t> file(rt::guest_ptr(m), place->size);
     if (qilin::sha256_hex(file) != code->sha256)
         rt::fatal(&c, "module %s as the game loaded it at %08X isn't the one this program was built from: the disc's "

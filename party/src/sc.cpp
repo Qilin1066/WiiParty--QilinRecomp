@@ -9,6 +9,7 @@
 
 #include "boot.hpp"
 #include "game.hpp"
+#include "os.hpp"
 #include "sc.hpp"
 #include "sdk.hpp"
 #include "qilin/host/paths.hpp"
@@ -63,11 +64,39 @@ void SCGetCounterBias(Cpu& c) {                   // (u32* bias) -> TRUE: the cl
 void SCGetBtDpdSensibility(Cpu& c) { c.r[3] = g_settings.ir_sensitivity; }
 void SCGetWpadSensorBarPosition(Cpu& c) { c.r[3] = g_settings.sensor_bar_top ? 1 : 0; }
 void SCGetWpadSpeakerVolume(Cpu& c) { c.r[3] = g_settings.speaker_volume; }
+// The setters return TRUE, as the SDK's (SCReplaceU8Item's answer): the argument was left in r3, so
+// a volume or mode of 0 read as a failure.
 void SCSetWpadSpeakerVolume(Cpu& c) {  // (volume): kept until the program ends (the HOME Button Menu sets it)
     g_settings.speaker_volume = static_cast<uint8_t>(c.r[3] > 127 ? 127 : c.r[3]);
+    c.r[3] = 1;
 }
 void SCGetWpadMotorMode(Cpu& c) { c.r[3] = g_settings.rumble ? 1 : 0; }
-void SCSetWpadMotorMode(Cpu& c) { g_settings.rumble = c.r[3] != 0; }
+void SCSetWpadMotorMode(Cpu& c) {
+    g_settings.rumble = c.r[3] != 0;
+    c.r[3] = 1;
+}
+// The rest of SYSCONF the game reads or writes. Wii Party links these; their lifted bodies read the
+// console's settings that SCInit (replaced) never loads, and SCFlushAsync wrote them to the flash.
+// SCGetIdleMode(SCIdleModeInfo* {u8 wc24, u8 slot light}) -> TRUE: no WiiConnect24 standby.
+void SCGetIdleMode(Cpu& c) {
+    rt::poke8(c.r[3], 0);
+    rt::poke8(c.r[3] + 1, 0);
+    c.r[3] = 1;
+}
+void SCGetScreenSaverMode(Cpu& c) { c.r[3] = 1; }  // on, the console's own (the dimming itself isn't, vi.cpp)
+// SCGetBtDeviceInfoArray(SCBtDeviceInfoArray*) -> TRUE: no remotes paired with the console (the
+// runtime's remotes need none); SCSetBtDeviceInfoArray is taken and kept nowhere.
+constexpr uint32_t kBtDeviceInfoArray = 0x461;  // BT.DINF's size: the count, 16 remotes, 6 guests
+void SCGetBtDeviceInfoArray(Cpu& c) {
+    for (uint32_t i = 0; i < kBtDeviceInfoArray; ++i) rt::poke8(c.r[3] + i, 0);
+    c.r[3] = 1;
+}
+void SCSetBtDeviceInfoArray(Cpu& c) { c.r[3] = 1; }
+// SCFlushAsync(callback(SCStatus)): the settings the game changed are the session's here (the
+// settings file is the player's): done, SC_STATUS_OK, as the flash write's interrupt would say.
+void SCFlushAsync(Cpu& c) {
+    if (const uint32_t cb = c.r[3]) post_interrupt([cb](Cpu& cc) { guest_callback(cc, cb, 0, 0); });
+}
 // MPLS.MOVIE (Wii Sports Resort): whether the MotionPlus introduction movie has
 // been shown. Not yet, the game hands over to the movie (OSExecl, exec.cpp),
 // which here marks it shown and starts the game again.
@@ -95,6 +124,11 @@ const Hle kReplacements[] = {
     {"SCSetWpadSpeakerVolume", SCSetWpadSpeakerVolume},
     {"SCGetWpadMotorMode", SCGetWpadMotorMode},
     {"SCSetWpadMotorMode", SCSetWpadMotorMode},
+    {"SCGetIdleMode", SCGetIdleMode},
+    {"SCGetScreenSaverMode", SCGetScreenSaverMode},
+    {"SCGetBtDeviceInfoArray", SCGetBtDeviceInfoArray},
+    {"SCSetBtDeviceInfoArray", SCSetBtDeviceInfoArray},
+    {"SCFlushAsync", SCFlushAsync},
     {"SCGetMplsMoviePlay", SCGetMplsMoviePlay},
     {"SCGetEULA", SCGetEULA},
     {"SCGetSimpleAddressRegionIdHi", SCGetSimpleAddressRegionIdHi},

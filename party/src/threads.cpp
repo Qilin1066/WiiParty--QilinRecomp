@@ -700,6 +700,9 @@ void OSInitMutex(Cpu& c) {
     std::memset(rt::guest_ptr(c.r[3]), 0, 0x18);
     g_waiters.erase(c.r[3]);
     g_owned.erase(c.r[3]);
+    // A mutex made again while a thread still held it is no longer that thread's: left on its list,
+    // the thread's end (or cancel) released it again later, taking it from whoever held it by then.
+    for (auto& entry : g_threads) std::erase(entry.second->mutexes, c.r[3]);
 }
 void lock_mutex(Cpu& c, uint32_t m) {
     Thread* me = g_current;

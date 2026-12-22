@@ -345,9 +345,11 @@ uint32_t mixer_control(uint32_t m) {  // each group of five guest bits encodes o
         for (unsigned bits = 0; bits < table.size(); ++bits) {
             const unsigned left = (bits & 1) ? 1 : 0;
             const unsigned right = (bits & 2) ? 4 : 0;
-            const unsigned stereo_ramp = (bits & 4) ? 15 : 0;
+            // (The ramp bits ramp what the other bits mix: a voice mixed only left, ramping, was mixed
+            // right too, as was the surround of one ramping its surround it didn't mix.)
+            const unsigned stereo_ramp = (bits & 4) ? 10 : 0;  // LRamp | RRamp
             const unsigned surround = (bits & 8) ? 16 : 0;
-            const unsigned surround_ramp = (bits & 16) ? 48 : 0;
+            const unsigned surround_ramp = (bits & 16) ? 32 : 0;  // SRamp
             table[bits] = static_cast<uint8_t>(left | right | stereo_ramp | surround | surround_ramp);
         }
         return table;
@@ -742,6 +744,7 @@ void output_remotes(Cpu& c, const uint32_t* addr) {
 }
 
 u16 g_list[512];
+uint16_t g_list_size = 0;  // the halfwords of g_list the current list has
 
 void run_list(Cpu& c) {
     // The two numberings: the old one has a separate "PB address" command and
@@ -753,7 +756,8 @@ void run_list(Cpu& c) {
     unsigned i = 0;
     uint32_t pb = 0;
     const auto next = [&] {
-        if (i >= std::size(g_list)) rt::fatal(&c, "an AX command list runs past 512 halfwords");
+        // (Within the list the game sent: past it, the halfwords were the last list's.)
+        if (i >= g_list_size) rt::fatal(&c, "an AX command runs past the end of its list (%u halfwords)", unsigned(g_list_size));
         return g_list[i++];
     };
     const auto addr = [&] {
@@ -761,6 +765,11 @@ void run_list(Cpu& c) {
         return hilo(hi, next());
     };
     for (;;) {
+        if (i >= g_list_size) {  // a list with no End: it ends where it does (it ran on into the last list's commands)
+            static bool said = false;
+            if (!said) said = true, rt::log("dsp: an AX command list of %u halfwords has no End command", unsigned(g_list_size));
+            return;
+        }
         const u16 cmd = next();
         const size_t n = old ? std::size(kOld) : std::size(kNew);
         if (cmd >= n) rt::fatal(&c, "AX command %u: not known to this microcode", cmd);
@@ -813,7 +822,6 @@ void run_list(Cpu& c) {
 
 enum class State { ListSize, ListAddress, NextTask, Upload };
 State g_state = State::ListSize;
-uint16_t g_list_size = 0;
 
 }  // namespace
 
