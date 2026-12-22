@@ -13,6 +13,12 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 
 ## [Unreleased]
 
+## [0.2.7] - 2026-12-22
+
+- Expand Wii disc inputs and graphics controls.
+- Improve ARM64 and sanitizer build reliability.
+- Redact local profile paths in crash reports and GPU captures.
+
 ## [0.2.6] - 2026-12-19
 
 - Reduce overhead in rendering, audio, input and runtime scheduling.

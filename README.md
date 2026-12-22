@@ -8,6 +8,8 @@ It is one of the QilinRecomp Wii projects and started from the runtime of the fa
 
 ## Your disc
 
+**Expanded disc inputs.** RVZ and WIA support bzip2 compression, and the launcher accepts the extracted `DATA` folder or `sys/main.dol`. A later `SUPE01` revision can use the supported build when its `main.dol` matches exactly. Other executables and regional builds need their own library plans.
+
 WIA and RVZ images support bzip2 compression.
 
 Point the launcher at the extracted folder with `sys/` and either `files/` or `root/`, or its enclosing folder if the data is in `DATA/`.
@@ -17,7 +19,7 @@ Another revision of a supported disc ID can use the existing build if its `main.
 | Game | Release | Disc ID | Revision | `main.dol` SHA-256 | Standing |
 |---|---|---|---|---|---|
 | Wii Party | USA | `SUPE01` | 0 | `f8f46694f942ded88fa6952ca5f93701100d304d63407978d4c700c1bdceab6c` (SHA-1 `93b41984897b3f1622dcf56a56d89b56a85bb47f`) | supported: played and checked here |
-| Wii Party | Europe, Japan, Korea (`SUPP01`, `SUPJ01`, `SUPK01`), or another revision | | any | | unchecked: not buildable yet, needs a library plan of its own (its `main.dol` and its REL modules); please report yours with its SHA-256 |
+| Wii Party | Europe, Japan, Korea (`SUPP01`, `SUPJ01`, `SUPK01`), or a revision with a different executable | | any | | unchecked: not buildable yet, needs a library plan of its own (its `main.dol` and its REL modules); please report yours with its SHA-256 |
 
 No Wii Party build is described from a decompilation.
 
