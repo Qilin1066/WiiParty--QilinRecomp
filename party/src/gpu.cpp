@@ -76,6 +76,7 @@ constexpr uint32_t kFifoAddress = 0x1FFFFFE0u & ~0x04000000u;
 // ---- the decoder's state
 std::array<uint32_t, 256> g_cpmem{};  // CP registers set by LOAD_CP_REG (VCD at 0x50/0x60, VAT at 0x70/0x80/0x90 + n)
 std::array<uint32_t, 256> g_bp{};     // BP registers (24-bit)
+bool g_bp_mask_set = false;           // BP 0xFE written since the last BP write: the next one is masked
 std::vector<uint32_t> g_xf(0x1058);   // XF memory and registers
 Stats g_stats;
 
@@ -168,6 +169,14 @@ std::array<unsigned, 8> vertex_sizes;
 uint32_t valid_vertex_sizes = 0;
 
 void write_cp_register(uint8_t reg, uint32_t value) {
+    // The command processor decodes a register by its group (the high four bits) and, for the vertex
+    // attribute tables, the format (the low three): 0x58 is the vertex descriptor's 0x50, 0x7B the
+    // table 0x73. Kept as written, such an alias was lost and the vertex size read went wrong.
+    switch (reg & 0xF0u) {
+    case 0x30: case 0x40: case 0x50: case 0x60: reg = static_cast<uint8_t>(reg & 0xF0u); break;
+    case 0x70: case 0x80: case 0x90: reg = static_cast<uint8_t>(reg & 0xF7u); break;
+    default: break;
+    }
     if (g_cpmem[reg] == value) return;
     g_cpmem[reg] = value;
     if (reg == 0x50 || reg == 0x60) {
@@ -264,14 +273,17 @@ thread_local bool tl_gpu_thread = false;
 Cpu* reported(Cpu& c) { return tl_gpu_thread ? nullptr : &c; }
 
 void on_bp(Cpu& c, uint32_t reg, uint32_t value) {
-    // A BP write is masked by the mask register (0xFE), which then resets.
+    // A BP write is masked by the mask register (0xFE), which then resets to every bit. A mask of 0
+    // writes nothing (it was taken for no mask at all, and wrote every bit).
     const uint32_t before = g_bp[reg];
     if (reg != 0xFE) {
-        const uint32_t mask = g_bp[0xFE] ? g_bp[0xFE] : 0xFFFFFFu;
+        const uint32_t mask = g_bp_mask_set ? g_bp[0xFE] : 0xFFFFFFu;
         g_bp[reg] = (g_bp[reg] & ~mask) | (value & mask);
         g_bp[0xFE] = 0;
+        g_bp_mask_set = false;
     } else {
-        g_bp[0xFE] = value;
+        g_bp[0xFE] = value & 0xFFFFFFu;
+        g_bp_mask_set = true;
         return;
     }
     gx::bp_written(reg, g_bp[reg], g_bp[reg] != before);
@@ -282,7 +294,8 @@ void on_bp(Cpu& c, uint32_t reg, uint32_t value) {
     case 0x45: pe_finish(); break;                                  // draw done
     case 0x47: pe_token(static_cast<uint16_t>(value), false); break;  // token
     case 0x48: pe_token(static_cast<uint16_t>(value), true); break;   // token with interrupt
-    case 0x52:                                                      // EFB copy
+    case 0x52:                                                      // EFB copy (what the mask let through)
+        value = g_bp[reg];
         if (value & (1u << 14)) {
             ++g_stats.xfb_copies, g_xfb_copied = true;
             if (g_dff_recording) gx::mark_captured_frame();  // this copy ends the captured frame
@@ -313,8 +326,17 @@ void call_display_list(Cpu& c, uint32_t address, uint32_t size) {
     ++g_stats.display_lists;
     size_t used = 0;
     g_dl_address = physical, g_dl_size = size;
-    decode(c, rt::guest_ptr(physical | 0x80000000u), size, used, true);
+    const uint8_t* list = rt::guest_ptr(physical | 0x80000000u);
+    decode(c, list, size, used, true);
     g_dl_address = 0;
+    // A command the list cuts short (its size too small for what it holds: a vertex format that
+    // doesn't match the list's) ends it; what was left of it was skipped without a word.
+    if (used < size && std::any_of(list + used, list + size, [](uint8_t b) { return b != 0; })) {
+        static bool said = false;
+        if (!said)
+            said = true, rt::log("gpu: a display list at %08X ends inside a command (%02X, %u of its %u bytes left): the rest is skipped",
+                                 address, unsigned(list[used]), unsigned(size - used), size);
+    }
 }
 
 // The last primitive decoded, for bad_command: a wrong vertex size is the
@@ -792,7 +814,12 @@ void decode(Cpu& c, const uint8_t* data, size_t size, size_t& used, bool in_disp
             n = 5;
         } else if (op == 0x40) {  // CALL_DL: address, size
             if (left < 9) return;
-            if (in_display_list) rt::fatal(reported(c), "GX display list calls another display list");
+            if (in_display_list) {
+                // The command processor doesn't call a display list from one: the call is skipped and the
+                // list goes on (it stopped the game).
+                static bool said = false;
+                if (!said) said = true, rt::log("gpu: a display list calls another display list (%08X): skipped", unsigned(be32(p + 1)));
+            } else {
             if (g_dff_recording) {
                 char line[96];
                 g_dl_call_at = g_dff->bytes.size();
@@ -802,6 +829,7 @@ void decode(Cpu& c, const uint8_t* data, size_t size, size_t& used, bool in_disp
                 gx::dff_use_memory(be32(p + 1) & 0x1FFFFFE0u, be32(p + 5) & ~31u);
             }
             call_display_list(c, be32(p + 1), be32(p + 5));
+            }
             n = 9;
         } else if (op == 0x44 || op == 0x48) {  // metrics; invalidate the vertex cache
             n = 1;
@@ -1156,7 +1184,28 @@ uint32_t peek_z_read(Cpu& c, uint32_t a, unsigned size) {
     return 0x00FFFFFFu;
 }
 void peek_z_write(Cpu& c, uint32_t a, uint32_t v, unsigned size) {
-    rt::fatal(&c, "a %u-byte write (%08X) to the EFB's depth at %08X: pokes aren't modelled", size, v, a);
+    // GXPokeZ: the renderer's EFB isn't the CPU's to write, so a poke is let go (logged once); it
+    // stopped the game.
+    if (size != 4) rt::fatal(&c, "a %u-byte write (%08X) to the EFB's depth at %08X", size, v, a);
+    static bool said = false;
+    if (!said) said = true, rt::log("gpu: the game writes the EFB's depth (GXPokeZ, first at %u,%u): not modelled, let go", (a >> 2) & 0x3FFu,
+                                    (a >> 12) & 0x3FFu);
+}
+// The EFB's colour (GXPeekARGB and GXPokeARGB: 0xC8000000 | y << 12 | x << 2): as for its depth,
+// the picture is the renderer's, so a peek reads opaque black and a poke is let go (each logged
+// once). The range wasn't mapped: either stopped the game as a store to no device.
+uint32_t peek_color_read(Cpu& c, uint32_t a, unsigned size) {
+    if (size != 4) rt::fatal(&c, "a %u-byte read of the EFB's colour at %08X", size, a);
+    static bool said = false;
+    if (!said) said = true, rt::log("gpu: the game reads the EFB's colour (GXPeekARGB, first at %u,%u): opaque black", (a >> 2) & 0x3FFu,
+                                    (a >> 12) & 0x3FFu);
+    return 0xFF000000u;
+}
+void peek_color_write(Cpu& c, uint32_t a, uint32_t v, unsigned size) {
+    if (size != 4) rt::fatal(&c, "a %u-byte write (%08X) to the EFB's colour at %08X", size, v, a);
+    static bool said = false;
+    if (!said) said = true, rt::log("gpu: the game writes the EFB's colour (GXPokeARGB, first at %u,%u): not modelled, let go", (a >> 2) & 0x3FFu,
+                                    (a >> 12) & 0x3FFu);
 }
 }  // namespace
 
@@ -1169,6 +1218,7 @@ void init_gpu() {
     map_mmio({0xCC001000u, 0xCC001080u, "the pixel engine", read_reg, write_reg});
     map_mmio({0xCC003000u, 0xCC003100u, "the processor interface", read_reg, write_reg});
     map_mmio({0xCC008000u, 0xCC008020u, "the write-gather pipe", read_reg, write_reg});
+    map_mmio({0xC8000000u, 0xC8400000u, "the EFB's colour (GXPeekARGB)", peek_color_read, peek_color_write});
     map_mmio({0xC8400000u, 0xC8800000u, "the EFB's depth (GXPeekZ)", peek_z_read, peek_z_write});
     rt::g_pipe_write = pipe_write;  // the stores' direct route (cpu.hpp)
     add_timer_source(poll_pe, pe_deadline);

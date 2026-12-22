@@ -1165,7 +1165,9 @@ PipelineKey pipeline_key(const uint32_t* bp, bool& alpha_target) {
     const bool alpha_update = ((blend >> 4) & 1) && alpha_target;
     const bool constant_alpha = ((dst_alpha >> 8) & 1) && alpha_update;
     uint8_t src = 1, dst = 0, src_a = 1, dst_a = 0;
-    if (blend & 1) {
+    // The subtract bit comes first, blend enable or not (the hardware's order, Dolphin's RenderState):
+    // a subtract written without the enable bit drew as no blending at all, or as a logic op.
+    if ((blend & 1) || ((blend >> 11) & 1)) {
         k.blend = 1;
         if ((blend >> 11) & 1) {  // subtract: dst - src, factors one
             k.op = k.op_alpha = 2;  // VK_BLEND_OP_REVERSE_SUBTRACT
@@ -1610,7 +1612,9 @@ static void record_primitive_timed(const Registers& r, uint8_t opcode, const uin
     d.depth_test = z & 1;
     d.depth_func = uint8_t((z >> 1) & 7);  // GX's and Vulkan's compare ops number alike
     d.depth_write = (z >> 4) & 1;
-    if ((r.bp[0x43] & 7) >= 3) d.depth_test = 0, d.depth_write = 0;  // no Z in this pixel format
+    // No Z in the YUV pixel formats; Z24 (3) is a Z buffer of its own and keeps it (drawn in it, a
+    // scene lost its depth test).
+    if ((r.bp[0x43] & 7) >= 4) d.depth_test = 0, d.depth_write = 0;
     // Z textures change the depth written only when Z is compared after texturing
     // (BP 0x43 bit 6 clear); then the shader writes depth.
     if (((r.bp[0xF5] >> 2) & 3) != 0 && d.depth_test && !((r.bp[0x43] >> 6) & 1)) d.pipeline.depth_out = 1;
@@ -1725,6 +1729,19 @@ static void record_copy_timed(const Registers& r, uint32_t command) {
     c.clear_rgba[1] = uint8_t((gb >> 8) & 255), c.clear_rgba[2] = uint8_t(gb & 255);
     if (!alpha_target) c.clear_rgba[3] = 255;
     c.clear_z = r.bp[0x51] & 0xFFFFFF;
+    // The clear as the EFB's format keeps it: six bits a channel in RGBA6_Z24, 5-6-5 and a 16-bit Z in
+    // RGB565_Z16 (each widened back as the EFB reads: the top bits repeated). A cleared alpha of 0x80
+    // read as 0x80, where the EFB holds 0x82, and blends and alpha tests against it differed.
+    const auto widen = [](unsigned v, unsigned bits) { return uint8_t((v << (8 - bits)) | (v >> (2 * bits - 8))); };
+    if ((r.bp[0x43] & 7) == 1) {
+        for (uint8_t& ch : c.clear_rgba) ch = widen(ch >> 2, 6);
+        if (!alpha_target) c.clear_rgba[3] = 255;
+    } else if ((r.bp[0x43] & 7) == 2) {
+        c.clear_rgba[0] = widen(c.clear_rgba[0] >> 3, 5);
+        c.clear_rgba[1] = widen(c.clear_rgba[1] >> 2, 6);
+        c.clear_rgba[2] = widen(c.clear_rgba[2] >> 3, 5);
+        c.clear_z = (c.clear_z >> 8) << 8 | (c.clear_z >> 16);  // Z16, widened to 24 bits
+    }
     if (c.to_xfb) {
         // The frame buffer's height after vertical scaling (BP 0x4E: 256 / scale).
         const uint32_t yscale = r.bp[0x4E] & 0x1FF;

@@ -302,7 +302,10 @@ bool Blender::pair(const gx::Frame& prev, const gx::Frame& cur) {
         for (int i = 0; i < 3; ++i) step += (vp.to.t[i] - vp.from.t[i]) * (vp.to.t[i] - vp.from.t[i]);
         step = std::sqrt(step);
         const float dot = std::fabs(pa.q[0] * pb.q[0] + pa.q[1] * pb.q[1] + pa.q[2] * pb.q[2] + pa.q[3] * pb.q[3]);
-        const bool rigid = pa.rigid && pb.rigid && std::fabs(pa.s[0] - 1) < 1e-2f && std::fabs(pb.s[0] - 1) < 1e-2f && pa.s[2] > 0 && pb.s[2] > 0;
+        // (Each axis of unit scale, not only the first: a view squashed in Y or Z passed, and its
+        // rigid inverse was wrong.)
+        const auto unit = [](const auto& p) { return std::fabs(p.s[0] - 1) < 1e-2f && std::fabs(p.s[1] - 1) < 1e-2f && std::fabs(std::fabs(p.s[2]) - 1) < 1e-2f; };
+        const bool rigid = pa.rigid && pb.rigid && unit(pa) && unit(pb) && pa.s[2] > 0 && pb.s[2] > 0;
         const bool cut = !rigid || dot < kCutTurn || (step > kCutStep * far_z && last_step_[v] >= 0 && step > 6.0f * last_step_[v]) ||
                          (last_step_[v] < 0 && far_z > 0 && step > kCutStep * far_z);
         if (g_probe) {
@@ -561,6 +564,8 @@ void Blender::states(const gx::Frame& cur, float phase, gx::State* out) {
                 float (*to)[4] = s.nrmmtx + 3 * slot;
                 for (int a = 0; a < 3; ++a)
                     for (int b = 0; b < 3; ++b) to[a][b] = e[a] * nr[0][b] + e[3 + a] * nr[1][b] + e[6 + a] * nr[2][b];
+            } else {
+                continue;  // (no normal matrix to follow it: the position matrix left as drawn too, lit as it's placed)
             }
             std::memcpy(s.posmtx + 3 * slot, m, 48);
         }

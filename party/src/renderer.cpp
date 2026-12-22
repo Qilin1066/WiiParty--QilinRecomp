@@ -89,8 +89,8 @@ struct Push {
 // GX's logic ops as blending, for GPUs without logic ops (Dolphin's
 // ApproximateLogicOpWithBlending): blend on or off, reverse-subtract, the
 // Vulkan factors (alpha as colour), and what the shader must do to its output
-// (1 output 0, 2 output 1, 3 invert). Exact for clear, copy, no-op, invert,
-// copy-inverted and set; close for the rest.
+// (1 output 0, 2 output 1, 3 invert). Exact for every op but or-reverse and
+// nand, which no blend makes: close for those two.
 struct LogicBlend {
     bool blend, subtract;
     VkBlendFactor src, dst;
@@ -99,18 +99,18 @@ struct LogicBlend {
 constexpr LogicBlend kLogicBlend[16] = {
     {false, false, VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_ZERO, 1},                                    // clear
     {true, false, VK_BLEND_FACTOR_DST_COLOR, VK_BLEND_FACTOR_ZERO, 0},                               // and
-    {true, true, VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_ONE_MINUS_SRC_COLOR, 0},                       // and reverse
+    {true, false, VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR, VK_BLEND_FACTOR_ZERO, 0},                     // and reverse: s(1-d)
     {false, false, VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_ZERO, 0},                                    // copy
     {true, true, VK_BLEND_FACTOR_DST_COLOR, VK_BLEND_FACTOR_ONE, 0},                                 // and inverted
     {true, false, VK_BLEND_FACTOR_ZERO, VK_BLEND_FACTOR_ONE, 0},                                     // no-op
     {true, false, VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR, VK_BLEND_FACTOR_ONE_MINUS_SRC_COLOR, 0},      // xor
     {true, false, VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR, VK_BLEND_FACTOR_ONE, 0},                      // or
-    {true, false, VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR, VK_BLEND_FACTOR_ONE_MINUS_SRC_COLOR, 0},      // nor
-    {true, false, VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR, VK_BLEND_FACTOR_ZERO, 0},                     // equivalent
+    {true, false, VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR, VK_BLEND_FACTOR_ZERO, 3},                     // nor: (1-s)(1-d)
+    {true, false, VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR, VK_BLEND_FACTOR_ONE_MINUS_SRC_COLOR, 3},      // equivalent: (1-s) xor d
     {true, false, VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR, VK_BLEND_FACTOR_ZERO, 2},                     // invert
     {true, false, VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_ONE_MINUS_DST_ALPHA, 0},                      // or reverse
     {false, false, VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_ZERO, 3},                                    // copy inverted
-    {true, false, VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR, VK_BLEND_FACTOR_ONE, 0},                      // or inverted
+    {true, false, VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR, VK_BLEND_FACTOR_ONE, 3},                      // or inverted: (1-s) or d
     {true, false, VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR, VK_BLEND_FACTOR_ONE_MINUS_SRC_COLOR, 0},      // nand
     {false, false, VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_ZERO, 2},                                    // set
 };
@@ -1519,8 +1519,10 @@ struct Renderer::Impl {
         sci.mipLodBias = s.mip ? std::clamp(float(s.lod_bias) / 32.0f + lod_bias, -most, most) : 0.0f;
         // Anisotropic filtering: the game's own (GX filters up to 4x, a floor
         // at a grazing angle relies on it), or more as an enhancement. Linear
-        // filtering throughout while it's on, as Dolphin has it.
-        const float wanted = std::max(float(1u << s.max_aniso), anisotropy);
+        // filtering throughout while it's on, as Dolphin has it. The player's
+        // only for a texture the game filters: one it samples by the nearest
+        // texel (a font, an icon, pixel art) stays sharp, where it was blurred.
+        const float wanted = std::max(float(1u << s.max_aniso), s.min_linear || s.mag_linear ? anisotropy : 1.0f);
         if (wanted > 1.0f && gpu.max_anisotropy > 1.0f) {
             sci.anisotropyEnable = VK_TRUE;
             sci.maxAnisotropy = std::min(wanted, gpu.max_anisotropy);

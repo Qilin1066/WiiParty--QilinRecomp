@@ -822,11 +822,22 @@ uint64_t hash_texture(uint32_t address, const uint8_t* src, uint32_t bytes) {
     return h;
 }
 
+bool in_memory(uint32_t phys, uint32_t size) {
+    const uint64_t a = phys & 0x1FFFFFFFu, end = a + size;
+    return (a < 0x01800000u && end <= 0x01800000u) || (a >= 0x10000000u && end <= 0x14000000u);
+}
 const uint8_t* guest(uint32_t phys, uint32_t size) {
-    const uint32_t a = phys & 0x1FFFFFFFu;
-    if ((a < 0x01800000u && a + size <= 0x01800000u) || (a >= 0x10000000u && a + size <= 0x14000000u))
-        return rt::guest_ptr(0x80000000u | a);
+    if (in_memory(phys, size)) return rt::guest_ptr(0x80000000u | (phys & 0x1FFFFFFFu));
     rt::fatal(nullptr, "a texture of %u bytes at %08X is outside MEM1 and MEM2", size, phys);
+}
+// A texture or palette the game points at outside memory (a texture object left over from a freed
+// one, a level count past its data): drawn without it, as with no texture, and said once. It
+// stopped the game.
+bool outside_memory(const char* what, uint32_t phys, uint32_t size) {
+    if (in_memory(phys, size)) return false;
+    static bool said = false;
+    if (!said) said = true, rt::log("render: %s of %u bytes at %08X is outside MEM1 and MEM2: left out", what, size, phys);
+    return true;
 }
 
 using Key = std::tuple<uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint64_t>;  // address, format, w, h, levels, palette
@@ -1621,6 +1632,7 @@ static int32_t texture_lookup(const uint32_t* bp, unsigned map, Frame& frame, ui
 
 void load_tlut(uint32_t source, uint32_t tmem_address, uint32_t bytes) {
     if (tmem_address + bytes > sizeof g_tmem) rt::fatal(nullptr, "a palette load runs past TMEM (%u bytes at %X)", bytes, tmem_address);
+    if (outside_memory("a palette", source, bytes)) return;
     std::memcpy(g_tmem + tmem_address, guest(source, bytes), bytes);
     g_palette_hash_valid = 0;
     forget_memo();
@@ -1650,14 +1662,15 @@ static int32_t texture_lookup(const uint32_t*, unsigned, Frame& frame, uint32_t&
     w = (image0 & 0x3FF) + 1;
     h = ((image0 >> 10) & 0x3FF) + 1;
     const unsigned format = (image0 >> 20) & 15;
-    if (address == 0) return -1;
-
     if (auto c = g_copies.find(address); c != g_copies.end()) {  // an EFB copy, if memory still holds what it did
         if (c->second.width == w && c->second.height == h && c->second.ram == ram_hash(address, w, h, c->second.bits)) {
             c->second.used = g_frame;
             return c->second.id;
         }
     }
+    // (No texture at 0 unless an EFB copy was made there: physical 0 is memory, and a copy to it was
+    // never found.)
+    if (address == 0) return -1;
     // Mip levels: as many as the sampler can reach.
     uint32_t levels = 1;
     if (((mode0 >> 5) & 3) != 0) {
@@ -1670,6 +1683,7 @@ static int32_t texture_lookup(const uint32_t*, unsigned, Frame& frame, uint32_t&
         lh = std::max(1u, lh / 2);
         bytes += texture_bytes(format, lw, lh);
     }
+    if (outside_memory("a texture", address, bytes)) return -1;
     const uint8_t* src = guest(address, bytes);
     if (g_dff_use) [[unlikely]] dff_use_memory(address, bytes);
     const uint8_t* palette = nullptr;
@@ -1697,6 +1711,8 @@ static int32_t texture_lookup(const uint32_t*, unsigned, Frame& frame, uint32_t&
         it->second.used = g_frame;
         return it->second.id;
     }
+    // Made again: another map's memo of the same registers would still hand out the one replaced.
+    if (found) forget_memo();
     Texture t;
     t.id = g_next_id++;
     t.width = w;
@@ -1746,7 +1762,13 @@ int32_t texture_from_copy(uint32_t address, uint32_t w, uint32_t h, uint32_t for
     forget_memo();
     auto& e = g_copies[address & 0x1FFFFFFFu];
     if (e.id) frame.released.push_back(e.id);
-    e = {g_next_id++, w, h, copy_bits(format), ram_hash(address, w, h, copy_bits(format)), g_frame};
+    // (A copy to memory that isn't there, a stray destination: kept for the renderer, its memory
+    // unhashed, and never found by a texture, which can't be read from there either. Hashed, it
+    // stopped the game.)
+    const uint32_t bits = copy_bits(format);
+    const uint32_t bytes = uint32_t(std::min<uint64_t>(uint64_t(w) * h * bits / 8, 0xFFFFFFFFu));
+    const uint64_t ram = outside_memory("an EFB copy", address, bytes) ? 0 : ram_hash(address, w, h, bits);
+    e = {g_next_id++, w, h, bits, ram, g_frame};
     return e.id;
 }
 

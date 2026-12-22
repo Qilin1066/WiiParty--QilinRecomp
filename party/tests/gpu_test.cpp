@@ -511,6 +511,30 @@ int main(int argc, char** argv) {
     check(colors.draws - after.draws == 2 && colors.vertices - after.vertices == 6,
           "vertex colours in the undefined formats 6 and 7 take four bytes (two primitives of 3 vertices)");
 
+    // A CP register written by an alias (0x79 is the attribute table 0x71: the low three bits pick
+    // the table): its colour is RGB565 now, two bytes. Kept apart, the table stayed four-byte colours
+    // and the decoder lost its place.
+    cp(c, 0x79, 1u | (4u << 1) | (0u << 14));
+    byte(c, 0x91), byte(c, 0), byte(c, 3);
+    for (int v = 0; v < 3; ++v) word(c, 0x3F800000u), word(c, 0x3F800000u), word(c, 0xBF000000u), byte(c, 0xF8), byte(c, 0x00);
+    flush(c);
+    party::catch_up_gpu();
+    const party::Stats aliased = party::gpu_stats();
+    check(aliased.draws - colors.draws == 1 && aliased.vertices - colors.vertices == 3,
+          "a vertex attribute table written by its alias (0x79 for 0x71) sets that table");
+    cp(c, 0x71, 1u | (4u << 1) | (7u << 14));  // (back to four-byte colours, for what follows)
+
+    // The BP mask: 0 writes nothing (it was taken for every bit). The EFB copy written under it keeps
+    // its last value, a texture copy, not the frame's end its new value would be.
+    bp(c, 0x52, 0);  // a texture copy, unmasked
+    bp(c, 0xFE, 0);
+    bp(c, 0x52, 1u << 14);
+    flush(c);
+    party::catch_up_gpu();
+    const party::Stats masked = party::gpu_stats();
+    check(masked.xfb_copies == aliased.xfb_copies && masked.texture_copies == aliased.texture_copies + 2,
+          "a BP write under a mask of 0 changes nothing (the copy it starts is the register's old one)");
+
     // The matrix indices of vertices without their own: XF's registers 0x1018 and 0x1019 set them
     // as the CP's 0x30 and 0x40 do, the last written of either counting. Wii Sports' golf sets its
     // ground's shadow texgens' matrix in XF's alone; taken from the CP's, the shadows were lost.
