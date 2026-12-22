@@ -219,7 +219,7 @@ void personal(Editor& e, mii::Raw& m) {
     for (const FieldId f : {mii::kHeight, mii::kBuild}) {
         int v = int(mii::get(m, f));
         ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14);
-        if (ImGui::SliderInt(mii::field(f).label, &v, 0, 127, "%d (64: middle)",
+        if (ImGui::SliderInt(mii::field(f).label, &v, 0, std::max(127, int(mii::get(m, f))), "%d (64: middle)",
                              ImGuiSliderFlags_AlwaysClamp))
             mii::set(m, f, unsigned(v)), changed = true;
     }
@@ -343,7 +343,8 @@ void mii_page() {
 
     // Import and export.
     ImGui::SeparatorText("Bring Miis, or take them along");
-    if (ImGui::Button("Import now")) {
+    // (Edits not yet saved are saved first, into the save history the import keeps: it threw them away.)
+    if (ImGui::Button("Import now") && (!e.dirty || e.save())) {
         std::string said;
         const unsigned n = mii::import_drops(qilin::host::user_folder(), e.dir, [&](const std::string& line) { said += line + "\n"; });
         if (n) e.load();

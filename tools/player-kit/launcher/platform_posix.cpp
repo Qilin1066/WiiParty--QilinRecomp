@@ -130,6 +130,8 @@ std::expected<void, std::string> swap_in(const fs::path& target, const fs::path&
         // it in a single rename. SD cards may not support hard links.
         fs::path backup = previous;
         backup += ".tmp." + std::to_string(getpid());
+        // (One left by an earlier run whose pid this one has again: it failed every swap after.)
+        fs::remove(backup, ec);
         fs::create_hard_link(target, backup, ec);
         if (ec) {
             if (ec == std::errc::file_exists) return std::unexpected(ec.message());
@@ -227,7 +229,7 @@ fs::path find_program(std::string_view name) {
         const size_t end = std::min(rest.find(':'), rest.size());
         const std::string_view dir = rest.substr(0, end);
         rest.remove_prefix(std::min(end + 1, rest.size()));
-        if (dir.empty()) continue;
+        if (dir.empty() || dir.front() != '/') continue;  // (a relative entry, "." or "bin", ran the current folder's program)
         const fs::path p = fs::path(std::string(dir)) / std::string(name);
         if (access(p.c_str(), X_OK) == 0) return p;
     }
@@ -330,7 +332,11 @@ std::expected<void, std::string> transfer(const std::string& url, const std::vec
                     return (a >= 'A' && a <= 'Z' ? char(a - 'A' + 'a') : a) == b;
                 })) {
                 const std::string_view where = trim(header.substr(9));
-                if (!where.starts_with("https://") && !where.starts_with("/")) insecure = true;
+                // Insecure only for another scheme: a relative Location ("download/x", "../x")
+                // stays on the https site it came from, and was refused.
+                const size_t colon = where.find(':'), slash = where.find('/');
+                const bool has_scheme = colon != std::string_view::npos && (slash == std::string_view::npos || colon < slash);
+                if (has_scheme && !where.starts_with("https://")) insecure = true;
             }
         }
         said = std::string(trim(kept));

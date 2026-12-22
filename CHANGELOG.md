@@ -13,6 +13,14 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 
 ## [Unreleased]
 
+- Give each controller its own Wii Remote by default, with shake, sideways, recentre and twist on the pad; a held Shake keeps shaking and quick presses queue up.
+- Let a Wii Remote the game disconnects come back with a button press, and report real controllers' battery levels.
+- Fix several GX accuracy issues: logic-op blending, CP register aliases, the BP mask, blend subtract, Z24 depth, clear colours per EFB format and EFB peeks and pokes.
+- Stop the game far less often on bad textures, palettes, display lists, EFB copies and unknown NAND/SC calls.
+- Check RVZ, WIA and GCZ images more strictly and extract them with the right free-space estimate.
+- Fix NANDMove onto an existing file, AX ramps and command lists, DVD read bounds and OSInitMutex on a held mutex.
+- Fix launcher updates, PATH lookup, wget redirects and typed disc paths; Alt+keypad Enter toggles full screen.
+
 ## [0.2.7] - 2026-12-22
 
 - Expand Wii disc inputs and graphics controls.

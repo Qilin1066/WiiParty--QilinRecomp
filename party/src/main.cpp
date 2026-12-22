@@ -567,7 +567,8 @@ int main(int argc, char** argv) {
         if (std::strcmp(argv[i], "--check-speaker") == 0) check_speaker = headless = true;
         else if (std::strcmp(argv[i], "--headless") == 0) headless = true;
         else if (std::strcmp(argv[i], "--offscreen") == 0) offscreen = true;
-        else if (std::strncmp(argv[i], "--", 2) == 0 && !folder) unknown = argv[i], i = argc;  // (taken for the disc's folder, it said that "doesn't exist")
+        // (After the folder as well as before: there it only printed the usage, not the option at fault.)
+        else if (std::strncmp(argv[i], "--", 2) == 0) unknown = argv[i], i = argc;  // (taken for the disc's folder, it said that "doesn't exist")
         else if (!folder) folder = argv[i];
         else folder = nullptr, i = argc;  // too many: usage
     }

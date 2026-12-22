@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <atomic>
 #include <cerrno>
 #include <chrono>
@@ -105,7 +106,10 @@ inline ControllerPaths load_controller_paths(const std::filesystem::path& direct
          !ec && it != end && paths.size() < 1024; it.increment(ec)) {
         // A staging file a write cut short left (the program closed between writing and renaming
         // it): removed once an hour old, rather than kept for ever.
-        if (it->path().filename().string().starts_with(".pending-")) {
+        // (native(), not string(): on Windows string() throws for a name the code page can't hold,
+        // and one such file stopped the program at start.)
+        const auto name = it->path().filename().native();
+        if (name.size() >= 9 && std::equal(name.begin(), name.begin() + 9, ".pending-")) {
             std::error_code age;
             const auto written = std::filesystem::last_write_time(it->path(), age);
             if (!age && std::filesystem::file_time_type::clock::now() - written > std::chrono::hours(1))

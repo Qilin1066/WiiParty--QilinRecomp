@@ -229,6 +229,7 @@ bool Menu::take_reload_textures() {
 
 void Menu::save() {
     s_.fullscreen = display_.fullscreen();
+    if (!s_.save_allowed) return;  // (saving is off for this run: each F3 logged it couldn't be saved)
     if (save_settings(folder_, s_)) return;
     const std::string file = qilin::utf8_path(settings_file(folder_));
     qilin::rt::log("the settings can't be saved to %s", file.c_str());

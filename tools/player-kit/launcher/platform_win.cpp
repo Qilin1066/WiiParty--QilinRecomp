@@ -270,7 +270,9 @@ std::expected<void, std::string> http_get(const std::string& url, const std::vec
 fs::path system_tool(const wchar_t* name) {
     wchar_t dir[MAX_PATH] = {};
     const UINT n = GetSystemDirectoryW(dir, MAX_PATH);
-    return fs::path(std::wstring(dir, n < MAX_PATH ? n : 0)) / name;
+    // (No system folder: nothing, rather than a bare name the current folder could answer for.)
+    if (n == 0 || n >= MAX_PATH) return {};
+    return fs::path(std::wstring(dir, n)) / name;
 }
 
 }  // namespace

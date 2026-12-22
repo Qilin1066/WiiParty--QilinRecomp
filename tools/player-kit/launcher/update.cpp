@@ -119,8 +119,13 @@ bool plain_file(const fs::path& p) {
 // What the update says about itself, kept in the data folder: the download,
 // and whether its checksum was checked (GitHub publishes one for each asset).
 void note_update(const Kit& kit, const Release& release, std::string_view what) {
-    (void)write_file(kit.user / "update.log", "version " + to_string(release.version) + "\n" + "download " + release.asset_name + "\n" +
-                                                  std::string(what) + "\n");
+    // The notes of one update kept together: each replaced the last, and a checksum that matched
+    // was lost from the log when the unpacking after it failed.
+    static std::string said, about;
+    const std::string head = "version " + to_string(release.version) + "\n" + "download " + release.asset_name + "\n";
+    if (about != head) about = head, said.clear();
+    said += std::string(what) + "\n";
+    (void)write_file(kit.user / "update.log", head + said);
 }
 
 

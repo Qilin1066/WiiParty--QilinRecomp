@@ -508,6 +508,16 @@ std::vector<uint8_t> read_image(const Gpu& gpu, const Image& image, VkImageLayou
     region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
     region.imageExtent = {image.width, image.height, 1};
     vkCmdCopyImageToBuffer(cmd, image.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, out.buffer, 1, &region);
+    // The copy made visible to the host's read (the fence alone doesn't: some drivers gave old bytes).
+    VkMemoryBarrier2 host{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+    host.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
+    host.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+    host.dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT;
+    host.dstAccessMask = VK_ACCESS_2_HOST_READ_BIT;
+    VkDependencyInfo to_host{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+    to_host.memoryBarrierCount = 1;
+    to_host.pMemoryBarriers = &host;
+    vkCmdPipelineBarrier2(cmd, &to_host);
     if (source_layout != VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL)
         transition(cmd, image.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, source_layout);
     check(vkEndCommandBuffer(cmd), "vkEndCommandBuffer");

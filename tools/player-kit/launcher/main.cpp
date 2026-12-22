@@ -1146,7 +1146,17 @@ void App::draw_path_box(const Kit& kit) {
         std::string typed = std::string(trim(typed_path_));
         if (typed.size() > 1 && (typed.front() == '\'' || typed.front() == '"') && typed.back() == typed.front())
             typed = typed.substr(1, typed.size() - 2);  // pasted with quotes
-        offer_disc(from_utf8(typed), dialog_game_);
+        // Kept as a whole path: "~/..." or a relative one was remembered as typed, and the next start
+        // (in another working folder) found no disc there.
+        fs::path path = from_utf8(typed);
+#if !defined(_WIN32)
+        if (typed == "~" || typed.starts_with("~/")) {
+            if (const std::string home = environment("HOME"); !home.empty()) path = fs::path(home) / from_utf8(typed.size() > 2 ? typed.substr(2) : "");
+        }
+#endif
+        std::error_code absolute_ec;
+        if (const fs::path whole = fs::absolute(path, absolute_ec); !absolute_ec) path = whole;
+        offer_disc(path, dialog_game_);
     }
 }
 
@@ -1177,7 +1187,8 @@ void App::draw_update() {
             std::string label = "Download and install";
             if (release_ && release_->asset_size > 0) label += " (" + show_bytes(static_cast<std::uintmax_t>(release_->asset_size)) + ")";
             wrapped(update_message_);
-            ImGui::BeginDisabled(!idle || building);
+            // (Not with builds waiting either: one could run the old program against the new kit.)
+            ImGui::BeginDisabled(!idle || building || !queue_.empty());
             if (focus_update) ImGui::SetKeyboardFocusHere();
             if (ImGui::Button(label.c_str())) install();
             ImGui::SameLine();
