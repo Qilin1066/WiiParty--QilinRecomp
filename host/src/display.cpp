@@ -1457,7 +1457,7 @@ bool Display::poll() {
             d.consumed_keys[e.key.scancode] = false;
         // Full screen, whatever else is going on.
         if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat &&
-            (e.key.key == SDLK_F11 || (e.key.key == SDLK_RETURN && (e.key.mod & SDL_KMOD_ALT)))) {
+            (e.key.key == SDLK_F11 || ((e.key.key == SDLK_RETURN || e.key.key == SDLK_KP_ENTER) && (e.key.mod & SDL_KMOD_ALT)))) {
             if (local_key) d.consumed_keys[e.key.scancode] = true;
             set_fullscreen(!fullscreen());
             continue;
@@ -1808,6 +1808,10 @@ PadState Display::pad_state(int place) const {
         if (!p) return {};
         PadState state = p->state;
         state.motion = p->fresh_motion(SDL_GetTicksNS());
+        if (p->pad) {
+            int percent = -1;
+            if (SDL_GetGamepadPowerInfo(p->pad, &percent) == SDL_POWERSTATE_ON_BATTERY) state.battery = percent;
+        }
         return state;
     }
     PadState all;

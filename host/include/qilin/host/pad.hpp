@@ -58,6 +58,7 @@ struct PadState {
     float left_x = 0, left_y = 0, right_x = 0, right_y = 0;  // -1 to 1, y up, dead zone removed
     float left_trigger = 0, right_trigger = 0;               // 0 to 1
     bool motion = false;         // it has an accelerometer and a gyroscope, both on
+    int battery = -1;            // percent while it runs on its battery (SDL's reading); -1: wired, charging, or not told
 };
 // A motion-sensing controller's reading (SDL's axes for a pad held in front of
 // you: x right, y out of its face, z towards the player): acceleration in

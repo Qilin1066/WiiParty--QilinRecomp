@@ -64,6 +64,7 @@ private:
         uint32_t controller_instance = 0;
         uint32_t held_before = 0;     // the controls held at the last update
         uint32_t recentre_seq = 0;
+        double shake_again = 0;       // a Shake held: the game time it shakes again
         motion::GestureCommand wind[2];
         uint32_t strike_seq[2] = {0, 0};
         motion::GestureCommand strike[2];

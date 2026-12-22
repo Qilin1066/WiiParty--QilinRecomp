@@ -361,6 +361,29 @@ void test_packing() {
     check(out[0x28] == 253 && out[0x29] == 0xFF && be16(0) == 0, "no remote: not found, error -1");
 }
 
+// Shakes struck one after another while the first is under way: the next follows it, rather than
+// being lost (a player mashing Shake shook every other press).
+void test_queued_strokes() {
+    Body b;
+    const Pose rest = aim(0, 0, 0, 0.2);
+    b.reset(rest);
+    b.strike({Gesture::shake, 0, 0, 1});
+    for (int i = 0; i < 20; ++i) b.step(rest, {});
+    b.strike({Gesture::shake, 0, 0, 1});  // while the first still shakes
+    int steps = 20;
+    while (b.busy() && steps < 1000) b.step(rest, {}), ++steps;
+    const double one = gesture_length({Gesture::shake, 0, 0, 1}) * kSampleHz;
+    check(steps >= int(2 * one) - 2 && steps < int(2 * one) + 5, "a second shake struck during the first follows it: two shakes' time");
+    // A swing struck while a stroke is under way is still left out (it is drawn back first, a press of its own).
+    b.reset(rest);
+    b.strike({Gesture::shake, 0, 0, 1});
+    b.step(rest, {});
+    b.strike({Gesture::swing, 1, 0, 1});
+    steps = 1;
+    while (b.busy() && steps < 1000) b.step(rest, {}), ++steps;
+    check(steps <= int(one) + 2, "a swing struck during a shake doesn't wait for it");
+}
+
 }  // namespace
 
 int main() {
@@ -369,6 +392,7 @@ int main() {
     test_sideways();
     test_gyroscope();
     test_gestures();
+    test_queued_strokes();
     test_real();
     test_packing();
     std::printf(failures ? "%d failed\n" : "all passed\n", failures);

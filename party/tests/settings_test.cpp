@@ -62,15 +62,27 @@ int main() {
         party::Settings display;
         display.scale = 3;
         display.anisotropy = 8;
+        display.draw_distance = 4;
         display.scaling = qilin::host::Scaling::stretch;
         const std::string saved = party::settings_text(display);
         party::set_original_display(display, true);
         check(display.scaling == qilin::host::Scaling::fit, "Original keeps the console picture's shape");
         check(display.scale == 1 && display.anisotropy == 1, "Original uses native resolution and filtering");
+        check(display.draw_distance == 1, "Original draws as far as the console, no further");
         check(party::settings_text(display) == saved, "Original does not change the saved picture settings");
         party::set_original_display(display, false);
         check(display.scaling == qilin::host::Scaling::stretch, "leaving Original restores stretch scaling");
-        check(display.scale == 3 && display.anisotropy == 8, "leaving Original restores the enhanced settings");
+        check(display.scale == 3 && display.anisotropy == 8 && display.draw_distance == 4, "leaving Original restores the enhanced settings");
+    }
+    {
+        party::Settings s, back;
+        std::string e;
+        s.lod_bias = -2;
+        const std::string text = party::settings_text(s);
+        check(text.find("\ntexture_lod_bias = -0.5\n") != std::string::npos && party::parse_settings(text, back, e) && back.lod_bias == -2,
+              "a LOD bias of -0.5 is written with a point and reads back");
+        party::Binding lower{party::Binding::kKey, 0, "a"}, upper{party::Binding::kKey, 0, "A"};
+        check(lower == upper, "key:a and the menu's A are the same key");
     }
     test_cross_game_settings();
     {
@@ -98,6 +110,16 @@ int main() {
         check(bound(party::kCtlA, faces[1]) && bound(party::kCtlB, faces[0]) && bound(party::kCtlOne, faces[3]) &&
                   bound(party::kCtlTwo, faces[2]),
               "the defaults put A, B, 1 and 2 on a Switch pad's buttons printed A, B, X and Y");
+        // Players two to four have only their controllers (the keyboard is player one's): every stroke
+        // a Wii Party minigame asks for, and turning the remote sideways and pointing it back, has a pad button.
+        const auto on_pad = [&](party::Control c) {
+            for (const Binding& b : d.controls[c])
+                if (b.kind == Binding::kPad) return true;
+            return false;
+        };
+        check(on_pad(party::kCtlShake) && on_pad(party::kCtlSideways) && on_pad(party::kCtlRecentre) && on_pad(party::kCtlThrust) &&
+                  on_pad(party::kCtlTwistLeft) && on_pad(party::kCtlTwistRight),
+              "shake, sideways, recentre, thrust and twist are on every controller by default");
     }
 
     {
@@ -238,7 +260,7 @@ int main() {
         party::Settings s = d;
         s.fullscreen = true, s.monitor = "DELL U2720Q", s.scaling = qilin::host::Scaling::integer;
         s.smooth = false, s.look = qilin::host::Look::crt, s.scanlines = 80, s.mask = 0, s.scale = 5, s.anisotropy = 8, s.msaa = 8, s.fsr3 = party::Fsr3::balanced, s.fsr3_frame_generation = true;
-        s.vsync = false, s.gpu = "AMD Radeon RX 6600", s.rumble = false, s.second_player = 1, s.speaker = false, s.language = 3, s.widescreen = false, s.sound = 0;
+        s.vsync = false, s.gpu = "AMD Radeon RX 6600", s.rumble = false, s.second_player = 2, s.speaker = false, s.language = 3, s.widescreen = false, s.sound = 0;
         s.controller1 = "guid:n:70616431:0", s.controller2 = "guid:n:70616432:0";
         s.stick_threshold = 20, s.trigger_threshold = 30, s.pointer_deadzone = 10, s.rumble_strength = 45;
         s.volume = 65, s.mute_unfocused = true;
@@ -344,8 +366,8 @@ int main() {
     {
         party::Settings t;
         std::string e;
-        check(party::parse_settings("[controls]\nsecond_player = first controller\n", t, e) && t.second_player == 2 && d.second_player == 0,
-              "a second player on the first controller; none by default");
+        check(party::parse_settings("[controls]\nsecond_player = first controller\n", t, e) && t.second_player == 2 && d.second_player == 1,
+              "a second player on the first controller; each controller its own remote by default");
     }
     check(error_of("scale = 2\n").rfind("line 1: 'scale' comes before any [section]", 0) == 0, "a setting outside a section");
     check(error_of("[audio]\n").rfind("line 1: there's no section [audio]", 0) == 0, "an unknown section");
@@ -430,7 +452,7 @@ int main() {
     check(error_of("[controls]\nsecond_player = second controller\ncontroller1 = same\ncontroller2 = same\n").find("same explicit controller") !=
               std::string::npos,
           "one device cannot be assigned to both players");
-    check(error_of("[controls]\ncontroller1 = same\ncontroller2 = same\n").empty() &&
+    check(error_of("[controls]\nsecond_player = off\ncontroller1 = same\ncontroller2 = same\n").empty() &&
               error_of("[controls]\nsecond_player = first controller\ncontroller1 = same\ncontroller2 = same\n").empty() &&
               !error_of("[controls]\nsecond_player = first controller\ncontroller2 = same\ncontroller4 = same\n").empty(),
           "a place the second-player mode doesn't play may name a used place's controller (the file isn't refused for it)");

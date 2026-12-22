@@ -19,6 +19,7 @@
 // interrupts would: a remote connects as soon as a callback is set on its
 // channel and its player is there, with its Nunchuk (if any) after.
 #include <algorithm>
+#include <atomic>
 #include <bit>
 #include <cmath>
 #include <cstring>
@@ -166,10 +167,17 @@ void announce_extension(Cpu& c, uint32_t ch) {
     }
 }
 
+// A remote the game switched off (WPADDisconnect): away until its player presses a button, as a
+// console's remote is (pressing one connects it again).
+std::atomic<bool> g_switched_off[kRemotes];
+
 bool present(uint32_t ch) {
-    if (ch == 0) return true;
     std::lock_guard lock(g_input_lock);
-    return g_remote_input[ch].present;
+    if (g_switched_off[ch].load(std::memory_order_relaxed)) {
+        if (!g_remote_input[ch].present || !g_remote_input[ch].buttons) return false;
+        g_switched_off[ch].store(false, std::memory_order_relaxed);
+    }
+    return ch == 0 || g_remote_input[ch].present;
 }
 
 // A remote comes on: its connect callback, then its extension callback. Also when a callback is set
@@ -280,6 +288,19 @@ void make_sample(Cpu& c, uint32_t ch) {
     if (in.real || in.recentre_seq != p.recentre_seq) p.rotation = {};
     p.recentre_seq = in.recentre_seq;
     p.rotation = (p.rotation * m::Quat::exp(in.turn * (1 / m::kSampleHz))).normalized();
+    // Turned by a stick, a remote whose MotionPlus isn't on is only ever pointed with: it stays
+    // turned towards the screen (a little past its edges, half a radian across), as a player's arm
+    // does. Held over, the stick took the pointer off the screen for good, back only by turning it
+    // as far back again or with Recentre. (With MotionPlus on, the turn goes on: its gyro is read.)
+    if (!in.real && p.mpls == kMplsOff) {
+        m::Vec3 v = p.rotation.log();
+        constexpr double kYaw = 0.4, kPitch = 0.32;
+        if (std::fabs(v.z) > kYaw || std::fabs(v.x) > kPitch) {
+            v.z = std::clamp(v.z, -kYaw, kYaw);
+            v.x = std::clamp(v.x, -kPitch, kPitch);
+            p.rotation = m::Quat::exp(v).normalized();
+        }
+    }
     m::Pose target = p.targets.remote(in, sensor_height(ch));
     target.q = (target.q * p.rotation).normalized();
     m::Body::Real real;
@@ -309,7 +330,7 @@ void poll_remotes() {
     // Players coming or going (looked for 20 times a second).
     if (now >= g_next_look) {
         g_next_look = now + kTimerHz / 20;
-        for (uint32_t ch = 1; ch < kRemotes; ++ch) {
+        for (uint32_t ch = 0; ch < kRemotes; ++ch) {  // (the first: only after the game switched it off)
             const bool there = present(ch);
             if (there && !g_ch[ch].connected && g_ch[ch].connect_cb) connect(ch);
             if (!there && g_ch[ch].connected) disconnect(ch);
@@ -422,11 +443,20 @@ void WPADProbe(Cpu& c) {  // (chan, s32* type) -> error
     if (c.r[4]) rt::poke32(c.r[4], on ? uint32_t{g_ch[c.r[3]].dev} : uint32_t{kDevNotFound});
     c.r[3] = on ? kErrNone : kErrNoController;
 }
-void WPADDisconnect(Cpu& c) {  // (the player's controller stays: so does the remote)
-    // A disconnected remote's motor stops (the game does this before leaving for the Wii Menu):
-    // a rumble on at that moment kept the player's controller buzzing.
-    if (here(c.r[3])) g_rumble[c.r[3] & 3].store(false, std::memory_order_relaxed);
-    c.r[3] = here(c.r[3]) ? kErrNone : kErrNoController;
+void WPADDisconnect(Cpu& c) {
+    // A disconnected remote's motor stops at once (the game does this before leaving for the Wii
+    // Menu): a rumble on at that moment kept the player's controller buzzing. The remote then goes:
+    // the game gets its connect callback with "no controller", and it stays away until its player
+    // presses a button (it stayed connected, and a game waiting for the remote to go waited on).
+    const uint32_t ch = c.r[3];
+    if (!here(ch)) {
+        c.r[3] = kErrNoController;
+        return;
+    }
+    g_rumble[ch].store(false, std::memory_order_relaxed);
+    g_switched_off[ch].store(true, std::memory_order_relaxed);
+    disconnect(ch);
+    c.r[3] = kErrNone;
 }
 void WPADGetDataFormat(Cpu& c) { c.r[3] = g_ch[c.r[3] & 3].format; }
 void WPADSetDataFormat(Cpu& c) {
@@ -534,6 +564,19 @@ void WPADSendStreamData(Cpu& c) {  // (chan, data, length): 20 bytes of 4-bit AD
 void WPADGetDpdSensitivity(Cpu& c) { c.r[3] = console_settings().ir_sensitivity; }
 void WPADSetSensorBarPower(Cpu& c) { c.r[3] = 1; }  // (on) -> it was on
 void WPADIsDpdEnabled(Cpu& c) { c.r[3] = g_ch[c.r[3] & 3].dpd != 0; }
+// WPADWriteExtReg(chan, buf, len, register type, address, cb): a write to the extension's registers
+// (a Nunchuk's or MotionPlus's set-up). The remotes here are set up already: done at once, its
+// callback with success. The lifted SDK's ran against the Bluetooth stack WPADInit (replaced)
+// never started.
+void WPADWriteExtReg(Cpu& c) {
+    const uint32_t ch = c.r[3];
+    if (!here(ch)) {
+        c.r[3] = kErrNoController;
+        return;
+    }
+    later(c.r[8], ch, kErrNone);
+    c.r[3] = kErrNone;
+}
 void WPADControlDpd(Cpu& c) {  // (chan, cmd, cb)
     const uint32_t ch = c.r[3];
     if (!here(ch)) {
@@ -640,6 +683,7 @@ constexpr Hle kReplacements[] = {
     {"WPADSetSensorBarPower", WPADSetSensorBarPower},
     {"WPADIsDpdEnabled", WPADIsDpdEnabled},
     {"WPADControlDpd", WPADControlDpd},
+    {"WPADWriteExtReg", WPADWriteExtReg},
     {"WPADReadFaceData", WPADReadFaceData},
     {"WPADGetRadioSensitivity", WPADGetRadioSensitivity},
     {"WPADSetAutoSleepTime", nothing},

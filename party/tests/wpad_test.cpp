@@ -117,5 +117,25 @@ int main() {
     sample(c);
     call(c, "WPADiControlMpls", 4);
     check(c.r[3] == 0xFFFFFFFCu, "releasing controls for F1 preserves the physical remote's capabilities");
+
+    // WPADDisconnect: the remote goes (its connect callback hears "no controller") and stays away
+    // until its player presses a button, which connects it again. It stayed connected.
+    extensions.clear();
+    party::g_remote_input[0].buttons = 0;
+    call(c, "WPADDisconnect");
+    sample(c);
+    call(c, "WPADProbe", kStatus);
+    check(c.r[3] == 0xFFFFFFFFu && !extensions.empty() && extensions.front() == 0xFFFFFFFFu,
+          "a remote the game disconnects goes: its connect callback says so, and WPADProbe finds none");
+    for (int i = 0; i < 10; ++i) sample(c, 10);
+    call(c, "WPADProbe", kStatus);
+    check(c.r[3] == 0xFFFFFFFFu, "and it stays away while no button is pressed");
+    extensions.clear();
+    party::g_remote_input[0].buttons = 0x0800;  // A
+    for (int i = 0; i < 10 && extensions.empty(); ++i) sample(c, 20);
+    sample(c);
+    call(c, "WPADProbe", kStatus);
+    check(c.r[3] == 0 && !extensions.empty() && extensions.front() == 0, "a button pressed connects it again");
+    party::g_remote_input[0].buttons = 0;
     return failures ? 1 : 0;
 }

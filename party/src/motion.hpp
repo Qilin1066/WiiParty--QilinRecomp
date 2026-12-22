@@ -222,11 +222,13 @@ public:
     // Draw back for `g` (a swing or a thrust) while its control is held: call
     // every step with how long it has been held. strike() lets it go.
     void wind(const GestureCommand& g, double held);
-    // Strike now: from as far as it was wound for that gesture, else from rest.
+    // Strike now: from as far as it was wound for that gesture, else from rest. A flick or a
+    // shake struck while another stroke is still under way follows it (one waits), instead of
+    // being lost: pressing Shake again and again shakes again and again.
     void strike(GestureCommand g);
     // Let a drawn-back stroke go without striking (back to rest at once).
     void unwind() { wind_ = {}; }
-    bool busy() const { return gesture_.kind != Gesture::none || wind_.kind != Gesture::none; }
+    bool busy() const { return gesture_.kind != Gesture::none || wind_.kind != Gesture::none || next_.kind != Gesture::none; }
     // Advance by one report (1/200 s) towards `target`; the pose it has now.
     const Pose& step(const Pose& target, const Real& real);
     // The sensors for the pose reached: acceleration (g, the remote's axes,
@@ -242,8 +244,9 @@ private:
     Quat prev_q_;
     bool primed_ = false;
     int history_ = 0;
-    GestureCommand gesture_, wind_;
+    GestureCommand gesture_, wind_, next_;  // next_: the flick or shake waiting for gesture_ to end
     double gesture_t_ = 0;
+    void begin(GestureCommand g);
     Offset prev_off_;
     Vec3 force_{0, 0, 1}, rate_;
 };

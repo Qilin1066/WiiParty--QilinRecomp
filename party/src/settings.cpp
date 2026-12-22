@@ -187,8 +187,10 @@ Settings default_settings() {
     s.controls[kCtlMinus] = {pad(host::kPadBack), key("Backspace")};
     s.controls[kCtlHome] = {pad(host::kPadGuide), key("H")};
     s.controls[kCtlB] = {pad(host::kPadB), {Binding::kMouse, host::kPadMouseRight, {}}, key("Left Shift")};
-    s.controls[kCtlC] = {pad(host::kPadLB), key("C")};
-    s.controls[kCtlZ] = {pad(host::kPadRB), key("Z")};
+    // (Wii Party's minigames take no Nunchuk: the shoulder buttons make the strokes every player
+    // needs, and the Nunchuk's C and Z, with one plugged in, are the keyboard's.)
+    s.controls[kCtlC] = {key("C")};
+    s.controls[kCtlZ] = {key("Z")};
     s.controls[kCtlStickUp] = {key("W")};
     s.controls[kCtlStickDown] = {key("S")};
     s.controls[kCtlStickLeft] = {key("A")};
@@ -198,15 +200,15 @@ Settings default_settings() {
     s.controls[kCtlSwingUp] = {key("I")};
     s.controls[kCtlSwingDown] = {key("K")};
     s.controls[kCtlThrust] = {pad(host::kPadR3), key("U")};
-    s.controls[kCtlNunchukThrust] = {pad(host::kPadL3), key("O")};
+    s.controls[kCtlNunchukThrust] = {key("O")};
     s.controls[kCtlFlick] = {key("Y")};
-    s.controls[kCtlShake] = {key("G")};
+    s.controls[kCtlShake] = {pad(host::kPadRB), key("G")};
     s.controls[kCtlTwistLeft] = {pad(host::kPadLT), key("Q")};
     s.controls[kCtlTwistRight] = {pad(host::kPadRT), key("E")};
     s.controls[kCtlTiltForward] = {key("F")};
     s.controls[kCtlTiltBack] = {key("V")};
-    s.controls[kCtlSideways] = {key("Tab")};
-    s.controls[kCtlRecentre] = {{Binding::kMouse, host::kPadMouseMiddle, {}}, key("R")};
+    s.controls[kCtlSideways] = {pad(host::kPadLB), key("Tab")};
+    s.controls[kCtlRecentre] = {pad(host::kPadL3), {Binding::kMouse, host::kPadMouseMiddle, {}}, key("R")};
     return s;
 }
 
@@ -232,6 +234,7 @@ void set_original_display(Settings& s, bool original) {
         s.aspect_h = 0;
         s.aspect_auto = false;
         s.hud_placement = Settings{}.hud_placement;
+        s.draw_distance = 1;  // (the console's far plane: it stayed extended)
         return;
     }
     const auto enhanced = std::move(s.enhanced_display);
@@ -253,6 +256,7 @@ void set_original_display(Settings& s, bool original) {
     s.aspect_h = enhanced->aspect_h;
     s.aspect_auto = enhanced->aspect_auto;
     s.hud_placement = enhanced->hud_placement;
+    s.draw_distance = enhanced->draw_distance;
 }
 
 // Expand preset keys from older settings files.
@@ -302,9 +306,10 @@ namespace {
 constexpr const char* kHuds[] = {"edges", "middle", "stretched"};
 // A LOD bias in quarters as the file writes it: "0", "-0.5", "1.25".
 std::string lod_text(int quarters) {
-    char text[16];
-    std::snprintf(text, sizeof text, "%g", quarters / 4.0);
-    return text;
+    // (By hand, not "%g": a C locale with a decimal comma wrote "-0,5", which the file then refused.)
+    static constexpr const char* kQuarter[] = {"", ".25", ".5", ".75"};
+    const unsigned q = unsigned(quarters < 0 ? -quarters : quarters);
+    return (quarters < 0 ? "-" : "") + std::to_string(q / 4) + kQuarter[q % 4];
 }
 // The frame rates, in FrameRate's order.
 constexpr const char* kFrameRates[] = {"original", "display", "unlimited"};
@@ -816,10 +821,10 @@ std::string settings_text(const Settings& s) {
         "rumble = " + b(s.rumble) + "\n"
         "# The sounds the game plays on the Wii Remote's own speaker, from the PC's speakers.\n"
         "speaker = " + b(s.speaker) + "\n"
-        "# A second player (Head-to-Head), with a controller as a second Wii Remote, by the same pad buttons:\n"
+        "# The other players' Wii Remotes, each controller one of its own, by the same pad buttons:\n"
         "#   off                every controller plays the first Wii Remote\n"
-        "#   second controller  the first controller to have a button pressed plays the first Wii Remote (with\n"
-        "#                      the keyboard and mouse), the next one the second\n"
+        "#   second controller  (the default) the first controller to have a button pressed plays the first Wii\n"
+        "#                      Remote (with the keyboard and mouse), the next one the second\n"
         "#   first controller   player one has the keyboard and mouse, the controller is the second Wii Remote\n"
         "second_player = " + std::string(s.second_player == 1 ? "second controller" : s.second_player == 2 ? "first controller" : "off") + "\n"
         "#                      (players three and four: the next controllers to have a button pressed)\n"

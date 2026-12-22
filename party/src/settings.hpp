@@ -42,7 +42,16 @@ struct Binding {
     enum Kind { kPad, kKey, kMouse } kind = kPad;
     uint32_t pad = 0;  // kPad: a qilin::host::PadButton bit
     std::string key;   // kKey: the key's name, as SDL names keys ("X", "Space", "Left")
-    bool operator==(const Binding& o) const { return kind == o.kind && pad == o.pad && key == o.key; }
+    // (Key names alike whatever their case, as SDL looks them up: a hand-written "key:a" and the
+    // menu's "A" were two bindings, and one key ended up on two controls.)
+    bool operator==(const Binding& o) const {
+        if (kind != o.kind || pad != o.pad || key.size() != o.key.size()) return false;
+        for (size_t i = 0; i < key.size(); ++i) {
+            const auto lower = [](char ch) { return ch >= 'A' && ch <= 'Z' ? char(ch - 'A' + 'a') : ch; };
+            if (lower(key[i]) != lower(o.key[i])) return false;
+        }
+        return true;
+    }
 };
 // As the file writes it ("pad:A", "key:Space", "mouse", "mouse:right"), and
 // as the menu shows it ("Pad A", "Space", "Mouse", "Mouse right"). A mouse
@@ -126,11 +135,11 @@ struct Settings {
     std::string sound_device;  // a playback device by name (Billy Hatcher's); empty: the system's default. From the next start.
     unsigned sound_latency_ms = qilin::host::AudioOut::kDefaultLatencyMs;  // queued ahead of the device, 10-200 (raised to what it can be kept fed with). From the next start.
     bool rumble = true;  // the Wii Remote's rumble on the controller
-    // A second player's Wii Remote (Head-to-Head): 0 none, every controller plays the first remote;
-    // 1 the second controller to have a button pressed, the first playing the first remote with the
-    // keyboard and mouse; 2 the first controller, player one on the keyboard and mouse alone.
-    // With 1 or 2, players three and four too: the next controllers to join.
-    unsigned second_player = 0;
+    // The other players' Wii Remotes: 0 none, every controller plays the first remote; 1 (the
+    // default: Wii Party is a game for four) each controller a remote of its own in the order they
+    // join, the first with the keyboard and mouse; 2 the first controller the second remote, player
+    // one on the keyboard and mouse alone. With 1 or 2, players three and four too: the next to join.
+    unsigned second_player = 1;
     // A Nunchuk in each Wii Remote: 0 the game's usual (Wii Sports: plugged in for Boxing,
     // out again after; Resort: yes, for Archery, Cycling, ...; Wii Play: no), 1 always, 2 never.
     unsigned nunchuk = 0;

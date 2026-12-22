@@ -1,6 +1,9 @@
 #include "motion.hpp"
 
+#include <utility>
+
 #include <algorithm>
+#include <utility>
 
 namespace party::motion {
 
@@ -366,7 +369,15 @@ void Body::wind(const GestureCommand& g, double held) {
 }
 
 void Body::strike(GestureCommand g) {
-    if (g.kind == Gesture::none || gesture_.kind != Gesture::none) return;
+    if (g.kind == Gesture::none) return;
+    if (gesture_.kind != Gesture::none) {
+        if (g.kind == Gesture::flick || g.kind == Gesture::shake) next_ = g;
+        return;
+    }
+    begin(g);
+}
+
+void Body::begin(GestureCommand g) {
     g.wound = wind_.kind == g.kind ? wind_.wound : 0;
     if (g.by_wound) g.strength *= g.wound;
     if (wind_.kind == g.kind) g.dir_x = wind_.dir_x, g.dir_y = wind_.dir_y;  // (the arc it was drawn back along)
@@ -381,7 +392,7 @@ void Body::reset(const Pose& p) {
     prev_q_ = p.q;
     primed_ = true;
     history_ = 0;
-    gesture_ = wind_ = {};
+    gesture_ = wind_ = next_ = {};
     prev_off_ = {};
     force_ = {dot(Vec3{0, 0, 1}, p.right()), dot(Vec3{0, 0, 1}, p.forward()), dot(Vec3{0, 0, 1}, p.up())};
     rate_ = {};
@@ -402,7 +413,10 @@ const Pose& Body::step(const Pose& target, const Real& real) {
         const double length = gesture_length(gesture_);
         gesture_t_ += dt;
         off = gesture_at(gesture_, base_.forward(), std::min(gesture_t_, length));
-        if (gesture_t_ >= length) gesture_ = {};
+        if (gesture_t_ >= length) {
+            gesture_ = {};
+            if (next_.kind != Gesture::none) begin(std::exchange(next_, GestureCommand{}));
+        }
     } else if (wind_.kind != Gesture::none) {
         off = wound_at(wind_, base_.forward(), wind_.wound);
     }

@@ -266,12 +266,26 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
         const bool controller_changed = pl.controller_instance != controller_instance;
         pl.controller_instance = controller_instance;
         if (!r.present || focus_lost || controller_changed) pl.wind[0] = pl.wind[1] = {};
+        if (controller_changed) {
+            // Another controller in this place (one unplugged, the next to join taking its remote): it
+            // starts as a remote picked up, not where the last player left it: held the usual way,
+            // pointing at the middle, untwisted. (The sequence numbers only go on: the remote's readers
+            // compare them.)
+            pl.sideways = false;
+            pl.point_x = pl.point_y = 0;
+            pl.wheel_twist = 0;
+            pl.held_before = 0;
+            pl.shake_again = 0;
+            ++pl.recentre_seq;  // (and the remote's own turn, from the last player's stick, undone: wpad.cpp)
+        }
         if (!r.present) {  // (a controller gone: what it held is let go of, and a stroke it drew back dropped)
             pl.held_before = 0;
             continue;
         }
         r.native = real.present;
-        r.battery = real.present ? real.battery : -1;
+        // A real remote's batteries, else the controller's own while it runs on them (a wireless pad running
+        // low gets the game's low-battery warning, as a remote would; it read full until it died).
+        r.battery = real.present ? real.battery : ps.battery;
         r.native_idle = real.present && !wii.present;
         r.motion_plus = real.motion_plus;
         r.nunchuk = real.present ? real.nunchuk : nunchuk;
@@ -483,7 +497,12 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
         motion::GestureCommand wind[2] = {kinds[std::countr_zero(remote_wind) - kCtlSwingLeft],
                                           kinds[on(kCtlNunchukThrust) ? thrust : no_gesture]};
         if (pressed & bit(kCtlFlick)) ++pl.strike_seq[0], pl.strike[0] = {motion::Gesture::flick, 0, 0, 1};
-        if (pressed & bit(kCtlShake)) ++pl.strike_seq[0], pl.strike[0] = {motion::Gesture::shake, 0, 0, 1};
+        // A shake held goes on shaking (a stroke every half second, its length), as a player keeps
+        // shaking a remote for as long as a minigame asks; it was one shake however long it was held.
+        if (on(kCtlShake) && ((pressed & bit(kCtlShake)) || seconds >= pl.shake_again)) {
+            ++pl.strike_seq[0], pl.strike[0] = {motion::Gesture::shake, 0, 0, 1};
+            pl.shake_again = seconds + motion::gesture_length(pl.strike[0]);
+        }
         for (size_t hand = 0; hand < 2; ++hand) {
             const motion::GestureCommand& was = pl.wind[hand];
             const bool same = was.kind == wind[hand].kind && was.dir_x == wind[hand].dir_x && was.dir_y == wind[hand].dir_y;
