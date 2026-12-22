@@ -100,9 +100,11 @@ Result<size_t> unlzma(std::span<const uint8_t> in, const uint8_t props[5], std::
     if (!lzma.init(props, out)) return fail("its LZMA properties are invalid");
     SizeT in_size = in.size();
     ELzmaStatus status;
-    // An error after some output is where the data ends: a stream without an
-    // end marker, decoded on into its last bytes. The caller checks the length.
-    if (LzmaDec_DecodeToDic(&lzma.dec, out.size(), in.data(), &in_size, LZMA_FINISH_ANY, &status) != SZ_OK && lzma.dec.dicPos == 0)
+    // A stream without an end marker stops where its input does, without an error; an error is damage
+    // (it was taken for the data's end once anything came out, and said as a chunk of the wrong size),
+    // unless every byte wanted is out by then.
+    if (LzmaDec_DecodeToDic(&lzma.dec, out.size(), in.data(), &in_size, LZMA_FINISH_ANY, &status) != SZ_OK &&
+        lzma.dec.dicPos < out.size())
         return fail("its LZMA data is damaged");
     return lzma.dec.dicPos;
 }
@@ -417,6 +419,9 @@ struct Image::Impl {
         for (uint64_t k = 0; k < lists; ++k) {
             if (data.size() - at < 2) return fail("a chunk ends inside its hash exceptions");
             const size_t n = be16(&data[at]);
+            // (At most one for each hash of the list's 2 MiB: more is damage, which surfaced as the
+            // decompressor's "longer than expected" instead.)
+            if (n > kMaxExceptions) return fail("a chunk lists " + num(n) + " hash exceptions, more than its data has hashes");
             at += 2 + n * kExceptionSize;
             if (at > data.size()) return fail("a chunk ends inside its hash exceptions");
         }
@@ -480,10 +485,15 @@ struct Image::Impl {
         if (end < start || end - start > kMaxChunk) return fail("block " + num(index) + "'s place in the image is invalid");
         auto bytes = file(data_start + start, end - start);
         if (!bytes) return fail(std::move(bytes.error()));
-        auto out = std::make_shared<std::vector<uint8_t>>(static_cast<size_t>(size));
-        mz_ulong out_size = static_cast<mz_ulong>(size);
+        // The last block may have been compressed whole, padded with zeros past the disc's end (as some
+        // tools write it): room for a whole block, the disc's part of it kept. (It had to decompress to
+        // exactly the disc's remaining bytes, and such an image's last block was called damaged.)
+        auto out = std::make_shared<std::vector<uint8_t>>(static_cast<size_t>(block_size));
+        mz_ulong out_size = static_cast<mz_ulong>(block_size);
         const int r = mz_uncompress(out->data(), &out_size, bytes->data(), static_cast<mz_ulong>(bytes->size()));
-        if (r != MZ_OK || out_size != size) return fail("block " + num(index) + " is damaged (its zlib data doesn't decompress)");
+        if (r != MZ_OK || out_size < size || (out_size != size && out_size != block_size))
+            return fail("block " + num(index) + " is damaged (its zlib data doesn't decompress)");
+        out->resize(static_cast<size_t>(size));
         return out;
     }
 
@@ -577,6 +587,11 @@ Result<void> Image::Impl::open_wia() {
     if (compatible > 0x01000000u)
         return fail(std::string("an ") + (rvz ? "RVZ" : "WIA") + " image of a newer version (" + hex(compatible) +
                     ") than this reads");
+    // Older than the first released layout (Dolphin's reader refuses these too): its fields aren't where
+    // this reads them.
+    if (const uint32_t version = be32(h + 4); version < (rvz ? 0x00030000u : 0x00080000u))
+        return fail(std::string("an ") + (rvz ? "RVZ" : "WIA") + " image of an early test version (" + hex(version) +
+                    "): convert the disc again with a current Dolphin");
     disc_size = be64(h + 0x24);
     if (disc_struct < 0xD5) return fail("its disc header is too short");
     // wia_disc_t, at 0x48: as long as it says, zeros for what it doesn't hold.
@@ -596,6 +611,10 @@ Result<void> Image::Impl::open_wia() {
     const uint64_t groups_at = be64(d + 0xC8);
     const uint32_t groups_stored = be32(d + 0xD0);
     const uint8_t data_len = std::min<uint8_t>(d[0xD4], 7);
+    // The compressor's properties must be inside the header: past its end they read as zeros (LZMA's
+    // lc 0, lp 0, pb 0) and every chunk decompressed to the wrong bytes rather than failing.
+    if (disc_struct < 0xD5u + data_len) return fail("its disc header is too short for its compressor's settings");
+    if (n_parts && part_size < 0x30) return fail("its partition entries are too short (" + num(part_size) + " bytes)");
     std::memcpy(method_data, d + 0xD5, data_len);
 
     const std::string kind = rvz ? "RVZ" : "WIA";

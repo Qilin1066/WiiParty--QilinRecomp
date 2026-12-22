@@ -272,7 +272,7 @@ Identity identify_image(const fs::path& input, const KnownBuild* wanted, std::sp
     if (!h) {
         if (format == "GCZ")
             return answer(2, "This is a GCZ image whose disc header can't be read: it may be cut short or damaged." + for_text);
-        return answer(2, "This file isn't a Wii or GameCube disc image: no disc header in it (as an ISO, WBFS, CISO, WIA or RVZ image)." +
+        return answer(2, "This file isn't a Wii or GameCube disc image: no disc header in it (as an ISO, WBFS, CISO, GCZ, WIA or RVZ image)." +
                              for_text);
     }
     const std::string kind = std::format("{} {} image", format == "ISO" || format == "RVZ" ? "an" : "a", format);
