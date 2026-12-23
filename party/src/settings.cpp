@@ -624,6 +624,10 @@ bool parse_lines(const std::string& text, Settings& out, std::vector<std::string
             if (!boolean(s.speaker)) return false;
             return true;
         }
+        if (name == "speaker_spread") {
+            if (!boolean(s.speaker_spread)) return false;
+            return true;
+        }
         if (name == "second_player") {
             if (v == "off") s.second_player = 0;
             else if (v == "second controller") s.second_player = 1;
@@ -823,6 +827,9 @@ std::string settings_text(const Settings& s) {
         "rumble = " + b(s.rumble) + "\n"
         "# The sounds the game plays on the Wii Remote's own speaker, from the PC's speakers.\n"
         "speaker = " + b(s.speaker) + "\n"
+        "# Each remote's speaker heard from its own place, left to right by player (remote 1 at the left), so\n"
+        "# sounds the game puts on one remote can be told apart; false: all of them from the middle.\n"
+        "speaker_spread = " + b(s.speaker_spread) + "\n"
         "# The other players' Wii Remotes, each controller one of its own, by the same pad buttons:\n"
         "#   off                every controller plays the first Wii Remote\n"
         "#   second controller  (the default) the first controller to have a button pressed plays the first Wii\n"

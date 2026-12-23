@@ -786,6 +786,10 @@ void Menu::controls_page() {
     ImGui::SameLine();
     ImGui::Checkbox("Wii Remote speaker", &s_.speaker);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("The sounds the game plays on the remote's own speaker, from the PC's speakers.");
+    ImGui::SameLine();
+    ImGui::Checkbox("Each remote from its side", &s_.speaker_spread);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Each Wii Remote's speaker heard from its own place, left to right by player, to tell which remote made a sound.");
     // More players: each controller a Wii Remote of its own, with the same pad buttons.
     static const char* const kSecond[] = {"None: every controller is player one's", "The second controller to press a button",
                                           "The first controller (player one on the keyboard)"};

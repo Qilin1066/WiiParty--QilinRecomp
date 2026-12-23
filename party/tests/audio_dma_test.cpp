@@ -14,6 +14,8 @@
 #include "os.hpp"
 #include "speaker.hpp"
 
+#include <cstdlib>
+
 namespace rt = qilin::rt;
 namespace {
 std::vector<party::MmioRange> ranges;
@@ -91,19 +93,41 @@ int main() {
             party::Speaker audible;
             audible.send(block.data(), block.size());
             auto silent = audible;
-            std::array<int32_t, 1280> discarded{};
+            std::array<int32_t, 2 * 1280> discarded{};  // (left, right pairs)
             audible.mix(discarded.data(), gap, rate, true);
             silent.mix(nullptr, gap, rate, false);
             audible.send(block.data(), block.size());
             silent.send(block.data(), block.size());
             same_playback &= audible.queued() == silent.queued();
             std::array<int32_t, 256> expected{}, actual{};
-            audible.mix(expected.data(), expected.size(), rate, true);
-            silent.mix(actual.data(), actual.size(), rate, true);
+            audible.mix(expected.data(), expected.size() / 2, rate, true);
+            silent.mix(actual.data(), actual.size() / 2, rate, true);
             same_playback &= expected == actual && audible.queued() == silent.queued();
         }
     }
     check(same_playback, "muted remote playback advances to the same sample as audible playback");
+
+    // Spread, remote 1 is heard at the left and remote 4 at the right; not spread, both sides alike.
+    {
+        bool placed = true;
+        for (int r : {0, 3}) {
+            for (bool spread : {true, false}) {
+                party::Speaker one;
+                one.send(block.data(), block.size());
+                one.send(block.data(), block.size());
+                int32_t left, right;
+                party::speaker_gains(r, spread, left, right);
+                std::array<int32_t, 2 * 64> lr{};
+                one.mix(lr.data(), 64, 32000, true, left, right);
+                int64_t l = 0, rr = 0;
+                for (size_t i = 0; i < 64; ++i) l += std::abs(lr[2 * i]), rr += std::abs(lr[2 * i + 1]);
+                if (!spread) placed &= l == rr && l > 0;
+                else if (r == 0) placed &= l > 3 * rr && rr > 0;
+                else placed &= rr > 3 * l && l > 0;
+            }
+        }
+        check(placed, "spread speakers: remote 1 from the left, remote 4 from the right; not spread, from the middle");
+    }
 
     rt::init({{}, {}});
     auto c = rt::new_cpu();

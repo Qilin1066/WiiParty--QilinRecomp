@@ -1076,6 +1076,7 @@ int main(int argc, char** argv) {
                 applied_hud_settings = current;
             }
         }
+        party::g_speakers_spread = settings.speaker_spread;
         party::g_speakers_on = settings.speaker;  // (read by the guest's sound thread: a bool, set from here alone)
         // The players' Wii Remotes (without a display, --headless: the scripted presses and pointer alone).
         if (!party::replay()) controls.update(settings, display.get(), party::frame_count() / 60.0);  // (game time: see the top)

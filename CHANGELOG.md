@@ -13,6 +13,9 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 
 ## [Unreleased]
 
+- Hear each Wii Remote's speaker from its own side, left to right by player (`speaker_spread`, on by default; Settings: "Each remote from its side"), so the House Party games that ask which remote made a sound can be played by ear.
+- Sound: a voice reading samples outside memory plays silence instead of stopping the game, a voice list that loops back on itself no longer freezes the game, and every queued DSP mail raises its own interrupt.
+- Picture: GX interrupts already pending fire when the game turns them on, and stale display lists, matrix loads and palette loads are skipped or wrapped instead of stopping the game; a frame buffer past the end of memory shows black.
 - Keep a flick or shake made in the same moment a swing is let go: it follows the swing instead of being lost.
 - Launcher: Stop ends the compiler, the recompiler's steps and the linker at once (they ran to the end), and a failed file stops compiles started just after it too.
 - Launcher: Stop reaches Dolphin's unpacking, and leftover folders of interrupted Dolphin downloads are removed after a day.

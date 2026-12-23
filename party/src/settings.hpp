@@ -146,6 +146,7 @@ struct Settings {
     // A controller with motion sensors moves its Wii Remote (and points with it).
     bool motion_controls = true;
     bool speaker = true;  // the Wii Remote speaker's sounds, from the PC's speakers
+    bool speaker_spread = true;  // each remote's speaker from its own place, left to right by player
     std::vector<Binding> controls[kControlCount];
     // [console]: what the game reads as the Wii's own settings
     unsigned language = 1;   // 1 English, 2 German, 3 French, 4 Spanish, 5 Italian (SC's codes; a USA disc has 1, 3 and 4)
