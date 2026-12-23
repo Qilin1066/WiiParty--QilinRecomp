@@ -62,6 +62,10 @@ struct RealSample {
 
 inline std::mutex g_input_lock;
 inline std::array<RemoteInput, kRemotes> g_remote_input;
+// Counts the times the game turned a remote's pointer camera back on (WPADControlDpd, off to on): the
+// controls take it as the remote held the usual way again (a sideways hold left on from a sideways
+// minigame hid the pointer in the menus after it).
+inline std::array<std::atomic<uint32_t>, kRemotes> g_pointer_back{};
 inline std::array<std::deque<RealSample>, kRemotes> g_real_samples;  // (oldest first)
 
 // With g_input_lock held, publish the input and the matching sensor reports.

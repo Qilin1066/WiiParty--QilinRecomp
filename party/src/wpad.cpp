@@ -603,6 +603,7 @@ void WPADControlDpd(Cpu& c) {  // (chan, cmd, cb)
         c.r[3] = kErrNoController;
         return;
     }
+    if (g_ch[ch].dpd == 0 && c.r[4] != 0) g_pointer_back[ch].fetch_add(1, std::memory_order_relaxed);
     g_ch[ch].dpd = c.r[4];
     later(c.r[5], ch, kErrNone);
     c.r[3] = kErrNone;

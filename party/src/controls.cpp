@@ -280,8 +280,18 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
             pl.shake_again = 0;
             ++pl.recentre_seq;  // (and the remote's own turn, from the last player's stick, undone: wpad.cpp)
         }
+        // The game turned this remote's pointer back on (a sideways minigame over): held the usual way.
+        if (const uint32_t back = g_pointer_back[i].load(std::memory_order_relaxed); back != pl.pointer_back) {
+            pl.pointer_back = back;
+            pl.sideways = false;
+        }
         if (!r.present) {  // (a controller gone: what it held is let go of, and a stroke it drew back dropped)
             pl.held_before = 0;
+            // Its sequence numbers go on as they were: published as 0 for a moment (a wireless pad's
+            // short drop), they jumped back when it returned, and the remote's readers took the change
+            // as a recentre (the stick-aimed pointer snapped to the middle) or a fresh stroke.
+            r.recentre_seq = pl.recentre_seq;
+            for (size_t k = 0; k < 2; ++k) r.strike_seq[k] = pl.strike_seq[k], r.follow_seq[k] = pl.follow_seq[k];
             continue;
         }
         r.native = real.present;
