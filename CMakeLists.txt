@@ -469,6 +469,24 @@ if(QILIN_HOST)
             message(FATAL_ERROR "the player kit needs QILIN_WINDOWS_RESOURCES=ON (the game's icon and manifest)")
         endif()
     endif()
+    # A GLSL compiler for tools/build_shaders.py (the SPIR-V is committed: only
+    # someone changing a shader needs one). Off by default; with it on, the
+    # qilin_shader_compiler target builds Khronos's glslang from source and
+    # tools/build_shaders.py finds it in the build folder (--compiler names it
+    # when the build folder is elsewhere).
+    option(QILIN_SHADER_COMPILER "Build glslang, to regenerate the committed SPIR-V" OFF)
+    if(QILIN_SHADER_COMPILER)
+        set(ENABLE_OPT OFF CACHE BOOL "" FORCE)
+        set(ENABLE_HLSL OFF CACHE BOOL "" FORCE)
+        set(GLSLANG_TESTS OFF CACHE BOOL "" FORCE)
+        set(GLSLANG_ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
+        set(ENABLE_GLSLANG_BINARIES ON CACHE BOOL "" FORCE)
+        set(BUILD_EXTERNAL OFF CACHE BOOL "" FORCE)
+        FetchContent_Declare(glslang GIT_REPOSITORY https://github.com/KhronosGroup/glslang GIT_TAG 15.1.0 GIT_SHALLOW ON
+                             EXCLUDE_FROM_ALL)
+        FetchContent_MakeAvailable(glslang)
+        add_custom_target(qilin_shader_compiler DEPENDS glslang-standalone)
+    endif()
 endif()
 
 # The macOS download's CMake side (the universal kit): tools/player-kit/macos.cmake.
