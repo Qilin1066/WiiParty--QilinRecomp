@@ -2208,6 +2208,23 @@ void test_cfg_switches() {
         CHECK(proven_two(f, 0x80003280, 0x80003288));
         CHECK(std::ranges::find(starts, 0x80003288u) == starts.end());
     }
+    // The table base in rB and the scaled index in rA (lwzx adds the two).
+    {
+        const SwitchCase c{{{0x80003260, 0x28030001},                            // cmplwi r3,1
+                            {0x80003264, P::bc(0x80003264, 12, 1, 0x80003284)},  // bgt default
+                            {0x80003268, 0x3C808000},                            // lis r4,0x8000
+                            {0x8000326C, 0x5465103A},                            // slwi r5,r3,2
+                            {0x80003270, 0x38845040},                            // addi r4,r4,0x5040
+                            {0x80003274, 0x7C05202E},                            // lwzx r0,r5,r4
+                            {0x80003278, mtctr_r0},
+                            {0x8000327C, bctr},
+                            {0x80003280, P::li(3, 0)},
+                            {0x80003284, blr},
+                            {0x80003288, P::li(3, 1)},
+                            {0x8000328C, P::b(0x8000328C, 0x80003284)}},
+                           {0x80003280, 0x80003288}};
+        CHECK(proven_two(run_switch(c), 0x80003280, 0x80003288));
+    }
     // The bound check after the shift, and the index register reused for the
     // table's address after the check.
     {
@@ -2429,6 +2446,8 @@ void test_poll_loops() {
     CHECK(!loop({0x2C1F0000, 0x4082000C, 0x38600001, 0x48000014, 0x80630000, 0x2C030000, 0x4082FFE8}));
     // bdnz counts down CTR: a delay loop, not a poll.
     CHECK(!loop({0x800DC7B8, 0x4200FFF8}));
+    // mftb r3; subf r0,r4,r3; cmplwi r0,100; blt back: a wait on the clock, which changes by itself.
+    CHECK(!loop({0x7C6C42E6, 0x7C041850, 0x28000064, 0x4180FFF4}));
 }
 
 // Single mode's psq_l and psq_st (rt::psq_load_s, psq_store_s) at a GQR other than GQR0, inline

@@ -1633,7 +1633,9 @@ private:
             const bool x = in.op == Op::stbux || in.op == Op::sthux || in.op == Op::stwux;
             const std::string ea = x ? std::format("{} + {}", R(a), R(b)) : R(a) + plus(in.simm());
             const char* w = (in.op == Op::stbu || in.op == Op::stbux) ? "write8" : (in.op == Op::sthu || in.op == Op::sthux) ? "write16" : "write32";
-            line(std::format("{{ const uint32_t ea = {}; {}(c, ea, {}); {} = ea; }}", ea, w, R(d), R(a)));
+            // Through Mem as every other store: the Cpu's overload made a Mem again each time, so after a
+            // byte store the compiler reloaded c.mem before the next (fill and copy loops on stwu/stbu).
+            line(std::format("{{ const uint32_t ea = {}; {}(m, ea, {}); {} = ea; }}", ea, w, R(d), R(a)));
             return true;
         }
         // One check for all the words (cpu.hpp, is_slow_n); the slow way goes through the Cpu's registers.
