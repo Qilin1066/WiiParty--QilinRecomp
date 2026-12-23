@@ -419,8 +419,12 @@ static void report_timing(qilin::host::Display* display, party::Menu* menu, qili
     }
     if (++seconds % 5) return;
     const auto ft = display ? display->frame_times().summary() : qilin::host::FrameTimes::Summary{};
-    if (ft.frames)
-        rt::log("  frame times (last %.0f s): %.1f fps (%.2f ms), 1%% low %.1f fps, 0.1%% low %.1f fps, worst %.1f ms; waiting to present %.2f ms a frame",
+    // (Nothing shown for the 5 s, a stalled game or a paused PARTY_STEP: the last frames' summary
+    // was logged again every 5 s, a frozen game reading as 35 fps: an unchanged window is not.)
+    static qilin::host::FrameTimes::Summary logged{};
+    const bool same = ft.frames == logged.frames && ft.average_ms == logged.average_ms && ft.worst_ms == logged.worst_ms;
+    if (ft.frames && !same)
+        logged = ft, rt::log("  frame times (last %.0f s): %.1f fps (%.2f ms), 1%% low %.1f fps, 0.1%% low %.1f fps, worst %.1f ms; waiting to present %.2f ms a frame",
                 ft.average_ms * double(ft.frames) / 1000.0, ft.fps, ft.average_ms, ft.low1_fps, ft.low01_fps, ft.worst_ms, present_wait);
     if (g_vbl.slack_count) {
         rt::log("  vblank steering: presented %.2f ms before the vblank on average (target %.2f), %llu just missed; game clock %+.3f%%",
