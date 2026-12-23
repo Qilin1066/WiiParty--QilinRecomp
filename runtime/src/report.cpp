@@ -83,8 +83,13 @@ void on_signal(int sig, siginfo_t* info, void*) {
                        : sig == SIGFPE ? "an arithmetic fault"
                                        : "an abort";
     char what[160], guest[32];
-    guest_note(info ? info->si_addr : nullptr, guest, sizeof guest);
-    std::snprintf(what, sizeof what, "%s (address %p%s)", kind, info ? info->si_addr : nullptr, guest);
+    // An address only for a fault that has one: an abort's (sent by the process) held its pid and uid.
+    if (info && info->si_code > 0 && sig != SIGABRT) {
+        guest_note(info->si_addr, guest, sizeof guest);
+        std::snprintf(what, sizeof what, "%s (address %p%s)", kind, info->si_addr, guest);
+    } else {
+        std::snprintf(what, sizeof what, "%s", kind);
+    }
     report_crash(what);
     std::_Exit(70);
 }

@@ -165,6 +165,9 @@ bool append(const std::filesystem::path& path, std::string_view bytes) {
     const long long old = at_end ? _ftelli64(file) : -1;
 #else
     (void)fcntl(fileno(file), F_SETFD, FD_CLOEXEC);
+    // Unbuffered: a failed write's bytes left in the stream's buffer were written again by fclose,
+    // after the cut back, past the file's end (a hole of zeros, then part of the batch).
+    (void)std::setvbuf(file, nullptr, _IONBF, 0);
     const bool at_end = fseeko(file, 0, SEEK_END) == 0;
     const long long old = at_end ? static_cast<long long>(ftello(file)) : -1;
 #endif
