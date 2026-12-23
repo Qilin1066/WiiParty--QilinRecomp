@@ -13,6 +13,7 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 
 ## [Unreleased]
 
+- Picture: fog range adjustment follows the SDK's table: each entry is the factor on the fog's distance at 32, 64 ... 320 pixels from the centre column (256 = 1), read nearest the centre first. It was read the other way round, at a quarter of its value and against the viewport's width, which left the screen's edges almost unfogged. `party_render_test` checks it.
 - Picture: each display list is copied as the game sends the call to it, and the GPU thread draws the copy. The GPU thread can be a frame behind, and a list the game had freed by then (its memory cleared or used again at a scene change) was read as it was being cleared: the game stopped with "unknown command", or drew the wrong thing. `PARTY_GPU_COPY_LISTS=0` reads them from memory as before.
 - Testing: reading a picture back (picture hashes, frame dumps, `PARTY_STEP`) keeps one buffer in host-cached memory instead of making a new write-combined one each time: a hashed replay's game waited 15.9 ms a frame for it, now under 2 ms.
 - Testing: scripted runs drive all four Wii Remotes (`PARTY_INPUT3/4`, `PARTY_POINTER3/4`, `3 `/`4 ` step lines), and a `PARTY_STEP` pause no longer shows as a slow frame in the frame-times line.
