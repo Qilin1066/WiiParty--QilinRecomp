@@ -778,15 +778,16 @@ void prepare(const fs::path& nand, const fs::path& data_folder, const fs::path& 
             log("Miis: " + error);
     }
 
-    // 4. Into the game's flash. A copy there holding other Miis (an import of an
-    // earlier version) goes to the game's save history first.
+    // 4. Into the game's flash. A copy there that differs (other Miis, an import of an
+    // earlier version, hidden Miis the shared file never got) goes to the game's save history first.
     shared = whole(std::move(shared));
     std::vector<uint8_t> own;
     const bool have = fs::is_regular_file(target, ec) && read_all(target, own);
     if (!have || own != shared) {
         std::string error;
-        if (have && count_miis(own) > 0 && !std::equal(own.data(), own.data() + std::min<size_t>(own.size(), kHiddenAt), shared.data()) &&
-            !backup_save(nand, target, error)) {
+        // Any difference, the hidden part's too: a write of the game's that never reached the shared file
+        // (its lock timed out, the program stopped before the close) was replaced with no copy kept.
+        if (have && count_miis(own) > 0 && !backup_save(nand, target, error)) {
             log("Miis: the game's own copy couldn't be kept in the save history (" + error + ")");
             return;
         }

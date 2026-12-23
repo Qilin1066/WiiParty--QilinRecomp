@@ -42,6 +42,7 @@
 #include "qilin/rt/file.hpp"
 #include "os.hpp"
 #include "mii_db.hpp"
+#include "modules.hpp"
 #include "qilin/host/paths.hpp"
 #include "sdk.hpp"
 #include "threads.hpp"
@@ -401,12 +402,26 @@ int32_t do_close(uint32_t info) {
 // with ACCESS and changes nothing (IOS's file system checks the descriptor's mode first; the
 // SDK's NAND maps its EACCES, -102, to NAND_RESULT_ACCESS): the file isn't touched, no history
 // copy is made, and its close is still OK.
+// A buffer the game passes, as the cached address of memory that holds it whole; 0 for one that
+// isn't in memory (a stale pointer, a length past its end), which was read or written through on
+// the host and crashed the program. (Uncached addresses fold to the cached ones, as IOS's.)
+uint32_t guest_buffer(uint32_t buf, uint32_t len) {
+    const uint32_t physical = buf & 0x1FFFFFFFu;
+    if (!physical_in_memory(physical, len)) {
+        rt::log("saves: a NAND transfer of %u bytes at %08X lies outside memory: refused", len, buf);
+        return 0;
+    }
+    return 0x80000000u | physical;
+}
+
 int32_t do_read(uint32_t info, uint32_t buf, uint32_t len) {
     uint32_t fd;
     FILE* f = file_of(info, fd);
     if (!f) return kInvalid;
     if (!(g_modes[fd] & 1)) return kAccess;
     if (!len) return 0;
+    buf = guest_buffer(buf, len);
+    if (!buf) return kInvalid;
     std::clearerr(f);  // (one failed read, a network drive's say, failed every later read on this descriptor)
     const size_t n = rt::read_file_to_guest(f, rt::guest_ptr(buf), len);  // (through a host buffer: see file.hpp)
     return std::ferror(f) ? kAccess : static_cast<int32_t>(n);
@@ -417,6 +432,8 @@ int32_t do_write(uint32_t info, uint32_t buf, uint32_t len) {
     if (!f) return kInvalid;
     if (!(g_modes[fd] & 2)) return kAccess;
     if (!len) return 0;
+    buf = guest_buffer(buf, len);
+    if (!buf) return kInvalid;
     if (!g_dirty[fd] && g_safe_targets[fd].empty() && !in_tmp(g_paths[fd])) {
         std::string error;
         if (!backup_save(g_root, g_paths[fd], error)) {
@@ -484,6 +501,9 @@ int32_t do_move(const std::string& path, const std::string& dir) {
     const fs::path from = host_path(path), destination = host_path(dir);
     const fs::path to = destination / from.filename();
     std::error_code ec;
+    // The root itself can't move (it has no name to keep: the destination folder was removed, then
+    // the rename of the root into itself failed).
+    if (from.filename().empty() || from == g_root) return kInvalid;
     if (!fs::exists(from, ec) || !fs::is_directory(destination, ec)) return kNoExists;
     // A file or folder of the same kind there is replaced, as IOS's rename does (the one before kept in
     // the save history first); one of the other kind is INVALID. (EXISTS failed a save made in /tmp

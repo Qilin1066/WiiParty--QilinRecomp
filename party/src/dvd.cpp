@@ -403,7 +403,9 @@ void call_interrupts_off(Cpu& c, uint32_t callback, uint32_t result, uint32_t bl
 // once, interrupts off, as the SDK's DVDCancelAsync calls it for an ended, failed or canceled
 // block (8013DDC0).
 bool cancel_async(Cpu& c, uint32_t block, uint32_t callback) {
-    if (rt::peek32(block + 0x0C) == 1 && block == g_canceling) return false;
+    // (The SDK's Canceling is one flag: while any cancel is under way, another busy block's is refused
+    // too. Taken, it took the first one's place, and DVDCancel of that one no longer said -1.)
+    if (rt::peek32(block + 0x0C) == 1 && g_canceling) return false;
     if (rt::peek32(block + 0x0C) == 1) {
         g_canceling = block;
         const auto read = g_pending_reads.extract(block);
