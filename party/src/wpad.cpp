@@ -200,6 +200,10 @@ void connect(uint32_t ch) {
             std::lock_guard lock(g_input_lock);
             p.nunchuk = g_remote_input[ch].nunchuk;
             p.motion_plus_available = !g_remote_input[ch].native || g_remote_input[ch].motion_plus;
+            // The strokes made before it came on are not struck now: a controller unplugged reads as a
+            // fresh RemoteInput (sequence 0) for a moment, and the next one in its place (or the same
+            // one switched back on) struck its last swing again with nobody swinging.
+            for (size_t k = 0; k < 2; ++k) p.seen_strike[k] = g_remote_input[ch].strike_seq[k];
         }
         p.connected = true;
         p.dev = device_for(p);
