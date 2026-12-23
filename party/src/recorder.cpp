@@ -1693,6 +1693,8 @@ void record_tlut_load(const Registers& r, uint32_t command) {
 }
 
 void record_tmem_preload(const Registers& r, uint32_t command) {
+    static std::atomic<bool> said{false};  // (which scenes preload: said once)
+    if (!said.exchange(true)) rt::log("gx: the game preloads textures into TMEM (first: %u lines from %08X)", command & 0x7FFF, (r.bp[0x60] & 0xFFFFFF) << 5);
     preload_tmem((r.bp[0x60] & 0xFFFFFF) << 5, (r.bp[0x61] & 0x7FFF) << 5, (r.bp[0x62] & 0x7FFF) << 5, command);
     g_join.valid = false;  // the same registers, other texels
 }

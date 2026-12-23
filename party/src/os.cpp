@@ -30,6 +30,7 @@
 #include <vector>
 
 #include "boot.hpp"
+#include "modules.hpp"
 #include "guest_clock.hpp"
 #include "priority.hpp"
 #include "rom_font.hpp"
@@ -73,9 +74,22 @@ void OSGetConsoleType(Cpu& c) { c.r[3] = rt::peek32(0x8000002Cu); }  // retail W
 std::string g_console;
 void InitializeUART(Cpu& c) { c.r[3] = 0; }  // (baud) -> 0: ready
 void WriteUARTN(Cpu& c) {                    // (buffer, count) -> 0
-    g_console.append(reinterpret_cast<const char*>(rt::guest_ptr(c.r[3])), c.r[4]);
-    for (size_t nl; (nl = g_console.find('\n')) != std::string::npos; g_console.erase(0, nl + 1))
-        rt::log("game: %s", g_console.substr(0, nl).c_str());
+    // (A buffer past the end of memory: the host would read out of bounds. Said once, left out.)
+    if (!physical_in_memory(c.r[3], c.r[4])) {
+        static bool said = false;
+        if (!std::exchange(said, true)) rt::log("game: console output of %u bytes at %08X lies outside memory: left out", c.r[4], c.r[3]);
+        c.r[3] = 0;
+        return;
+    }
+    g_console.append(reinterpret_cast<const char*>(rt::guest_ptr((c.r[3] & 0x1FFFFFFFu) | 0x80000000u)), c.r[4]);
+    for (size_t nl; (nl = g_console.find('\n')) != std::string::npos; g_console.erase(0, nl + 1)) {
+        // Zero bytes (a string's terminator written with it, or wide text) cut the line at the
+        // first one, and lines were logged empty: they are left out, and a line of nothing else isn't logged.
+        std::string line = g_console.substr(0, nl);
+        std::erase(line, '\0');
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.find_first_not_of(" \t") != std::string::npos) rt::log("game: %s", line.c_str());
+    }
     // Output that never ends its line is logged in pieces, rather than kept for the whole run.
     if (g_console.size() > 4096) {
         rt::log("game: %s", g_console.c_str());
@@ -212,18 +226,62 @@ void PPCMtwpar(Cpu& c) {
 // ---- caches: the host's are coherent, so only dcbz's zeroing is left to do.
 void nothing(Cpu&) {}
 void DCZeroRange(Cpu& c) {
-    const uint32_t start = c.r[3] & ~31u, end = (c.r[3] + c.r[4] + 31) & ~31u;
-    if (c.r[4]) std::memset(rt::guest_ptr(start), 0, end - start);
+    if (!c.r[4]) return;
+    // (64-bit: a range ending near the top of the address space wrapped to a huge or empty one.)
+    const uint32_t start = c.r[3] & ~31u;
+    const uint64_t end = (uint64_t{c.r[3]} + c.r[4] + 31) & ~uint64_t{31};
+    const uint64_t bytes = end - start;
+    if (start >= 0xE0000000u && end <= 0xE0004000u) {  // the locked cache
+        std::memset(rt::guest_ptr(start), 0, size_t(bytes));
+        return;
+    }
+    // Main memory through any of its views (an uncached address too); past it, said once and left.
+    if (!physical_in_memory(start, bytes)) {
+        static bool said = false;
+        if (!std::exchange(said, true)) rt::log("os: DCZeroRange of %u bytes at %08X lies outside memory: not done", c.r[4], c.r[3]);
+        return;
+    }
+    std::memset(rt::guest_ptr((start & 0x1FFFFFFFu) | 0x80000000u), 0, size_t(bytes));
 }
 
 // ---- the locked cache: 16 KB at 0xE0000000 (the runtime backs it). Its DMA
 // is a copy, done at once, so there's never a queue to wait for.
 uint32_t blocks(uint32_t n) { return n == 0 ? 128 : n; }  // 0 means 128 blocks of 32 bytes
-void LCLoadBlocks(Cpu& c) { std::memmove(rt::guest_ptr(c.r[3]), rt::guest_ptr(c.r[4] | 0x80000000u), 32 * blocks(c.r[5])); }
-void LCStoreBlocks(Cpu& c) { std::memmove(rt::guest_ptr(c.r[3] | 0x80000000u), rt::guest_ptr(c.r[4]), 32 * blocks(c.r[5])); }
+// The DMA takes main memory's physical address (the SDK masks it): any of its views, cached
+// (0x80000000) or uncached (0xC0000000), is the same memory. Only the cached one was folded to,
+// so an uncached address (| 0x80000000 left it at 0xC...) read and wrote outside the game's memory.
+// A transfer that leaves memory or the locked cache is said once and not done.
+uint8_t* lc_memory(uint32_t address, uint32_t bytes) {
+    if (physical_in_memory(address, bytes)) return rt::guest_ptr((address & 0x1FFFFFFFu) | 0x80000000u);
+    static bool said = false;
+    if (!std::exchange(said, true)) rt::log("os: a locked-cache DMA of %u bytes at %08X lies outside memory: not done", bytes, address);
+    return nullptr;
+}
+uint8_t* lc_cache(uint32_t tag, uint32_t bytes) {
+    // The locked cache: 16 KB at 0xE0000000.
+    const uint32_t offset = tag - 0xE0000000u;
+    if (offset < 0x4000u && bytes <= 0x4000u - offset) return rt::guest_ptr(tag);
+    static bool said = false;
+    if (!std::exchange(said, true)) rt::log("os: a locked-cache DMA of %u bytes at %08X runs past the locked cache: not done", bytes, tag);
+    return nullptr;
+}
+void LCLoadBlocks(Cpu& c) {  // (destTag, srcAddr, blocks)
+    const uint32_t bytes = 32 * blocks(c.r[5]);
+    uint8_t* to = lc_cache(c.r[3], bytes);
+    const uint8_t* from = to ? lc_memory(c.r[4], bytes) : nullptr;
+    if (to && from) std::memmove(to, from, bytes);
+}
+void LCStoreBlocks(Cpu& c) {  // (destAddr, srcTag, blocks)
+    const uint32_t bytes = 32 * blocks(c.r[5]);
+    const uint8_t* from = lc_cache(c.r[4], bytes);
+    uint8_t* to = from ? lc_memory(c.r[3], bytes) : nullptr;
+    if (to && from) std::memmove(to, from, bytes);
+}
 void LCStoreData(Cpu& c) {  // (dest, srcLC, bytes) -> DMA transactions issued
     const uint32_t n = (c.r[5] + 31) / 32;
-    std::memmove(rt::guest_ptr(c.r[3] | 0x80000000u), rt::guest_ptr(c.r[4]), 32 * n);
+    const uint8_t* from = lc_cache(c.r[4], 32 * n);
+    uint8_t* to = from ? lc_memory(c.r[3], 32 * n) : nullptr;
+    if (to && from) std::memmove(to, from, 32 * n);
     c.r[3] = (n + 127) / 128;
 }
 
