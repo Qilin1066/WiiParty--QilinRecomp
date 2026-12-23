@@ -570,15 +570,6 @@ void main() {
 #endif
     if (TevResult.a == 1) TevResult.a = 0;  // passes the test, does nothing in blending
 
-    // The EFB with alpha has six bits a channel, dithered if the game asks. In
-    // true colour (pc.flags bit 8, the "true colour" setting) all eight bits
-    // are kept and nothing is dithered.
-    bool rgba6 = bits(bp(0x43u), 0u, 3u) == 1u && (pc.flags & 0x100u) == 0u;
-    if (rgba6 && bits(bp(0x41u), 2u, 1u) != 0u) {  // dither, 2x2 Bayer
-        ivec2 d = ivec2(gl_FragCoord.xy / pc.scale) & 1;
-        TevResult.rgb = (TevResult.rgb - (TevResult.rgb >> 6)) + (d.x ^ d.y) * 2 + d.y;
-    }
-
     // Fog.
     uint f3 = bp(0xF1u);
     uint fog_function = bits(f3, 21u, 3u);
@@ -602,6 +593,16 @@ void main() {
         else if (fog_function == 7u) { fog = 1.0 - fog; fog = exp2(-8.0 * fog * fog); }
         int ifog = iround(fog * 256.0);
         TevResult.rgb = (TevResult.rgb * (256 - ifog) + S.misc[1].rgb * ifog) >> 8;
+    }
+
+    // The EFB with alpha has six bits a channel, dithered if the game asks (after fog, as
+    // the pixel engine dithers what it writes; before it the fog washed the pattern out). In
+    // true colour (pc.flags bit 8, the "true colour" setting) all eight bits
+    // are kept and nothing is dithered.
+    bool rgba6 = bits(bp(0x43u), 0u, 3u) == 1u && (pc.flags & 0x100u) == 0u;
+    if (rgba6 && bits(bp(0x41u), 2u, 1u) != 0u) {  // dither, 2x2 Bayer
+        ivec2 d = ivec2(gl_FragCoord.xy / pc.scale) & 1;
+        TevResult.rgb = (TevResult.rgb - (TevResult.rgb >> 6)) + (d.x ^ d.y) * 2 + d.y;
     }
 
     if (rgba6) ocol0.rgb = vec3(TevResult.rgb >> 2) / 63.0;
