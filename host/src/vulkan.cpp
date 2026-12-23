@@ -398,7 +398,14 @@ bool Gpu::pipeline_cache_fits(const void* data, size_t size) const {
            std::memcmp(h.uuid, properties.pipelineCacheUUID, VK_UUID_SIZE) == 0;
 }
 
-Buffer Buffer::host_visible(const Gpu& gpu, VkDeviceSize size, VkBufferUsageFlags usage) {
+namespace {
+Buffer host_buffer(const Gpu& gpu, VkDeviceSize size, VkBufferUsageFlags usage, bool cached);
+}
+Buffer Buffer::host_visible(const Gpu& gpu, VkDeviceSize size, VkBufferUsageFlags usage) { return host_buffer(gpu, size, usage, false); }
+Buffer Buffer::host_readable(const Gpu& gpu, VkDeviceSize size, VkBufferUsageFlags usage) { return host_buffer(gpu, size, usage, true); }
+
+namespace {
+Buffer host_buffer(const Gpu& gpu, VkDeviceSize size, VkBufferUsageFlags usage, bool cached) {
     Buffer b;
     b.size = size;
     VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
@@ -410,11 +417,20 @@ Buffer Buffer::host_visible(const Gpu& gpu, VkDeviceSize size, VkBufferUsageFlag
     VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
     mai.allocationSize = req.size;
     mai.memoryTypeIndex = gpu.memory_type(req.memoryTypeBits, kCoherentHostMemory);
+    if (cached) {
+        constexpr VkMemoryPropertyFlags want = kCoherentHostMemory | VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
+        for (uint32_t i = 0; i < gpu.memory.memoryTypeCount; ++i)
+            if ((req.memoryTypeBits & (1u << i)) && (gpu.memory.memoryTypes[i].propertyFlags & want) == want) {
+                mai.memoryTypeIndex = i;
+                break;
+            }
+    }
     check(vkAllocateMemory(gpu.device, &mai, nullptr, &b.memory), "vkAllocateMemory");
     check(vkBindBufferMemory(gpu.device, b.buffer, b.memory, 0), "vkBindBufferMemory");
     check(vkMapMemory(gpu.device, b.memory, 0, VK_WHOLE_SIZE, 0, &b.mapped), "vkMapMemory");
     return b;
 }
+}  // namespace
 
 void Buffer::destroy(const Gpu& gpu) {
     if (buffer) vkDestroyBuffer(gpu.device, buffer, nullptr);

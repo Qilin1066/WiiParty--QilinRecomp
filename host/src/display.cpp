@@ -303,6 +303,7 @@ struct Display::Impl {
     VkCommandPool pool = VK_NULL_HANDLE;
     VkCommandBuffer cmd = VK_NULL_HANDLE;
     Buffer staging;
+    Buffer readback;  // read_back's, kept between calls (each made and freed 3.7 MB of host memory)
     Image frame;      // the uploaded frame
     Image target;     // headless: what's presented
     bool need_rebuild = false;
@@ -1299,6 +1300,7 @@ Display::~Display() {
     if (d.gpu.device) {
         vkDeviceWaitIdle(d.gpu.device);
         d.staging.destroy(d.gpu);
+        d.readback.destroy(d.gpu);
         d.frame.destroy(d.gpu);
         d.target.destroy(d.gpu);
         d.post.destroy();
@@ -2179,7 +2181,12 @@ std::vector<uint8_t> Display::read_back() {
     if (d.window) die("read_back is for headless displays");
     if (!d.headless_pixels_ready) return {};
     check(vkWaitForFences(d.gpu.device, 1, &d.done, VK_TRUE, UINT64_MAX), "vkWaitForFences");
-    Buffer out = Buffer::host_visible(d.gpu, VkDeviceSize{d.target.width} * d.target.height * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+    const VkDeviceSize bytes = VkDeviceSize{d.target.width} * d.target.height * 4;
+    if (d.readback.size != bytes) {
+        d.readback.destroy(d.gpu);
+        d.readback = Buffer::host_readable(d.gpu, bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+    }
+    Buffer& out = d.readback;
     check(vkResetFences(d.gpu.device, 1, &d.done), "vkResetFences");
     check(vkResetCommandBuffer(d.cmd, 0), "vkResetCommandBuffer");
     VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
@@ -2206,9 +2213,7 @@ std::vector<uint8_t> Display::read_back() {
     check(vkQueueSubmit2(d.gpu.queue, 1, &si, d.done), "vkQueueSubmit2");
     check(vkWaitForFences(d.gpu.device, 1, &d.done, VK_TRUE, UINT64_MAX), "vkWaitForFences");
     const auto* p = static_cast<const uint8_t*>(out.mapped);
-    std::vector<uint8_t> pixels(p, p + out.size);
-    out.destroy(d.gpu);
-    return pixels;
+    return std::vector<uint8_t>(p, p + out.size);
 }
 
 const std::string& Display::device_name() const { return impl_->gpu.name; }

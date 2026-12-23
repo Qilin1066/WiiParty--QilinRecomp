@@ -124,6 +124,9 @@ struct Buffer {
     void* mapped = nullptr;
     VkDeviceSize size = 0;
     static Buffer host_visible(const Gpu& gpu, VkDeviceSize size, VkBufferUsageFlags usage);
+    // For reading back on the CPU: host-cached memory where the device has it (reads from write-combined
+    // memory, which host_visible may give, are many times slower), coherent either way.
+    static Buffer host_readable(const Gpu& gpu, VkDeviceSize size, VkBufferUsageFlags usage);
     void destroy(const Gpu& gpu);
 };
 struct Image {

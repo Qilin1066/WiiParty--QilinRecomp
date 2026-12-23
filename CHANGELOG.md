@@ -13,6 +13,7 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 
 ## [Unreleased]
 
+- Testing: reading a picture back (picture hashes, frame dumps, `PARTY_STEP`) keeps one buffer in host-cached memory instead of making a new write-combined one each time: a hashed replay's game waited 15.9 ms a frame for it, now under 2 ms.
 - Testing: scripted runs drive all four Wii Remotes (`PARTY_INPUT3/4`, `PARTY_POINTER3/4`, `3 `/`4 ` step lines), and a `PARTY_STEP` pause no longer shows as a slow frame in the frame-times line.
 - Testing: frame dumps (`PARTY_DUMP`) and `PARTY_STEP`'s pictures are written by a thread of their own, so a slow disk no longer stops input, drawing and presenting; `PARTY_STEP` carries on through lines already written without pausing (scripted stretches run about three times faster) and gives each picture's hash in its state file.
 - Picture: dithering in the six-bit colour mode comes after fog, as the console's pixel engine does it (fog washed the pattern out); a matrix index past the 64 rows wraps instead of reading past the shader's matrix memory; the second texture transform applies to regular texture coordinates only, not to emboss or colour ones.

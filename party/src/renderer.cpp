@@ -1841,7 +1841,7 @@ struct Renderer::Impl {
         host::transition(cmd, target->image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                          c.to_xfb ? kXfbLayout : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         if (copy_dumps && !c.to_xfb) {  // PARTY_PROBE: this copy's texture, as the draws after it sample it
-            CopyDump dmp{Buffer::host_visible(gpu, VkDeviceSize(w) * h * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT), w, h, c.format};
+            CopyDump dmp{Buffer::host_readable(gpu, VkDeviceSize(w) * h * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT), w, h, c.format};
             host::transition(cmd, target->image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
             VkBufferImageCopy r{};
             r.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
