@@ -240,7 +240,9 @@ std::expected<Process, std::string> Process::start(const Command& command) {
     PROCESS_INFORMATION pi{};
     const auto exe = command.exe.native().size() >= MAX_PATH ? long_path(command.exe) : command.exe;
     auto cwd = command.cwd.native();
-    if (cwd.size() >= MAX_PATH) {
+    // A working directory holds MAX_PATH - 2 characters (Windows adds its own backslash): one of
+    // 259 passed here, then failed with only "The directory name is invalid".
+    if (cwd.size() >= MAX_PATH - 1) {
         // The process's working directory must fit the legacy limit. Use the
         // filesystem's existing short spelling where one is available.
         wchar_t buffer[MAX_PATH + 8];
@@ -250,11 +252,11 @@ std::expected<Process, std::string> Process::start(const Command& command) {
             if (short_cwd.starts_with(L"\\\\?\\UNC\\")) short_cwd.replace(0, 8, L"\\\\");
             else if (short_cwd.starts_with(L"\\\\?\\") && short_cwd.size() >= 7 && short_cwd[5] == L':')
                 short_cwd.erase(0, 4);
-            if (short_cwd.size() < MAX_PATH) cwd = std::move(short_cwd);
+            if (short_cwd.size() < MAX_PATH - 1) cwd = std::move(short_cwd);
         }
         // No short spelling (8.3 names are off on many drives): Windows would say only
         // "The directory name is invalid".
-        if (cwd.size() >= MAX_PATH)
+        if (cwd.size() >= MAX_PATH - 1)
             return std::unexpected("can't start " + narrow(command.exe.filename().wstring()) + ": its folder's path is longer than Windows allows (" +
                                    std::to_string(cwd.size()) + " characters): move the download to a folder with a shorter path, such as C:\\Games");
     }

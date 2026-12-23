@@ -22,6 +22,7 @@
 #include <vector>
 
 #include "kit.hpp"
+#include "platform.hpp"
 #include "process.hpp"
 
 namespace qilin::launcher {
@@ -102,7 +103,9 @@ std::string show_bytes(std::uintmax_t bytes);
 // tool printed, one tool after another. Safe from several threads.
 class BuildLog {
 public:
-    explicit BuildLog(const std::filesystem::path& path) : file_(path, std::ios::binary | std::ios::trunc) {}
+    // (Through long_path: a data folder deep enough put build.log past 260 characters, and every
+    // build refused with "Is the drive full or read-only?".)
+    explicit BuildLog(const std::filesystem::path& path) : file_(long_path(path), std::ios::binary | std::ios::trunc) {}
     // Whether the log could be made (a full or read-only drive: no).
     bool ok() const { return file_.is_open() && file_.good(); }
     void line(std::string_view text);

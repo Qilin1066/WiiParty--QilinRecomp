@@ -343,19 +343,22 @@ void BuildLog::tool(const Command& command, const fs::path& output, std::string_
     constexpr std::size_t kMost = std::size_t{4} << 20;
     std::string printed;
     std::uintmax_t more = 0;
+    // (Through long_path, as the tool wrote it: a compiler's errors past 260 characters were
+    // left out of build.log, and its compile-N.log was never removed.)
+    const fs::path output_path = long_path(output);
     {
-        std::ifstream in(output, std::ios::binary);
+        std::ifstream in(output_path, std::ios::binary);
         if (in) {
             printed.resize(kMost);
             in.read(printed.data(), static_cast<std::streamsize>(kMost));
             printed.resize(static_cast<std::size_t>(in.gcount()));
             std::error_code size_ec;
-            const std::uintmax_t size = fs::file_size(output, size_ec);
+            const std::uintmax_t size = fs::file_size(output_path, size_ec);
             if (!size_ec && size > printed.size()) more = size - printed.size();
         }
     }
     std::error_code ec;
-    fs::remove(output, ec);
+    fs::remove(output_path, ec);
     const std::lock_guard lock(mutex_);
     file_ << text << "\r\n";
     if (!printed.empty()) {

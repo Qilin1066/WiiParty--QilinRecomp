@@ -261,6 +261,8 @@ std::expected<DolphinTool, std::string> fetch_dolphin_tool(const std::atomic<boo
                      "Dolphin " + std::string(kDolphinVersion) + ", from " + std::string(kRelease.url) + "\nSHA-256 " +
                          std::string(kRelease.sha256) + "\nDolphin is free software under the GNU GPL, version 2 or later (COPYING, GPL-2.0-or-later.txt); "
                          "its source: https://github.com/dolphin-emu/dolphin\n");
+    // Stopped while it unpacked: not put in place (the stage goes with the cleanup).
+    if (stopped()) return stopped_message();
     // Into place in one rename; another launcher's copy that got there first is as good.
     fs::rename(long_path(unpacked), long_path(folder), ec);
     if (auto there = fetched_dolphin_tool()) return *there;
