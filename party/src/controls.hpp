@@ -2,7 +2,7 @@
 // (input.hpp, for wpad.cpp): which controller is whose, the bindings
 // (settings.hpp), the pointer, the twist, the strokes, a motion controller's
 // sensors, and the scripted input of runs without a player (PARTY_INPUT,
-// PARTY_POINTER and their second player's PARTY_INPUT2, PARTY_POINTER2).
+// PARTY_POINTER and the other players' PARTY_INPUT2..4, PARTY_POINTER2..4).
 //
 // Players: with second_player off, every controller and the keyboard and
 // mouse play the first Wii Remote. Otherwise the keyboard and mouse are
@@ -32,7 +32,7 @@ namespace party {
 
 class Controls {
 public:
-    // Reads PARTY_INPUT, PARTY_INPUT2, PARTY_POINTER, PARTY_POINTER2.
+    // Reads PARTY_INPUT, PARTY_INPUT2..4, PARTY_POINTER, PARTY_POINTER2..4.
     Controls();
     // The bindings' keys looked up (again after the menu changes them).
     void look_up(const Settings& s, const qilin::host::Display* display);
@@ -100,9 +100,9 @@ private:
     };
     std::vector<Chord> chords_;
     std::array<std::vector<RealSample>, kRemotes> real_out_;
-    std::vector<Press> presses_[2];
-    std::vector<Point> points_[2];
-    bool scripted_second_ = false;
+    std::vector<Press> presses_[kRemotes];
+    std::vector<Point> points_[kRemotes];
+    unsigned scripted_present_ = 0;  // remotes 2-4 a script names (PARTY_INPUT2..4): there from the start, a bit each
     bool wait_release_ = false;
     // Every button let go but a stick or trigger still off centre: since when (unset: not so). One that
     // rests there (drift, a trigger resting at mid-range) stops holding the gate after a moment.

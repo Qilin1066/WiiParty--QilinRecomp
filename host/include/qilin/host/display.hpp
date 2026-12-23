@@ -120,6 +120,9 @@ public:
     // Show the last picture again (for a menu over a paused game). Not
     // counted in frame_times().
     void present_again();
+    // The time until the next new picture isn't a frame time (the game stood still on purpose: a scripted
+    // pause). Not counted in frame_times().
+    void skip_frame_time();
     // The intervals between new pictures presented (present and
     // present_image), over the last 20 s (frame_times.hpp).
     const FrameTimes& frame_times() const;

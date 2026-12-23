@@ -2152,6 +2152,8 @@ Display::PresentStats Display::take_present_stats() {
 }
 const FrameTimes& Display::frame_times() const { return impl_->times; }
 
+void Display::skip_frame_time() { impl_->counting = false; }
+
 void Display::present_again() {
     Impl& d = *impl_;
     d.counting = false;  // the pause isn't a frame time

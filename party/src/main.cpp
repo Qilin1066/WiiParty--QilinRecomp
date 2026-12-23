@@ -1316,6 +1316,9 @@ int main(int argc, char** argv) {
             // Every second: frame timing for F3, also logged every five seconds.
             report_timing(display.get(), menu.get(), audio.get(), t);
         }
+        // (A PARTY_STEP pause isn't a slow frame: without this each one read as a 0.3-0.7 s frame, so the
+        // frame-times line's worst and 1% low described the driver, not the game.)
+        if (display && g_step_waiting.load(std::memory_order_relaxed)) display->skip_frame_time();
         if (const uint32_t snap = g_step_snap.load(std::memory_order_acquire); snap && snap != step_posted) {
             // (PARTY_STEP paused, the last frame shown: its picture, for whoever drives the run; written by the
             // picture writer, after the dumps before it, which then lets the paused guest go on.)

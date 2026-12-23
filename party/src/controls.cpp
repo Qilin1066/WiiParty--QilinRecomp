@@ -105,18 +105,23 @@ Controls::Controls() {
         }
         return out;
     };
+    // Remotes 2 to 4: PARTY_INPUT2..4 and PARTY_POINTER2..4 (a remote an input names is there from the start).
+    // (Only two could be scripted: three- and four-player modes couldn't be played in a scripted run.)
     presses_[0] = presses("PARTY_INPUT");
-    presses_[1] = presses("PARTY_INPUT2");
-    scripted_second_ = std::getenv("PARTY_INPUT2") != nullptr;  // (the second Wii Remote is there from the start)
     points_[0] = points("PARTY_POINTER");
-    points_[1] = points("PARTY_POINTER2");
-    for (int i = 0; i < 2; ++i)
-        if (!points_[i].empty()) players_[static_cast<size_t>(i)].point_x = points_[i][0].x, players_[static_cast<size_t>(i)].point_y = points_[i][0].y;
+    for (unsigned i = 1; i < kRemotes; ++i) {
+        const std::string n = std::to_string(i + 1);
+        presses_[i] = presses(("PARTY_INPUT" + n).c_str());
+        points_[i] = points(("PARTY_POINTER" + n).c_str());
+        if (std::getenv(("PARTY_INPUT" + n).c_str())) scripted_present_ |= 1u << i;
+    }
+    for (unsigned i = 0; i < kRemotes; ++i)
+        if (!points_[i].empty()) players_[i].point_x = points_[i][0].x, players_[i].point_y = points_[i][0].y;
 }
 
 bool Controls::add_step(std::string_view line, double seconds) {
     size_t i = 0;
-    if (line.size() > 2 && line[0] == '2' && line[1] == ' ') i = 1, line.remove_prefix(2);
+    if (line.size() > 2 && line[0] >= '2' && line[0] < char('1' + kRemotes) && line[1] == ' ') i = size_t(line[0] - '1'), line.remove_prefix(2);
     if (line.starts_with("ptr ")) {
         Point pt{seconds, 0, 0};
         const std::string rest(line.substr(4));
@@ -257,7 +262,7 @@ void Controls::release_all(host::Display* display) {
 }
 
 void Controls::update(const Settings& s, host::Display* display, double seconds) {
-    const unsigned mode = scripted_second_ ? 1 : s.second_player;
+    const unsigned mode = scripted_present_ ? 1 : s.second_player;
     // The window losing the focus reads as every control let go (display.cpp): a stroke drawn back then
     // is dropped, not struck, as when the menu opens (release_all).
     const bool focused = !display || !display->sdl_window() || display->focused();
@@ -334,7 +339,7 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
         const host::WiiRemoteState real = wii;  // (what's plugged in: the game's remote has its Nunchuk and MotionPlus)
         // Every controller together: a real remote lying idle doesn't take the others' pointer, stick and motion.
         if (at == -1 && wii.present && !display->wii_remote_leads()) wii = {};
-        r.present = i == 0 || (i == 1 && scripted_second_) || (display && at >= 0 && display->pad_connected(at));
+        r.present = i == 0 || ((scripted_present_ >> i) & 1) || (display && at >= 0 && display->pad_connected(at));
         const uint32_t controller_instance = display && at >= 0 ? display->player_controller_instance(at) : 0;
         const bool controller_changed = pl.controller_instance != controller_instance;
         pl.controller_instance = controller_instance;
@@ -377,9 +382,8 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
         const bool stick_holds = !nunchuk && pl.sideways;
         if (nunchuk || stick_holds) pad &= ~ps.stick_buttons;
         uint32_t scripted = 0;
-        if (i < 2)
-            for (const Press& p : presses_[i])
-                if (seconds >= p.at && seconds < p.at + p.length) pad |= p.button, scripted |= p.controls;
+        for (const Press& p : presses_[i])
+            if (seconds >= p.at && seconds < p.at + p.length) pad |= p.button, scripted |= p.controls;
         uint32_t chorded = 0;
         pad = chord_filter(pl, pad, seconds, chorded);
         scripted |= chorded;
@@ -529,9 +533,8 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
 
         // The mouse aims directly. The right stick turns the virtual remote at up to 180 degrees/s.
         if (keyboard && !wait_release_ && mouse_moved) pl.point_x = mx, pl.point_y = my;
-        if (i < 2)
-            for (const Point& p : points_[i])
-                if (seconds >= p.at && seconds < p.at + 0.2) pl.point_x = p.x, pl.point_y = p.y;
+        for (const Point& p : points_[i])
+            if (seconds >= p.at && seconds < p.at + 0.2) pl.point_x = p.x, pl.point_y = p.y;
         if (!pl.real && !wait_release_) r.turn = {ps.right_y * motion::kPi, 0, -ps.right_x * motion::kPi};
         if (pressed & bit(kCtlRecentre)) {
             pl.point_x = pl.point_y = 0;
