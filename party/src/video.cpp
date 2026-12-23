@@ -69,7 +69,18 @@ bool take_xfb(uint64_t* sequence, unsigned timeout_ms, uint32_t& xfb, uint32_t& 
 bool take_frame(uint64_t* sequence, unsigned timeout_ms, std::vector<uint8_t>& rgba, uint32_t& width, uint32_t& height) {
     uint32_t xfb;
     if (!take_xfb(sequence, timeout_ms, xfb, width, height)) return false;
-    if (xfb == 0 || width == 0 || height == 0 || width % 2) {  // black
+    // A frame buffer running past the end of memory (a game's mistake the console scans out as
+    // whatever lies there, and carries on): shown black, said once. It stopped the game.
+    const uint32_t va = (xfb & 0x3FFFFFFFu) | 0x80000000u;  // physical or uncached: the cached view
+    // (The size is the game's render mode's, up to 65535 each way: read only inside MEM1 or MEM2.)
+    const uint64_t end = uint64_t{va} + uint64_t{width} * height * 2;
+    const bool outside = xfb != 0 && !(end <= 0x81800000u || (va >= 0x90000000u && end <= 0x94000000u));
+    if (outside) {
+        static std::atomic<bool> said{false};
+        if (!said.exchange(true))
+            rt::log("VI shows a %ux%u frame buffer at %08X: it runs past the end of the console's memory (shown black)", width, height, xfb);
+    }
+    if (xfb == 0 || width == 0 || height == 0 || width % 2 || outside) {  // black
         width = width ? width : 640;
         height = height ? height : 480;
         rgba.resize(size_t{width} * height * 4);
@@ -85,11 +96,6 @@ bool take_frame(uint64_t* sequence, unsigned timeout_ms, std::vector<uint8_t>& r
             std::memcpy(rgba.data() + i, opaque_black.data(), 4);
         return true;
     }
-    const uint32_t va = (xfb & 0x3FFFFFFFu) | 0x80000000u;  // physical or uncached: the cached view
-    // (The size is the game's render mode's, up to 65535 each way: read only inside MEM1 or MEM2.)
-    const uint64_t end = uint64_t{va} + uint64_t{width} * height * 2;
-    if (!(end <= 0x81800000u || (va >= 0x90000000u && end <= 0x94000000u)))
-        rt::fatal(nullptr, "VI shows a %ux%u frame buffer at %08X: it runs past the end of the console's memory", width, height, xfb);
     rgba.resize(size_t{width} * height * 4);
     const uint8_t* src = rt::guest_ptr(va);
     uint8_t* out = rgba.data();

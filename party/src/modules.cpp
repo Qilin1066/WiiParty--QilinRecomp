@@ -113,9 +113,10 @@ void OSLink(Cpu& c) {
                   "(CMake's QILIN_PARTY_MODULES)", name, id);
     // The module the game loaded lies in its memory (MEM1 or MEM2) as far as the disc's file reaches: a
     // header elsewhere, or one the game hadn't read whole, was hashed from past the memory's end.
-    const uint32_t physical = m & 0x1FFFFFFFu;
-    const uint64_t module_end = uint64_t{physical} + place->size;
-    if (!((physical < 0x01800000u && module_end <= 0x01800000u) || (physical >= 0x10000000u && module_end <= 0x14000000u)))
+    // Only the cached addresses are mapped here: an uncached (0xC...), physical or locked-cache (0xE...)
+    // pointer passed the check by its low bits alone and was then read from unmapped host memory.
+    const uint64_t module_end = uint64_t{m} + place->size;
+    if (!((m >= 0x80000000u && module_end <= 0x81800000u) || (m >= 0x90000000u && module_end <= 0x94000000u)))
         rt::fatal(&c, "OSLink: module %s at %08X (%u bytes) doesn't lie in memory", name, m, place->size);
     const std::span<const uint8_t> file(rt::guest_ptr(m), place->size);
     if (qilin::sha256_hex(file) != code->sha256)

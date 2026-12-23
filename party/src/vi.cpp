@@ -223,8 +223,18 @@ void VIWaitForRetrace(Cpu& c) {
 }
 
 // The render mode's frame buffer size: fbWidth at +4, xfbHeight at +8.
+// The render mode is read through its cached address (an uncached or physical pointer to it is the
+// same memory on the console, but isn't mapped here: it was read from outside guest memory and
+// crashed); one outside MEM1 and MEM2 is said once and leaves the mode as it was.
 void VIConfigure(Cpu& c) {
-    g_mode = c.r[3];
+    const uint32_t mode = (c.r[3] & 0x3FFFFFFFu) | 0x80000000u;
+    const uint64_t end = uint64_t{mode} + 12;
+    if (!((mode >= 0x80000000u && end <= 0x81800000u) || (mode >= 0x90000000u && end <= 0x94000000u))) {
+        static bool said = false;
+        if (!said) said = true, rt::log("VIConfigure: render mode at %08X, outside memory: left as it was", c.r[3]);
+        return;
+    }
+    g_mode = mode;
     const uint8_t* const base = rt::guest_base();
     uint16_t width, height;
     std::memcpy(&width, base + (g_mode + 4), sizeof width);
