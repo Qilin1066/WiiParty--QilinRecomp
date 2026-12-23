@@ -20,6 +20,7 @@
 #include "gpu.hpp"
 #include "game.hpp"
 #include "hw.hpp"
+#include "modules.hpp"
 #include "priority.hpp"
 
 #include <algorithm>
@@ -291,9 +292,13 @@ void on_bp(Cpu& c, uint32_t reg, uint32_t value) {
     case 0x43:                                                      // the EFB's pixel format
         if ((before & 7) != (g_bp[reg] & 7)) gx::record_pixel_format(before & 7, g_bp[reg] & 7);
         break;
-    case 0x45: pe_finish(); break;                                  // draw done
-    case 0x47: pe_token(static_cast<uint16_t>(value), false); break;  // token
-    case 0x48: pe_token(static_cast<uint16_t>(value), true); break;   // token with interrupt
+    // (Each with what the mask let through, as the copy below. Draw done only for GXSetDrawDone's 2:
+    // any other value raised a draw-done interrupt that could release a waiting thread early.)
+    case 0x45:                                                      // draw done
+        if ((g_bp[reg] & 0xFF) == 2) pe_finish();
+        break;
+    case 0x47: pe_token(static_cast<uint16_t>(g_bp[reg]), false); break;  // token
+    case 0x48: pe_token(static_cast<uint16_t>(g_bp[reg]), true); break;   // token with interrupt
     case 0x52:                                                      // EFB copy (what the mask let through)
         value = g_bp[reg];
         if (value & (1u << 14)) {
@@ -306,7 +311,7 @@ void on_bp(Cpu& c, uint32_t reg, uint32_t value) {
     case 0x63:                                                      // TMEM preload
         if (value & 0x7FFF) rt::fatal(reported(c), "GX preloads TMEM (BP 63 = %06X): not handled", value);
         break;
-    case 0x65: gx::record_tlut_load(regs(), value); break;          // palette load
+    case 0x65: gx::record_tlut_load(regs(), g_bp[reg]); break;      // palette load
     default: break;
     }
     (void)c;
@@ -320,9 +325,12 @@ void call_display_list(Cpu& c, uint32_t address, uint32_t size) {
     // (GXCallDisplayList passes the caller's pointer) reaches the same memory.
     const uint32_t physical = address & 0x1FFFFFE0u;
     size &= ~31u;
-    const uint32_t limit = physical < 0x10000000u ? 0x01800000u : 0x14000000u;
-    if (uint64_t{physical} + size > limit)
-        rt::fatal(reported(c), "GX display list at %08X (%u bytes) is outside MEM1 and MEM2", address, size);
+    // A stale display-list pointer (a freed model's) stopped the game: skipped, said once.
+    if (!physical_in_memory(physical, size)) {
+        static bool said = false;
+        if (!said) said = true, rt::log("gx: a display list at %08X (%u bytes) is outside memory: skipped", address, size);
+        return;
+    }
     ++g_stats.display_lists;
     size_t used = 0;
     g_dl_address = physical, g_dl_size = size;
@@ -791,8 +799,12 @@ void decode(Cpu& c, const uint8_t* data, size_t size, size_t& used, bool in_disp
             const uint32_t v = be32(p + 1), index = v >> 16, words = ((v >> 12) & 15) + 1, addr = v & 0xFFF;
             const unsigned array = 12 + (op - 0x20) / 8;
             const uint32_t src = (g_cpmem[0xA0 + array] + index * g_cpmem[0xB0 + array]) & 0x1FFFFFFFu;
-            if (!((src < 0x01800000u && src + 4 * words <= 0x01800000u) || (src >= 0x10000000u && src + 4 * words <= 0x14000000u)))
-                rt::fatal(reported(c), "GX indexed load from %08X is outside MEM1 and MEM2", src);
+            if (!physical_in_memory(src, 4 * words)) {  // (skipped and said once: it stopped the game)
+                static bool said = false;
+                if (!said) said = true, rt::log("gx: an indexed matrix load from %08X is outside memory: skipped", src);
+                used += 5;
+                continue;
+            }
             if (g_dff_recording) gx::dff_use_memory(src, 4 * words);
             const uint8_t* m = rt::guest_ptr(0x80000000u | src);
             bool changed = false;
@@ -977,7 +989,7 @@ void send_burst(Cpu& c) {
     const uint32_t base = g_pi[kPiFifoBase] & kFifoAddress, end = g_pi[kPiFifoEnd] & 0x1FFFFFE0u;
     if (end > base) {
         const uint32_t w = g_pi[kPiFifoWrite] & kFifoAddress;
-        if (!((w < 0x01800000u && w + 32 <= 0x01800000u) || (w >= 0x10000000u && w + 32 <= 0x14000000u)))
+        if (!physical_in_memory(w, 32))
             rt::fatal(&c, "the CPU's FIFO writes to %08X, outside MEM1 and MEM2", w);
         std::memcpy(rt::guest_ptr(0x80000000u | w), g_gather, 32);
         g_pi[kPiFifoWrite] = next_write_pointer(g_pi[kPiFifoWrite], base, end);

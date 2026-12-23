@@ -43,6 +43,7 @@
 #include "boot.hpp"
 #include "os.hpp"
 #include "threads.hpp"
+#include "modules.hpp"
 #include "priority.hpp"
 #include "qilin/rt/report.hpp"
 #include "sdk.hpp"
@@ -1035,8 +1036,10 @@ std::string describe_running_thread() {
     // Both words must be inside committed MEM1 or MEM2. A back chain can end
     // with a sentinel, or point into the unmapped hole between the banks.
     const auto valid_frame = [](uint32_t address) {
+        // (Or the module space: a minigame thread's stack can be a static array in its module.)
         return (address & 3) == 0 &&
                ((address >= 0x80000000u && address <= 0x81800000u - 8) ||
+                (address >= 0x82000000u && uint64_t{address} + 8 <= g_module_space_end) ||
                 (address >= 0x90000000u && address <= 0x94000000u - 8));
     };
     for (int i = 0; i < 24 && valid_frame(sp); ++i) {

@@ -12,6 +12,7 @@
 // XFMemory.h, BPMemory.h, VertexShaderManager.cpp, BPFunctions.cpp,
 // RenderState.cpp). Facts only; the code is ours.
 #include "recorder.hpp"
+#include "modules.hpp"
 
 #include <algorithm>
 #include <array>
@@ -123,9 +124,14 @@ const uint8_t* array_data(const Registers& r, unsigned array, uint32_t index, ui
     const uint32_t base = r.cp[0xA0 + array], stride = r.cp[0xB0 + array];
     if (g_dff_use) [[unlikely]] note_array(array, index * stride, bytes);
     const uint32_t a = (base + index * stride) & 0x1FFFFFFFu;
-    if ((a < 0x01800000u && a + bytes <= 0x01800000u) || (a >= 0x10000000u && a + bytes <= 0x14000000u))
-        return rt::guest_ptr(0x80000000u | a);
-    rt::fatal(nullptr, "vertex array %u: element %u (%u bytes at %08X) is outside MEM1 and MEM2", array, index, bytes, base + index * stride);
+    if (physical_in_memory(a, bytes)) return rt::guest_ptr(0x80000000u | a);
+    // An index past a stale or too-short array stopped the game: read as zeros, said once.
+    static const uint8_t zeros[256] = {};
+    if (bytes > sizeof zeros)
+        rt::fatal(nullptr, "vertex array %u: element %u (%u bytes at %08X) is outside MEM1 and MEM2", array, index, bytes, base + index * stride);
+    static bool said = false;
+    if (!said) said = true, rt::log("gx: vertex array %u's element %u (at %08X) is outside memory: read as zeros", array, index, base + index * stride);
+    return zeros;
 }
 
 void read_color(const uint8_t* p, unsigned fmt, uint8_t* out) {
@@ -177,8 +183,8 @@ struct Format {
 Array resolve_array(const Registers& r, unsigned array, uint32_t bytes) {
     Array a;
     const uint32_t base = r.cp[0xA0 + array] & 0x1FFFFFFFu, stride = r.cp[0xB0 + array];
-    const uint32_t end = base < 0x01800000u ? 0x01800000u : (base >= 0x10000000u && base < 0x14000000u) ? 0x14000000u : 0;
-    if (end == 0 || base + bytes > end) return a;
+    const uint32_t end = physical_end(base);
+    if (end == 0 || uint64_t{base} + bytes > end) return a;
     a.host = rt::guest_ptr(0x80000000u | base);
     a.stride = stride;
     a.last = stride == 0 ? 0xFFFFFFFFu : (end - base - bytes) / stride;
@@ -1702,8 +1708,10 @@ static void record_copy_timed(const Registers& r, uint32_t command) {
     c.clear = (command >> 11) & 1;
     c.from_depth = (r.bp[0x43] & 7) == 3;  // Z24: the EFB copy reads depth
     c.efb_alpha = (r.bp[0x43] & 7) == 1;   // RGBA6_Z24: the only format that keeps alpha
-    static constexpr float kGamma[4] = {1.0f, 1.7f, 2.2f, 2.2f};
-    c.gamma = kGamma[(command >> 7) & 3];
+    // Gamma is the display copy's: a texture copy is never corrected (the SDK leaves the bits clear
+    // for one, and a masked or stray 0x52 write tinted it). The reserved setting 3 is none.
+    static constexpr float kGamma[4] = {1.0f, 1.7f, 2.2f, 1.0f};
+    c.gamma = c.to_xfb ? kGamma[(command >> 7) & 3] : 1.0f;
     // The copy filter, which every EFB copy (to a texture or the frame buffer)
     // applies: GX's vertical filter, used for deflicker and to blend
     // alternate-line patterns. Weights w0-w3 in BP 0x53, w4-w6 in BP 0x54.
@@ -1745,9 +1753,11 @@ static void record_copy_timed(const Registers& r, uint32_t command) {
     if (c.to_xfb) {
         // The frame buffer's height after vertical scaling (BP 0x4E: 256 / scale).
         const uint32_t yscale = r.bp[0x4E] & 0x1FF;
-        const float scale = ((command >> 10) & 1) && yscale ? 256.0f / float(yscale) : 1.0f;
+        // As the SDK counts the lines (GXGetNumXfbLines): (height - 1) * 256 / scale + 1, truncated, at
+        // most 1024. Rounded, some scales gave a line more or less than the VI shows, and a rescale.
+        const bool scaled = ((command >> 10) & 1) && yscale;
         c.dest_width = uint32_t(c.src[2]);
-        c.dest_height = uint32_t(std::lround(float(c.src[3]) * scale));
+        c.dest_height = scaled ? std::min<uint32_t>(uint32_t(c.src[3] - 1) * 256u / yscale + 1u, 1024u) : uint32_t(c.src[3]);
         c.texture = -1;
     } else {
         c.format = ((command >> 3) & 15) / 2 + (((command >> 3) & 1) * 8) + (((command >> 15) & 1) ? 0x100 : 0);  // + intensity flag

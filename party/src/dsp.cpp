@@ -39,6 +39,7 @@
 #include "audio.hpp"
 #include "speaker.hpp"
 #include "hw.hpp"
+#include "modules.hpp"
 #include "os.hpp"
 
 namespace party {
@@ -520,9 +521,7 @@ void push_mail(uint32_t mail, bool interrupt) {
 void reset_to_rom() { set_microcode(Microcode::Rom); }
 uint8_t* physical(Cpu* c, uint32_t address, uint32_t size) {
     const uint32_t a = address & 0x1FFFFFFFu;  // the DSP's DMA ignores the cached/uncached segment bits
-    const uint32_t end = a + size;
-    if (a < 0x01800000u && end <= 0x01800000u) return rt::guest_ptr(0x80000000u | a);
-    if (a >= 0x10000000u && end <= 0x14000000u) return rt::guest_ptr(0x80000000u | a);
+    if (party::physical_in_memory(a, size)) return rt::guest_ptr(0x80000000u | a);
     rt::fatal(c, "the DSP reached %u bytes at %08X: outside MEM1 and MEM2", size, address);
 }
 AudioStats& stats() { return g_stats; }

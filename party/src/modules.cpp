@@ -236,6 +236,7 @@ void modules_init(const std::filesystem::path& disc) {
     rt::log("modules: %zu on the disc, %u built in, %08X-%08X", m.layout.modules().size(), count, qilin::kModuleSpace,
             m.layout.end());
     g_modules = std::move(m);
+    g_module_space_end = g_modules->layout.end();
 }
 
 std::span<const rt::Provided> module_replacements() {

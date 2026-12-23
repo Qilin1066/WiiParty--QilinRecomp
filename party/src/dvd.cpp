@@ -34,6 +34,7 @@
 #include "qilin/disc_assets.hpp"
 #include "qilin/path.hpp"
 #include "qilin/rt/file.hpp"
+#include "modules.hpp"
 #include "os.hpp"
 #include "sdk.hpp"
 
@@ -226,6 +227,12 @@ int32_t read_file(Cpu& c, uint32_t start, uint32_t addr, uint32_t length, uint32
     if (it == g_by_start.end()) rt::fatal(&c, "DVD read from %09llX, which starts no file",
                                              static_cast<unsigned long long>(uint64_t{start} << 2));  // (past 4 GB on a Wii disc)
     const Entry& e = g_fst[it->second];
+    // The buffer as the drive's DMA sees it: an uncached address (0xC0000000, 0xD0000000) is the same
+    // memory as the cached one, which is where guest memory is mapped (the uncached range is not);
+    // one outside memory is said, where it was written through as a host crash.
+    if (addr >= 0xC0000000u && addr < 0xE0000000u) addr -= 0x40000000u;
+    if (length && (addr < 0x80000000u || addr >= 0xA0000000u || !physical_in_memory(addr, length)))
+        rt::fatal(&c, "DVD read of %u bytes from %s into %08X, outside memory", length, e.path.c_str(), addr);
     // As the SDK checks (DVDReadAsyncPrio), the read ending less than
     // 32 bytes (its least transfer) past the file's end. Rounding the size up to 32 refused reads it allows: a
     // 0x100-byte file read for 0x20 at 0xF4 ends at 0x114, inside 0x120, and stopped the game.

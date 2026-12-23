@@ -7,6 +7,7 @@
 // with the console's own blends.
 #include "texture.hpp"
 #include "recorder.hpp"
+#include "modules.hpp"
 
 #include <algorithm>
 #include <array>
@@ -822,10 +823,7 @@ uint64_t hash_texture(uint32_t address, const uint8_t* src, uint32_t bytes) {
     return h;
 }
 
-bool in_memory(uint32_t phys, uint32_t size) {
-    const uint64_t a = phys & 0x1FFFFFFFu, end = a + size;
-    return (a < 0x01800000u && end <= 0x01800000u) || (a >= 0x10000000u && end <= 0x14000000u);
-}
+bool in_memory(uint32_t phys, uint32_t size) { return physical_in_memory(phys, size); }
 const uint8_t* guest(uint32_t phys, uint32_t size) {
     if (in_memory(phys, size)) return rt::guest_ptr(0x80000000u | (phys & 0x1FFFFFFFu));
     rt::fatal(nullptr, "a texture of %u bytes at %08X is outside MEM1 and MEM2", size, phys);
@@ -904,9 +902,14 @@ uint32_t copy_bits(uint32_t format) {
 // The memory under a copy of `bits` a texel (copy_bits; 0: as 32), all of it: a write anywhere in
 // it (the CPU's, a heap's reuse) is seen. Hashed as textures are (again after a cache invalidation
 // or a frame's end).
+uint32_t copy_bytes(uint32_t w, uint32_t h, uint32_t bits) {
+    return texture_bytes(bits == 4 ? 0 : bits == 8 ? 1 : bits == 16 ? 3 : 6, w, h);
+}
+// (0 for a copy whose memory isn't there: nothing to hash, and never equal to a copy's that was hashed.)
 uint64_t ram_hash(uint32_t address, uint32_t w, uint32_t h, uint32_t bits) {
-    const uint32_t n = texture_bytes(bits == 4 ? 0 : bits == 8 ? 1 : bits == 16 ? 3 : 6, w, h);
-    return hash_texture(address, guest(address, n), n);
+    const uint32_t n = copy_bytes(w, h, bits);
+    if (!in_memory(address, n)) return 0;
+    return hash_texture(address, guest(address, n), n) | 1;
 }
 
 }  // namespace
@@ -1663,7 +1666,7 @@ static int32_t texture_lookup(const uint32_t*, unsigned, Frame& frame, uint32_t&
     h = ((image0 >> 10) & 0x3FF) + 1;
     const unsigned format = (image0 >> 20) & 15;
     if (auto c = g_copies.find(address); c != g_copies.end()) {  // an EFB copy, if memory still holds what it did
-        if (c->second.width == w && c->second.height == h && c->second.ram == ram_hash(address, w, h, c->second.bits)) {
+        if (c->second.width == w && c->second.height == h && c->second.ram && c->second.ram == ram_hash(address, w, h, c->second.bits)) {
             c->second.used = g_frame;
             return c->second.id;
         }
@@ -1671,6 +1674,13 @@ static int32_t texture_lookup(const uint32_t*, unsigned, Frame& frame, uint32_t&
     // (No texture at 0 unless an EFB copy was made there: physical 0 is memory, and a copy to it was
     // never found.)
     if (address == 0) return -1;
+    // Not a GX format (7, 11-13, 15: a stale or never-set texture object): drawn without it, said
+    // once. It reached the decoder, which stopped the game.
+    if (format == 7 || (format >= 11 && format <= 13) || format == 15) {
+        static bool said = false;
+        if (!said) said = true, rt::log("render: a texture at %08X has format %u, which GX doesn't have: left out", address, format);
+        return -1;
+    }
     // Mip levels: as many as the sampler can reach.
     uint32_t levels = 1;
     if (((mode0 >> 5) & 3) != 0) {
@@ -1758,6 +1768,23 @@ static int32_t texture_lookup(const uint32_t*, unsigned, Frame& frame, uint32_t&
     return id;
 }
 
+// The copies kept are bounded too: a game that copies to a new heap address every frame (and never
+// writes over the old ones, so the sweep never lets them go) kept a GPU image for each, without end.
+// Past kMaxCopies, the least recently drawn of those not drawn in the last two frames go.
+static constexpr size_t kMaxCopies = 1024;
+static void bound_copies(Frame& frame, uint32_t keep) {
+    if (g_copies.size() <= kMaxCopies) return;
+    std::vector<std::map<uint32_t, CopyEntry>::iterator> old;
+    for (auto it = g_copies.begin(); it != g_copies.end(); ++it)
+        if (it->first != keep && it->second.used + 2 < g_frame) old.push_back(it);
+    std::sort(old.begin(), old.end(), [](const auto& a, const auto& b) { return a->second.used < b->second.used; });
+    for (const auto& it : old) {
+        if (g_copies.size() <= kMaxCopies / 4 * 3) break;
+        frame.released.push_back(it->second.id);
+        g_copies.erase(it);
+    }
+}
+
 int32_t texture_from_copy(uint32_t address, uint32_t w, uint32_t h, uint32_t format, Frame& frame) {
     forget_memo();
     auto& e = g_copies[address & 0x1FFFFFFFu];
@@ -1766,9 +1793,23 @@ int32_t texture_from_copy(uint32_t address, uint32_t w, uint32_t h, uint32_t for
     // unhashed, and never found by a texture, which can't be read from there either. Hashed, it
     // stopped the game.)
     const uint32_t bits = copy_bits(format);
-    const uint32_t bytes = uint32_t(std::min<uint64_t>(uint64_t(w) * h * bits / 8, 0xFFFFFFFFu));
+    const uint32_t bytes = copy_bytes(w, h, bits);
     const uint64_t ram = outside_memory("an EFB copy", address, bytes) ? 0 : ram_hash(address, w, h, bits);
     e = {g_next_id++, w, h, bits, ram, g_frame};
+    // Older copies wholly under this one's bytes are gone on the console (written over), but their
+    // memory, never written here, still hashed the same: a texture at one of them showed the old
+    // picture. (A partial overlap would need the two composed: kept.)
+    const uint32_t from = address & 0x1FFFFFFFu;
+    const uint64_t to = uint64_t{from} + bytes;
+    for (auto it = g_copies.lower_bound(from); it != g_copies.end() && it->first < to;) {
+        if (it->first != from && uint64_t{it->first} + copy_bytes(it->second.width, it->second.height, it->second.bits) <= to) {
+            frame.released.push_back(it->second.id);
+            it = g_copies.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    bound_copies(frame, from);
     return e.id;
 }
 
@@ -1845,7 +1886,7 @@ void textures_end_frame(Frame& frame) {
         if (age <= kKeep) {
             until_sweep = std::min(until_sweep, kKeep + 1 - age);
             ++it;
-        } else if (it->second.ram != ram_hash(it->first, it->second.width, it->second.height, it->second.bits)) {
+        } else if (!it->second.ram || it->second.ram != ram_hash(it->first, it->second.width, it->second.height, it->second.bits)) {
             frame.released.push_back(it->second.id);
             it = g_copies.erase(it);
         } else {

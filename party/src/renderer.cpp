@@ -587,6 +587,7 @@ struct Renderer::Impl {
     uint64_t spare_age_wait = kSpareFrames + 1;
     VkImage overdue_shown_spare = VK_NULL_HANDLE;
     std::map<uint32_t, Image> xfbs;  // by guest address
+    std::map<uint32_t, uint64_t> xfb_copied;  // the frame (frames) each was last copied to
     // The picture the display shows (Renderer::set_shown): never handed out again or destroyed
     // as a spare, since the display draws it again under the menu.
     VkImage shown = VK_NULL_HANDLE;
@@ -1769,6 +1770,21 @@ struct Renderer::Impl {
         const uint32_t w = std::max(1u, c.dest_width * scale), h = std::max(1u, c.dest_height * scale);
         Image* target;
         if (c.to_xfb) {
+            if (!picture) {
+                // Frame buffers no longer copied to (reallocated after a mode change, a heap's churn)
+                // go after two seconds, not the one shown: each kept a GPU image for the whole run.
+                xfb_copied[c.dest & 0x1FFFFFFFu] = frames;
+                for (auto it = xfb_copied.begin(); it != xfb_copied.end();) {
+                    const auto x = xfbs.find(it->first);
+                    if (it->second + 120 < frames && x != xfbs.end() && x->second.image != shown) {
+                        s.garbage.push_back({x->second, kXfb, 0});
+                        xfbs.erase(x);
+                        it = xfb_copied.erase(it);
+                    } else {
+                        ++it;
+                    }
+                }
+            }
             Image& x = picture ? *picture : xfbs[c.dest & 0x1FFFFFFFu];
             if (x.width != w || x.height != h) {
                 if (x.image) s.garbage.push_back({x, kXfb, 0});
