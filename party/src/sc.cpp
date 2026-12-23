@@ -3,6 +3,8 @@
 // the Wii Remote's settings from the settings file. Nothing is read from a
 // SYSCONF file; SCInit's load of it finishes at once.
 #include <cstdio>
+#include <cstdlib>
+#include <filesystem>
 #include <iterator>
 #include <string>
 #include <system_error>
@@ -166,10 +168,21 @@ std::filesystem::path mpls_movie_mark() { return qilin::host::user_folder() / "m
 }  // namespace
 bool mpls_movie_seen() {
     std::error_code ec;
-    return std::filesystem::exists(mpls_movie_mark(), ec);
+    if (std::filesystem::exists(mpls_movie_mark(), ec)) return true;
+    // (A mark that couldn't be written, said in the restarted process's environment: else the game
+    // asked for the movie at every start, restarting for ever.)
+    const char* said = std::getenv("QILIN_MPLS_MOVIE_SEEN");
+    return said && *said == '1';
 }
 void set_mpls_movie_seen() {
-    if (FILE* f = rt::open_file(mpls_movie_mark(), "wb")) std::fclose(f);
+    FILE* f = rt::open_file(mpls_movie_mark(), "wb");
+    if (f && std::fclose(f) == 0) return;
+    rt::log("the MotionPlus movie's mark can't be written in the user folder: kept for this run only");
+#if defined(_WIN32)
+    _putenv_s("QILIN_MPLS_MOVIE_SEEN", "1");
+#else
+    setenv("QILIN_MPLS_MOVIE_SEEN", "1", 1);
+#endif
 }
 
 }  // namespace party
