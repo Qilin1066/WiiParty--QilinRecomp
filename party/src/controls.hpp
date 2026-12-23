@@ -18,6 +18,7 @@
 #include <chrono>
 #include <cstdint>
 #include <optional>
+#include <string_view>
 #include <vector>
 
 #include "input.hpp"
@@ -41,16 +42,21 @@ public:
     // Every control let go (the menu open, the app in the background); after it, nothing
     // counts until everything has been let go.
     void release_all(qilin::host::Display* display);
+    // PARTY_STEP's input (main.cpp), from `seconds` of game time on: "A" (a fifth of a second), "A+1.5",
+    // "swing_up+0.3" (a control by its settings name), "ptr x y" (the pointer, -1 to 1, y up); "2 " in
+    // front for the second Wii Remote. False: not understood.
+    bool add_step(std::string_view line, double seconds);
+
+    struct Press {
+        double at, length;
+        uint32_t button;    // a pad button
+        uint32_t controls;  // or a Wii Remote control (bit(Control))
+    };
 
 private:
     struct KeyInput {
         int key;
         uint32_t controls;
-    };
-    struct Press {
-        double at, length;
-        uint32_t button;    // a pad button
-        uint32_t controls;  // or a Wii Remote control (bit(Control))
     };
     struct Point {
         double at;
@@ -63,6 +69,10 @@ private:
         bool sideways = false;
         uint32_t controller_instance = 0;
         uint32_t held_before = 0;     // the controls held at the last update
+        // Chords (chord_filter): the pad's buttons at the last update, the leading buttons that were
+        // part of a chord since pressed, when each was pressed, and until when one let go is tapped.
+        uint32_t pad_before = 0, lead_chorded = 0;
+        std::array<double, 32> lead_since{}, tap_until{};
         uint32_t recentre_seq = 0;
         double shake_again = 0;       // a Shake held: the game time it shakes again
         motion::GestureCommand wind[2];
@@ -84,6 +94,11 @@ private:
     std::array<uint32_t, 32> pad_controls_{}, mouse_controls_{};
     std::array<uint32_t, kControlCount> analog_triggers_{};
     std::vector<KeyInput> key_controls_;
+    struct Chord {
+        uint32_t mask;      // pad buttons, all held
+        uint32_t controls;  // bit(Control), or none (Back + Start: the menu's)
+    };
+    std::vector<Chord> chords_;
     std::array<std::vector<RealSample>, kRemotes> real_out_;
     std::vector<Press> presses_[2];
     std::vector<Point> points_[2];
@@ -96,6 +111,7 @@ private:
     int scene_ = -1;       // the game's scene at the last update (logged as it changes)
     std::array<Player, 4> players_;
 
+    uint32_t chord_filter(Player& pl, uint32_t pad, double seconds, uint32_t& chorded) const;
     uint32_t controls_held(uint32_t pad_buttons, const qilin::host::Display* display, bool keys) const;
 };
 

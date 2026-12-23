@@ -108,9 +108,9 @@ The Wii Remote's pointer and motion are mapped to what you have: the mouse and k
 | B | B | right mouse button, Left Shift |
 | 1, 2 | X, Y | 1, 2 |
 | +, − | Start, Back | Return, Backspace |
-| Home | Guide | H |
+| Home | Guide, or LB + Start | H |
 | Cross pad | D-pad (and the left stick, without a Nunchuk; held sideways, the left stick tilts and turns the remote) | arrow keys |
-| Swing left, right, up, down | | J, L, I, K |
+| Swing left, right, up, down | LB + D-pad left, right, up, down | J, L, I, K |
 | Thrust; Nunchuk thrust | R3; none | U; O |
 | Flick up, shake | none; RB | Y, G |
 | Twist left, right | LT, RT | Q, E (and the mouse wheel) |
@@ -120,7 +120,7 @@ The Wii Remote's pointer and motion are mapped to what you have: the mouse and k
 | Nunchuk C, Z | | C, Z |
 | Nunchuk stick | left stick (with a Nunchuk plugged in) | W, A, S, D |
 
-Escape, F1, F3, F9 and F11 are kept for the program (below) and can't be bound.
+Escape, F1, F3, F9 and F11 are kept for the program (below) and can't be bound. Two pad buttons held together are bound as `pad:LB+Up` in `wiiparty.ini`; a button that starts a chord (LB, Start, Back) waits a quarter of a second, or until it is let go, before it counts alone, so LB + Up swings without turning the remote sideways and Back + Start opens the settings without a − or + reaching the game.
 
 ### Settings
 

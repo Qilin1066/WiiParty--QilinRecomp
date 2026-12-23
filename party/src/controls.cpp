@@ -35,6 +35,22 @@ constexpr double kDeg = motion::kPi / 180;
 constexpr float kPointerPerRadian = 4.0f;  // a motion controller's turn to the pointer: the screen is half a radian across
 constexpr double kTiltFull = 85 * kDeg;   // a tilt control held: nose up nearly upright (Boxing's guard), or a deep lean
 
+// A scripted press's name: a pad button, or a Wii Remote control by its settings name.
+void name_press(std::string_view name, Controls::Press& p) {
+    static constexpr struct {
+        const char* name;
+        uint32_t bit;
+    } kNames[] = {{"Up", host::kPadUp},     {"Down", host::kPadDown}, {"Left", host::kPadLeft}, {"Right", host::kPadRight},
+                  {"A", host::kPadA},       {"B", host::kPadB},       {"X", host::kPadX},       {"Y", host::kPadY},
+                  {"Start", host::kPadStart}, {"Back", host::kPadBack}, {"Guide", host::kPadGuide}, {"LB", host::kPadLB},
+                  {"RB", host::kPadRB},     {"LT", host::kPadLT},     {"RT", host::kPadRT},     {"L3", host::kPadL3},
+                  {"R3", host::kPadR3}};
+    for (const auto& n : kNames)
+        if (name == n.name) p.button = n.bit;
+    for (unsigned c = 0; c < kControlCount; ++c)
+        if (name == control_name(static_cast<Control>(c))) p.controls = bit(static_cast<Control>(c));
+}
+
 // The scene the game is in, for the log and for scene-dependent controls: not known in Wii Party
 // yet (the family's Wii Sports and Wii Play read RPSysSceneMgr's; Wii Party's engine is NDcube's own).
 int scene() { return -1; }
@@ -46,14 +62,6 @@ Controls::Controls() {
     // "B@12+1.5" holds it a second and a half. A Wii Remote control by its settings name ("swing_up@14+0.3",
     // "thrust@20", "sideways@3") is held as if its binding were: a stroke drawn back while held, struck when let go.
     const auto presses = [](const char* variable) {
-        static constexpr struct {
-            const char* name;
-            uint32_t bit;
-        } kNames[] = {{"Up", host::kPadUp},     {"Down", host::kPadDown}, {"Left", host::kPadLeft}, {"Right", host::kPadRight},
-                      {"A", host::kPadA},       {"B", host::kPadB},       {"X", host::kPadX},       {"Y", host::kPadY},
-                      {"Start", host::kPadStart}, {"Back", host::kPadBack}, {"Guide", host::kPadGuide}, {"LB", host::kPadLB},
-                      {"RB", host::kPadRB},     {"LT", host::kPadLT},     {"RT", host::kPadRT},     {"L3", host::kPadL3},
-                      {"R3", host::kPadR3}};
         std::vector<Press> out;
         const char* text = std::getenv(variable);
         const std::string all = text ? text : "";
@@ -67,10 +75,7 @@ Controls::Controls() {
             const auto timing = rt::parse_press_timing(std::string_view(item).substr(sep + 1));
             if (!timing) rt::fatal(nullptr, "%s: invalid press start or duration in \"%s\"", variable, item.c_str());
             Press p{timing->start, timing->duration, 0, 0};
-            for (const auto& n : kNames)
-                if (name == n.name) p.button = n.bit;
-            for (unsigned c = 0; c < kControlCount; ++c)
-                if (name == control_name(static_cast<Control>(c))) p.controls = bit(static_cast<Control>(c));
+            name_press(name, p);
             if (!p.button && !p.controls) rt::fatal(nullptr, "%s: no pad button or control called \"%s\"", variable, name.c_str());
             out.push_back(p);
             at = end + 1;
@@ -109,11 +114,38 @@ Controls::Controls() {
         if (!points_[i].empty()) players_[static_cast<size_t>(i)].point_x = points_[i][0].x, players_[static_cast<size_t>(i)].point_y = points_[i][0].y;
 }
 
+bool Controls::add_step(std::string_view line, double seconds) {
+    size_t i = 0;
+    if (line.size() > 2 && line[0] == '2' && line[1] == ' ') i = 1, line.remove_prefix(2);
+    if (line.starts_with("ptr ")) {
+        Point pt{seconds, 0, 0};
+        const std::string rest(line.substr(4));
+        if (std::sscanf(rest.c_str(), "%f %f", &pt.x, &pt.y) != 2 || !std::isfinite(pt.x) || !std::isfinite(pt.y)) return false;
+        points_[i].push_back(pt);
+        return true;
+    }
+    const size_t plus = line.find('+');
+    double length = 0.2;
+    if (plus != std::string_view::npos) {
+        const auto timing = rt::parse_press_timing("0" + std::string(line.substr(plus)));
+        if (!timing) return false;
+        length = timing->duration;
+    }
+    Press p{seconds, length, 0, 0};
+    name_press(line.substr(0, plus), p);
+    if (!p.button && !p.controls) return false;
+    presses_[i].push_back(p);
+    return true;
+}
+
 void Controls::look_up(const Settings& s, const host::Display* display) {
     pad_controls_.fill(0);
     mouse_controls_.fill(0);
     analog_triggers_.fill(0);
     key_controls_.clear();
+    // Back and Start together open the settings menu (menu.cpp): a chord with no control of its own, so
+    // neither reaches the game as - or + on the way.
+    chords_.assign(1, {host::kPadBack | host::kPadStart, 0});
     const auto bind_buttons = [](auto& controls, uint32_t mask, uint32_t control) {
         for (; mask; mask &= mask - 1) controls[std::countr_zero(mask)] |= control;
     };
@@ -127,7 +159,9 @@ void Controls::look_up(const Settings& s, const host::Display* display) {
                 continue;
             }
             const uint32_t control = bit(static_cast<Control>(c));
-            if (b.kind == Binding::kPad) {
+            if (b.kind == Binding::kPad && std::popcount(b.pad) > 1) {
+                chords_.push_back({b.pad, control});
+            } else if (b.kind == Binding::kPad) {
                 bind_buttons(pad_controls_, b.pad, control);
                 // Analog twists use the first plain trigger binding, in settings order.
                 if (!analog_triggers_[c] && (b.pad == host::kPadLT || b.pad == host::kPadRT)) analog_triggers_[c] = b.pad;
@@ -138,6 +172,43 @@ void Controls::look_up(const Settings& s, const host::Display* display) {
             }
         }
     }
+}
+
+uint32_t Controls::chord_filter(Player& pl, uint32_t pad, double seconds, uint32_t& chorded) const {
+    // A chord's buttons held together: its control, and not theirs. A button that starts a chord
+    // (LB of LB+Up) waits to see: let go before kLeadWait with no chord made, it's pressed briefly
+    // then; held alone that long, it's pressed from then on; in a chord, never. (LB turned the remote
+    // sideways on the way to a swing, and Back gave the game a - on the way to the menu.)
+    // (The cross pad and the face buttons never wait: in LB+Up, Up is pressed at once when alone.)
+    constexpr double kLeadWait = 0.25, kTap = 0.05;
+    constexpr uint32_t kNoWait = host::kPadUp | host::kPadDown | host::kPadLeft | host::kPadRight | host::kPadA |
+                                 host::kPadB | host::kPadX | host::kPadY;
+    uint32_t leaders = 0, used = 0;
+    chorded = 0;
+    for (const Chord& c : chords_) {
+        leaders |= c.mask & ~kNoWait;
+        if ((pad & c.mask) == c.mask) chorded |= c.controls, used |= c.mask;
+    }
+    const uint32_t before = pl.pad_before;
+    pl.pad_before = pad;
+    uint32_t out = pad & ~leaders & ~used;
+    for (uint32_t m = (pad | before) & leaders; m; m &= m - 1) {
+        const int k = std::countr_zero(m);
+        const uint32_t bit_k = 1u << k;
+        if (pad & ~before & bit_k) pl.lead_since[k] = seconds, pl.lead_chorded &= ~bit_k;
+        if (used & bit_k) pl.lead_chorded |= bit_k;
+        if (pad & bit_k) {
+            if (!(pl.lead_chorded & bit_k) && seconds - pl.lead_since[k] >= kLeadWait) out |= bit_k;
+        } else if (!(pl.lead_chorded & bit_k) && seconds - pl.lead_since[k] < kLeadWait) {
+            pl.tap_until[k] = seconds + kTap;  // (let go soon, alone: a short press now)
+        }
+        if (!(pad & bit_k)) pl.lead_chorded &= ~bit_k;
+    }
+    for (uint32_t m = leaders; m; m &= m - 1) {
+        const int k = std::countr_zero(m);
+        if (seconds < pl.tap_until[k]) out |= 1u << k;
+    }
+    return out;
 }
 
 uint32_t Controls::controls_held(uint32_t pad_buttons, const host::Display* display, bool keys) const {
@@ -309,6 +380,9 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
         if (i < 2)
             for (const Press& p : presses_[i])
                 if (seconds >= p.at && seconds < p.at + p.length) pad |= p.button, scripted |= p.controls;
+        uint32_t chorded = 0;
+        pad = chord_filter(pl, pad, seconds, chorded);
+        scripted |= chorded;
 #if defined(QILIN_ANDROID)
         // The touch controls (android_touch.hpp): player one's, as the keyboard's keys. A touch on
         // the picture is the mouse (SDL's), aiming, and clicking unless the overlay's Tap says aim only.

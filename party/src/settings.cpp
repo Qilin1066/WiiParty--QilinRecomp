@@ -90,13 +90,23 @@ bool parse_binding(const std::string& text, Binding& b, std::string& why) {
     }
     const std::string kind = lower(trim(t.substr(0, colon))), name = trim(t.substr(colon + 1));
     if (kind == "pad") {
-        for (const PadName& p : kPadNames)
-            if (lower(name) == lower(p.name)) {
-                b = {Binding::kPad, p.bit, {}};
-                return true;
+        // "pad:LB+Up": buttons held together (a chord: controls.cpp), each named as alone.
+        uint32_t mask = 0;
+        for (size_t at = 0; at <= name.size();) {
+            const size_t end = std::min(name.find('+', at), name.size());
+            const std::string part = lower(trim(name.substr(at, end - at)));
+            uint32_t bit = 0;
+            for (const PadName& p : kPadNames)
+                if (part == lower(p.name)) bit = p.bit;
+            if (!bit) {
+                why = "'" + trim(name.substr(at, end - at)) + "' isn't a pad button (Up Down Left Right A B X Y Start Back Guide LB RB LT RT L3 R3; LB+Up for two together)";
+                return false;
             }
-        why = "'" + name + "' isn't a pad button (Up Down Left Right A B X Y Start Back Guide LB RB LT RT L3 R3)";
-        return false;
+            mask |= bit;
+            at = end + 1;
+        }
+        b = {Binding::kPad, mask, {}};
+        return true;
     }
     if (kind == "key") {
         if (name.empty()) {
@@ -157,8 +167,12 @@ std::string binding_text(const Binding& b) {
     switch (b.kind) {
         case Binding::kMouse: return b.pad == host::kPadMouseRight ? "mouse:right" : b.pad == host::kPadMouseMiddle ? "mouse:middle" : "mouse";
         case Binding::kKey: return "key:" + b.key;
-        case Binding::kPad:
-            if (const char* n = pad_button_name(b.pad)) return std::string("pad:") + n;
+        case Binding::kPad: {
+            std::string out;
+            for (const PadName& p : kPadNames)
+                if (b.pad & p.bit) out += (out.empty() ? "pad:" : "+") + std::string(p.name);
+            return out.empty() ? "?" : out;
+        }
     }
     return "?";
 }
@@ -167,9 +181,12 @@ std::string binding_label(const Binding& b) {
     switch (b.kind) {
         case Binding::kMouse: return b.pad == host::kPadMouseRight ? "Mouse right" : b.pad == host::kPadMouseMiddle ? "Mouse middle" : "Mouse";
         case Binding::kKey: return b.key;
-        case Binding::kPad:
+        case Binding::kPad: {
+            std::string out;
             for (const PadName& p : kPadNames)
-                if (p.bit == b.pad) return p.label;
+                if (b.pad & p.bit) out += (out.empty() ? "" : " + ") + std::string(p.label);
+            return out.empty() ? "?" : out;
+        }
     }
     return "?";
 }
@@ -185,7 +202,8 @@ Settings default_settings() {
     s.controls[kCtlA] = {pad(host::kPadA), {Binding::kMouse, 0, {}}, key("Space")};
     s.controls[kCtlPlus] = {pad(host::kPadStart), key("Return")};
     s.controls[kCtlMinus] = {pad(host::kPadBack), key("Backspace")};
-    s.controls[kCtlHome] = {pad(host::kPadGuide), key("H")};
+    // (LB with Start as well: the Guide button is often taken by the system or Steam before the game sees it.)
+    s.controls[kCtlHome] = {pad(host::kPadGuide), pad(host::kPadLB | host::kPadStart), key("H")};
     s.controls[kCtlB] = {pad(host::kPadB), {Binding::kMouse, host::kPadMouseRight, {}}, key("Left Shift")};
     // (Wii Party's minigames take no Nunchuk: the shoulder buttons make the strokes every player
     // needs, and the Nunchuk's C and Z, with one plugged in, are the keyboard's.)
@@ -195,10 +213,11 @@ Settings default_settings() {
     s.controls[kCtlStickDown] = {key("S")};
     s.controls[kCtlStickLeft] = {key("A")};
     s.controls[kCtlStickRight] = {key("D")};
-    s.controls[kCtlSwingLeft] = {key("J")};
-    s.controls[kCtlSwingRight] = {key("L")};
-    s.controls[kCtlSwingUp] = {key("I")};
-    s.controls[kCtlSwingDown] = {key("K")};
+    // (LB with the cross pad: a swing, for every player on a controller; LB alone still turns the remote sideways.)
+    s.controls[kCtlSwingLeft] = {pad(host::kPadLB | host::kPadLeft), key("J")};
+    s.controls[kCtlSwingRight] = {pad(host::kPadLB | host::kPadRight), key("L")};
+    s.controls[kCtlSwingUp] = {pad(host::kPadLB | host::kPadUp), key("I")};
+    s.controls[kCtlSwingDown] = {pad(host::kPadLB | host::kPadDown), key("K")};
     s.controls[kCtlThrust] = {pad(host::kPadR3), key("U")};
     s.controls[kCtlNunchukThrust] = {key("O")};
     s.controls[kCtlFlick] = {key("Y")};
@@ -673,6 +692,16 @@ bool parse_lines(const std::string& text, Settings& out, std::vector<std::string
                     chosen[i]->clear();  // (that one: automatic)
                 }
     }
+    // A file written before the chords (pad:LB+Up) came holds the old defaults for Home and the swings
+    // as they were: those, unchanged, take the new ones (a binding the player made stays).
+    if (s.controls[kCtlHome] == std::vector<Binding>{pad(host::kPadGuide), key("H")})
+        s.controls[kCtlHome] = default_settings().controls[kCtlHome];
+    static constexpr struct {
+        Control c;
+        const char* key;
+    } kOldSwings[] = {{kCtlSwingLeft, "J"}, {kCtlSwingRight, "L"}, {kCtlSwingUp, "I"}, {kCtlSwingDown, "K"}};
+    for (const auto& o : kOldSwings)
+        if (s.controls[o.c] == std::vector<Binding>{key(o.key)}) s.controls[o.c] = default_settings().controls[o.c];
     out = std::move(s);
     return errors.empty();
 }

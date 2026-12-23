@@ -185,8 +185,25 @@ int main() {
         std::string e;
         const bool ok = party::parse_settings("[video]\nscale = 4\n[controls]\nhome = pad:Guide, key:Escape\n", s, e, true);
         check(ok && s.scale == 4, "the old file's scale carries over");
-        check(ok && s.controls[party::kCtlHome].size() == 2 && s.controls[party::kCtlHome][1].key == "H",
+        check(ok && !s.controls[party::kCtlHome].empty() && s.controls[party::kCtlHome].back().key == "H",
               "the old file's Escape (now the menu's) becomes H");
+    }
+    {  // chords: two pad buttons held together, written back as read
+        party::Settings s, back;
+        std::string e;
+        const bool ok = party::parse_settings("[controls]\nswing_up = pad:LB + Up, key:I\nhome = pad:Start+lb\n", s, e);
+        check(ok && s.controls[party::kCtlSwingUp].size() == 2 && s.controls[party::kCtlSwingUp][0].pad == (host::kPadLB | host::kPadUp) &&
+                  s.controls[party::kCtlHome].size() == 1 && s.controls[party::kCtlHome][0].pad == (host::kPadLB | host::kPadStart),
+              "a chord of pad buttons reads, in any order and case");
+        check(party::binding_text(s.controls[party::kCtlSwingUp][0]) == "pad:Up+LB" &&
+                  party::binding_label(s.controls[party::kCtlHome][0]) == "Pad Start + Pad LB" &&
+                  party::parse_settings(party::settings_text(s), back, e) && same(back, s),
+              "a chord is written as pad:A+B and read back the same");
+        check(error_of("[controls]\nhome = pad:LB+Z\n").find("'Z' isn't a pad button") != std::string::npos, "a chord's unknown button");
+        check(party::parse_settings("[controls]\nhome = pad:Guide, key:H\nswing_left = key:J\nswing_up = key:W\n", s, e) &&
+                  s.controls[party::kCtlHome] == d.controls[party::kCtlHome] && s.controls[party::kCtlSwingLeft] == d.controls[party::kCtlSwingLeft] &&
+                  s.controls[party::kCtlSwingUp].size() == 1 && s.controls[party::kCtlSwingUp][0].key == "W",
+              "a file's old default Home and swings take the controller chords; a player's own binding stays");
     }
     check(error_of("[controls]\nplus = key:F1\n").find("kept for the program") != std::string::npos, "F1 can't be bound");
     check(error_of("[controls]\nplus = key:escape\n").find("kept for the program") != std::string::npos, "nor Escape");
