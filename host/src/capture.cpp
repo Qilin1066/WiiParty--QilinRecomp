@@ -21,6 +21,7 @@
 #include <io.h>
 #else
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #if defined(__linux__)
 #include <sys/syscall.h>
@@ -144,7 +145,14 @@ bool publish_tar(const std::filesystem::path& stage, const std::filesystem::path
 #endif
     // Older systems can publish a new name with a hard link. The caller
     // removes the staging name after publication.
-    return link(stage.c_str(), destination.c_str()) == 0;
+    if (link(stage.c_str(), destination.c_str()) == 0) return true;
+    // A volume with no hard links (exFAT or FAT on a USB drive, some FUSE mounts) failed every
+    // capture there: a plain rename once the name is checked vacant (it is unique to this
+    // process by its time, pid and serial).
+    if (errno != EPERM && errno != ENOTSUP && errno != EOPNOTSUPP && errno != EMLINK && errno != ENOSYS) return false;
+    struct stat st;
+    if (lstat(destination.c_str(), &st) == 0 || errno != ENOENT) return false;
+    return std::rename(stage.c_str(), destination.c_str()) == 0;
 #endif
 }
 #if !defined(_WIN32)
@@ -307,9 +315,11 @@ TarWriter::~TarWriter() {
     remove_staging_file(temporary_);
 }
 
-bool TarWriter::header(const std::string& name, uint64_t size) {
-    constexpr std::size_t name_bytes = 100, prefix_bytes = 155;
-    if (name.empty() || name.size() > prefix_bytes + 1 + name_bytes || size > kMaxTarMemberSize) return false;
+namespace {
+constexpr std::size_t kTarNameBytes = 100, kTarPrefixBytes = 155;
+// Whether ustar can hold `name` as a member's name (its 100 bytes, with up to 155 more before a slash).
+bool tar_member_name_ok(std::string_view name) {
+    if (name.empty() || name.size() > kTarPrefixBytes + 1 + kTarNameBytes) return false;
     for (const unsigned char c : name)
         if (c < 0x20 || c == 0x7f || c == '\\' || c == ':') return false;
     std::string_view components(name);
@@ -320,11 +330,21 @@ bool TarWriter::header(const std::string& name, uint64_t size) {
         if (slash == components.npos) break;
         components.remove_prefix(slash + 1);
     }
+    if (name.size() > kTarNameBytes) {
+        const auto split = name.rfind('/', kTarPrefixBytes);
+        if (split == name.npos || name.size() - split - 1 > kTarNameBytes) return false;
+    }
+    return true;
+}
+}  // namespace
+
+bool TarWriter::header(const std::string& name, uint64_t size) {
+    constexpr std::size_t name_bytes = kTarNameBytes, prefix_bytes = kTarPrefixBytes;
+    if (!tar_member_name_ok(name) || size > kMaxTarMemberSize) return false;
     char h[512] = {};
     std::string_view member(name);
     if (member.size() > name_bytes) {
         const auto split = member.rfind('/', prefix_bytes);
-        if (split == member.npos || member.size() - split - 1 > name_bytes) return false;
         std::memcpy(h + 345, member.data(), split);
         member.remove_prefix(split + 1);
     }
@@ -392,8 +412,9 @@ bool TarWriter::add_file(const std::string& name, const std::filesystem::path& f
     const auto length = in.tellg();
     if (length < 0) return false;
     const auto size = static_cast<uint64_t>(length);
-    // An optional log that cannot fit in ustar must not invalidate the capture.
-    if (size > kMaxTarMemberSize || !in.seekg(0)) return false;
+    // An optional log that cannot fit in ustar must not invalidate the capture; nor one whose name
+    // ustar can't hold (it failed the whole archive, as if writing had failed).
+    if (size > kMaxTarMemberSize || !tar_member_name_ok(name) || !in.seekg(0)) return false;
 #if defined(_WIN32)
     const auto member_start = _ftelli64(out_);
 #else

@@ -146,8 +146,17 @@ bool write_file_atomically(const std::filesystem::path& path, std::string_view b
     };
     if (!valid_file_path(path)) return finish(std::make_error_code(std::errc::invalid_argument));
     std::error_code ec;
-    const auto destination = std::filesystem::absolute(path, ec);
+    auto destination = std::filesystem::absolute(path, ec);
     if (ec) return finish(ec);
+    // A settings or Mii file the player linked elsewhere (a synced folder): renaming over the link
+    // replaced the link itself, and the file it pointed at stopped being saved. Written beside,
+    // and in place of, the file the link names.
+    if (std::filesystem::is_symlink(std::filesystem::symlink_status(destination, ec)) && !ec) {
+        const auto target = std::filesystem::weakly_canonical(destination, ec);
+        if (ec) return finish(ec);
+        destination = target;
+    }
+    ec.clear();
     static std::atomic<unsigned> serial{0};
 #if defined(_WIN32)
     const auto pid = _getpid();
