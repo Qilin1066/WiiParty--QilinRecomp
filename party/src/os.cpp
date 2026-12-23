@@ -819,6 +819,7 @@ void idle_sleep(uint64_t ns, bool on_time) {
                         std::memory_order_relaxed);
 }
 uint64_t idle_time_ns() { return g_idle_ns.load(std::memory_order_relaxed); }
+void add_idle_time(uint64_t ns) { g_idle_ns.fetch_add(ns, std::memory_order_relaxed); }
 
 // ---- the poll clock (start_poll_clock): its thread sets rt::g_poll_due for
 // lifted loops when the next deadline comes. The guest's thread publishes the

@@ -23,11 +23,14 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <mutex>
@@ -235,8 +238,10 @@ void match_retrace_to_display(qilin::host::Display& display) {
 }
 }  // namespace
 
-// PARTY_STEP's pause (see below): the retrace waiting for its picture, 0 when written.
+// PARTY_STEP's pause (see below): the retrace waiting for its picture, 0 when written; and that picture's
+// FNV-1a hash (as PARTY_PICTURE_HASHES), for a driver's cheap "same screen as before" checks.
 static std::atomic<uint32_t> g_step_snap{0};
+static std::atomic<uint64_t> g_step_hash{0};
 
 // Passes of the main loop, for the watchdog, and the step of one it's at (a stall said with where it is:
 // one in wave 5's runs was a frame dump's write under a loaded disk, not a lock, and only the log's order told).
@@ -284,6 +289,60 @@ static void start_watchdog() {
     }).detach();
 }
 
+// Frame dumps' and PARTY_STEP's pictures written by a thread of their own: the main loop reads the
+// picture back and hands it over; encoding and the atomic write to disk (seconds on a loaded or nearly
+// full disk: wave 5's 6 s stall) happen here, in order. At most kMaxQueued pictures (3.7 MB each) wait;
+// past that the main loop waits for room, so memory stays bounded. Drained before the program ends.
+class PictureWriter {
+public:
+    static constexpr size_t kMaxQueued = 8;
+    void post(std::function<void()> job) {
+        std::unique_lock lock(mutex_);
+        if (!thread_.joinable()) thread_ = std::thread([this] { run(); });
+        if (queue_.size() >= kMaxQueued) {
+            if (!told_full_) {
+                told_full_ = true;
+                qilin::rt::log("frame dump: the disk is slower than the dumps; the main loop waits for the writer");
+            }
+            room_.wait(lock, [this] { return queue_.size() < kMaxQueued; });
+        }
+        queue_.push_back(std::move(job));
+        work_.notify_one();
+    }
+    // Every picture handed over is on disk (before an exit). From any thread but the writer.
+    void drain() {
+        std::unique_lock lock(mutex_);
+        if (thread_.joinable() && std::this_thread::get_id() == thread_.get_id()) return;
+        idle_.wait_for(lock, std::chrono::seconds(30), [this] { return queue_.empty() && !busy_; });
+    }
+
+private:
+    void run() {
+        qilin::rt::set_thread_role("the frame dump writer");
+        party::set_this_thread_priority(party::Priority::background);
+        std::unique_lock lock(mutex_);
+        for (;;) {
+            work_.wait(lock, [this] { return !queue_.empty(); });
+            std::function<void()> job = std::move(queue_.front());
+            queue_.pop_front();
+            busy_ = true;
+            room_.notify_all();
+            lock.unlock();
+            job();
+            lock.lock();
+            busy_ = false;
+            if (queue_.empty()) idle_.notify_all();
+        }
+    }
+    std::mutex mutex_;
+    std::condition_variable work_, room_, idle_;
+    std::deque<std::function<void()>> queue_;
+    std::thread thread_;
+    bool busy_ = false, told_full_ = false;
+};
+static PictureWriter& g_picture_writer = *new PictureWriter;  // (never destroyed: exits are _Exit, and a
+                                                                // joinable thread mustn't meet a destructor)
+
 // PARTY_PICTURE_HASHES=<file> (--offscreen; the family's MKDD_PICTURE_HASHES): each frame's own
 // picture, read back as drawn, and the sound of each retrace, hashed (FNV-1a, by 64-bit words) into the file by
 // retrace number, to compare two runs byte for byte; with PARTY_REPLAY (os.hpp) a run gives the
@@ -308,7 +367,6 @@ public:
         sound_ = kStart, sound_frames_ = 0;
     }
 
-private:
     static constexpr uint64_t kStart = 0xCBF29CE484222325ull;
     static uint64_t fnv(uint64_t h, std::span<const uint8_t> bytes) {  // (eight bytes a step: a picture is 3.7 MB)
         size_t i = 0;
@@ -316,6 +374,8 @@ private:
         for (; i < bytes.size(); ++i) h = (h ^ bytes[i]) * 0x100000001B3ull;
         return h;
     }
+
+private:
     template <class... A>
     void line(const char* format, A... a) {
         char text[96];
@@ -833,6 +893,7 @@ int main(int argc, char** argv) {
         // rumbling then was never told to stop, and some (XInput, HIDAPI) kept buzzing. Stopped
         // first, through SDL's own lock (this runs on a game thread).
         party::g_before_exit = [] {
+            g_picture_writer.drain();  // (frame dumps still being written)
             int n = 0;
             if (SDL_JoystickID* ids = SDL_GetGamepads(&n)) {
                 for (int i = 0; i < n; ++i)
@@ -908,36 +969,47 @@ int main(int argc, char** argv) {
         party::g_on_retrace = [&controls, &settings](uint32_t retrace) {
             if (!step_file.empty() && retrace >= step_until) {
                 const double seconds = party::frame_count() / 60.0;
-                std::this_thread::sleep_for(std::chrono::milliseconds(250));  // (the last frame drawn and shown)
-                g_step_snap.store(retrace, std::memory_order_release);
-                for (int i = 0; i < 100 && g_step_snap.load(std::memory_order_acquire) != 0; ++i)
-                    std::this_thread::sleep_for(std::chrono::milliseconds(20));
-                if (std::ofstream state(step_file + ".state", std::ios::trunc); state)
-                    state << "paused " << retrace << ' ' << seconds << '\n';
-                g_step_waiting.store(true, std::memory_order_relaxed);
-                for (bool go = false; !go;) {
-                    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+                // The lines appended since the last read, up to a "run": true when one was found (go on).
+                const auto read_step = [&controls, retrace, seconds] {
                     std::ifstream in(step_file, std::ios::binary);
-                    if (!in) continue;
+                    if (!in) return false;
                     in.seekg(static_cast<std::streamoff>(step_read));
                     std::string line;
-                    while (!go && std::getline(in, line)) {
+                    while (std::getline(in, line)) {
                         if (in.eof()) break;  // (a line still being written: read again once it ends)
                         step_read += line.size() + 1;
                         if (!line.empty() && line.back() == '\r') line.pop_back();
                         if (line.empty() || line[0] == '#') continue;
                         unsigned n = 0;
                         if (std::sscanf(line.c_str(), "run %u", &n) == 1) {
-                            step_until = retrace + std::max(1u, n), go = true;
-                            g_step_waiting.store(false, std::memory_order_relaxed);
-                        } else if (line == "quit") {
+                            step_until = retrace + std::max(1u, n);
+                            return true;
+                        }
+                        if (line == "quit") {
                             rt::log("PARTY_STEP: quit at retrace %u", retrace);
                             replay_ended.store(true, std::memory_order_release);
                             for (;;) std::this_thread::sleep_for(std::chrono::seconds(1));
-                        } else if (!controls.add_step(line, seconds)) {
-                            rt::log("PARTY_STEP: not understood: %s", line.c_str());
                         }
+                        if (!controls.add_step(line, seconds)) rt::log("PARTY_STEP: not understood: %s", line.c_str());
                     }
+                    return false;
+                };
+                // A driver that already wrote what comes next (a script of many steps) isn't waited for: no
+                // pause, picture or state until the lines run out (each pause cost 250 ms and a picture).
+                if (!read_step()) {
+                    const auto paused_at = std::chrono::steady_clock::now();
+                    std::this_thread::sleep_for(std::chrono::milliseconds(250));  // (the last frame drawn and shown)
+                    g_step_snap.store(retrace, std::memory_order_release);
+                    for (int i = 0; i < 500 && g_step_snap.load(std::memory_order_acquire) != 0; ++i)  // (up to 10 s: behind dumps)
+                        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+                    if (std::ofstream state(step_file + ".state", std::ios::trunc); state)
+                        state << "paused " << retrace << ' ' << seconds << " hash " << std::hex << g_step_hash.load(std::memory_order_relaxed) << '\n';
+                    g_step_waiting.store(true, std::memory_order_relaxed);
+                    while (!read_step()) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+                    g_step_waiting.store(false, std::memory_order_relaxed);
+                    // (The pause isn't the game's work: the timing report counts it as idle.)
+                    party::add_idle_time(static_cast<uint64_t>(
+                        std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - paused_at).count()));
                 }
             }
             if (party::replay()) controls.update(settings, nullptr, party::frame_count() / 60.0);
@@ -966,6 +1038,7 @@ int main(int argc, char** argv) {
     }
     const uint64_t every = std::max<uint64_t>(1, rt::env_integer<uint64_t>("PARTY_DUMP_EVERY").value_or(60));
     uint64_t sequence = 0, shown = 0;
+    uint32_t step_posted = 0;  // the PARTY_STEP pause whose picture is with the writer
     // The wait for a frame to draw ends at VI's next retrace too, which is then shown at once: a
     // retrace while the main thread waited showed its picture only when a frame came or the
     // wait's 4 ms ran out, so pictures reached the screen 0-5 ms after their retrace (as measured
@@ -1243,17 +1316,23 @@ int main(int argc, char** argv) {
             // Every second: frame timing for F3, also logged every five seconds.
             report_timing(display.get(), menu.get(), audio.get(), t);
         }
-        if (g_step_snap.load(std::memory_order_acquire)) {
-            // (PARTY_STEP paused, the last frame shown: its picture, for whoever drives the run.)
+        if (const uint32_t snap = g_step_snap.load(std::memory_order_acquire); snap && snap != step_posted) {
+            // (PARTY_STEP paused, the last frame shown: its picture, for whoever drives the run; written by the
+            // picture writer, after the dumps before it, which then lets the paused guest go on.)
             static const std::string where = std::string(std::getenv("PARTY_STEP")) + ".ppm";
-            // (Written aside and renamed, so a reader still holding the last one never sees half.)
-            if (display && (shown_image || shown_w)) {
+            step_posted = snap;
+            std::vector<uint8_t> px = display && (shown_image || shown_w) ? display->read_back() : std::vector<uint8_t>{};
+            g_picture_writer.post([pixels = std::move(px), snap] {
+                // (Written aside and renamed, so a reader still holding the last one never sees half.)
                 std::error_code e;
-                if (!rt::write_ppm(where + ".new", display->read_back(), 1280, 720, 1280, 720)
-                    || (std::filesystem::rename(where + ".new", where, e), e))
-                    rt::log("PARTY_STEP: cannot write %s", where.c_str());
-            }
-            g_step_snap.store(0, std::memory_order_release);
+                if (!pixels.empty()
+                    && (!qilin::rt::write_ppm(where + ".new", pixels, 1280, 720, 1280, 720)
+                        || (std::filesystem::rename(where + ".new", where, e), e)))
+                    qilin::rt::log("PARTY_STEP: cannot write %s", where.c_str());
+                g_step_hash.store(pixels.empty() ? 0 : HashLog::fnv(HashLog::kStart, pixels), std::memory_order_relaxed);
+                uint32_t expected = snap;
+                g_step_snap.compare_exchange_strong(expected, 0, std::memory_order_acq_rel);
+            });
         }
         g_main_step.store("presenting", std::memory_order_relaxed);
         uint32_t xfb, w, h;
@@ -1333,15 +1412,18 @@ int main(int argc, char** argv) {
             }
         }
         if (presented && !dump.empty() && ++shown % every == 0) {
-            g_main_step.store("reading back and writing a frame dump (PARTY_DUMP)", std::memory_order_relaxed);
-            const auto write = [&](const char* name, const std::vector<uint8_t>& px, double phase) {
-                const auto path = dump / name;
-                if (!rt::write_ppm(path, px, 1280, 720, 1280, 720))
-                    rt::fatal(nullptr, "cannot write capture frame %s", qilin::utf8_path(path).c_str());
-                dump_index << name << ',' << sequence << '\n';
-                dump_index.flush();
-                if (!dump_index) rt::fatal(nullptr, "capture frame index write failed");
-                rt::log("dumped %s at %.1f s of game time (phase %.3f)", name, party::frame_count() / 60.0, phase);
+            g_main_step.store("reading back a frame dump (PARTY_DUMP)", std::memory_order_relaxed);
+            // (Read back here, written by the picture writer, in order: the index's lines follow the files.)
+            const auto write = [&](const char* name, std::vector<uint8_t> px, double phase) {
+                g_picture_writer.post([path = dump / name, file = std::string(name), pixels = std::move(px), seq = sequence, phase,
+                                       at = party::frame_count() / 60.0, index_file = &dump_index] {
+                    if (!qilin::rt::write_ppm(path, pixels, 1280, 720, 1280, 720))
+                        qilin::rt::fatal(nullptr, "cannot write capture frame %s", qilin::utf8_path(path).c_str());
+                    *index_file << file << ',' << seq << '\n';
+                    index_file->flush();
+                    if (!*index_file) qilin::rt::fatal(nullptr, "capture frame index write failed");
+                    qilin::rt::log("dumped %s at %.1f s of game time (phase %.3f)", file.c_str(), at, phase);
+                });
             };
             char name[80];
             std::snprintf(name, sizeof name, "frame%05llu.ppm", static_cast<unsigned long long>(shown / every));

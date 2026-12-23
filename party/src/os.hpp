@@ -55,6 +55,8 @@ void idle_sleep(uint64_t ns, bool on_time = true);
 void wake_idle();
 // The time spent in idle_sleep so far (the guest with nothing to run), for the report: the rest is work.
 uint64_t idle_time_ns();
+// Time the guest stood still for something outside it (a PARTY_STEP pause), counted as idle.
+void add_idle_time(uint64_t ns);
 // Of that, the time spent yielding just before exact deadlines (a core kept busy), for the report.
 uint64_t idle_spin_ns();
 

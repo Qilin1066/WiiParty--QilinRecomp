@@ -13,6 +13,7 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 
 ## [Unreleased]
 
+- Testing: frame dumps (`PARTY_DUMP`) and `PARTY_STEP`'s pictures are written by a thread of their own, so a slow disk no longer stops input, drawing and presenting; `PARTY_STEP` carries on through lines already written without pausing (scripted stretches run about three times faster) and gives each picture's hash in its state file.
 - Picture: dithering in the six-bit colour mode comes after fog, as the console's pixel engine does it (fog washed the pattern out); a matrix index past the 64 rows wraps instead of reading past the shader's matrix memory; the second texture transform applies to regular texture coordinates only, not to emboss or colour ones.
 - Controllers: swing with LB and the D-pad, and press Home with LB + Start where the Guide button is taken by the system or Steam; two pad buttons held together can be bound as `pad:LB+Up`. Settings files with the old default Home and swing bindings take the new ones.
 - Controllers: Back + Start (the settings menu) no longer gives the game a − or + on the way, and LB no longer turns the remote sideways on the way to a swing.
