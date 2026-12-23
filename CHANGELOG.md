@@ -13,6 +13,15 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 
 ## [Unreleased]
 
+- Report crashes and stack overflows on guest threads (fibers) instead of exiting silently, and give each fiber stack a guard page with room for the report.
+- Launcher: let an update check be stopped, handle split WBFS images (.wbf1 and on) as one disc, and stop re-reading a whole disc image to check it after unpacking or when it is chosen again.
+- Launcher: keep build.log and compiler errors under long data-folder paths, and catch working folders one character too long for Windows.
+- Keep the game's output in the launcher's logs after a reset, restart from long install paths, and stop a profiling timer killing the restarted game on Linux and macOS.
+- Save settings through a symlinked file to the file it points at, publish captures on drives without hard links, and skip a file whose name a capture archive can't hold instead of failing the capture.
+- Stop two players being saved on one controller when the Second player mode changes.
+- Recompiler: unpack discs into folders past 260 characters on Windows.
+- Keep the locked cache, DCZeroRange and the UART log inside guest memory for any address alias.
+
 - Load textures into TMEM ahead of use (GX preloads) instead of stopping the game, and read preloaded textures and palettes from it.
 - Fix AX SUB_TO_LR mixing the wrong sign into one channel and remote speakers mixing voices that only had a ramp bit set.
 - Draw small 3D views (picture-in-picture, minigame previews) at their shape and in place in a wide frame.
