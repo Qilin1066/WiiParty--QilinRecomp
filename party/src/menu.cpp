@@ -791,7 +791,15 @@ void Menu::controls_page() {
                                           "The first controller (player one on the keyboard)"};
     int second = static_cast<int>(std::min(s_.second_player, 2u));
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * 22);
-    if (ImGui::Combo("Second player", &second, kSecond, 3)) s_.second_player = static_cast<unsigned>(second);
+    if (ImGui::Combo("Second player", &second, kSecond, 3)) {
+        s_.second_player = static_cast<unsigned>(second);
+        // Choices made under the other mode could now name one controller for two players in use
+        // (the lists only grey out what the mode of the moment uses): saved so, the next start took
+        // the settings file as damaged. The later player's choice goes back to automatic.
+        for (int player = 1; player < 4; ++player)
+            for (int earlier = 0; earlier < player; ++earlier)
+                if (used(player) && used(earlier) && !chosen[player]->empty() && *chosen[player] == *chosen[earlier]) chosen[player]->clear();
+    }
     if (s_.second_player == 1)
         ImGui::TextDisabled("Player one: the first controller to have a button pressed, and the keyboard and mouse. "
                             "Players two to four: the next controllers. Now: %d have pressed one.", std::min(display_.joined_pads(), 4));
