@@ -13,6 +13,11 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 
 ## [Unreleased]
 
+- Keep a flick or shake made in the same moment a swing is let go: it follows the swing instead of being lost.
+- Launcher: Stop ends the compiler, the recompiler's steps and the linker at once (they ran to the end), and a failed file stops compiles started just after it too.
+- Launcher: Stop reaches Dolphin's unpacking, and leftover folders of interrupted Dolphin downloads are removed after a day.
+- Launcher (Linux, macOS): keep the folder lock where other users of the computer can't take or block it.
+
 - Report crashes and stack overflows on guest threads (fibers) instead of exiting silently, and give each fiber stack a guard page with room for the report.
 - Launcher: let an update check be stopped, handle split WBFS images (.wbf1 and on) as one disc, and stop re-reading a whole disc image to check it after unpacking or when it is chosen again.
 - Launcher: keep build.log and compiler errors under long data-folder paths, and catch working folders one character too long for Windows.

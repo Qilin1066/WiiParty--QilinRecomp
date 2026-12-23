@@ -188,12 +188,35 @@ std::expected<bool, std::string> claim_folder(const Kit& kit) {
     // In the system's temporary folder, under this user's id: keyed on the download folder
     // alone. In the data folder (which QILIN_SAVE_DIR moves), a launcher started with it set
     // and one without both claimed the same download and built into the same work/ at once.
-    fs::path dir = fs::temp_directory_path(ec);
-    if (ec || dir.empty()) dir = kit.user;
-    const fs::path lock = dir / ("qilin-" + std::to_string(getuid()) + "-" + name);
+    // A shared /tmp let any other user make that (predictable) file first and hold its lock, so
+    // this launcher said another one had the folder for as long as they liked, or own it, so it
+    // couldn't be opened at all. The lock lives in a folder only this user can write: the
+    // session's runtime folder (XDG_RUNTIME_DIR), else a qilin-<uid> folder of its own (0700) in
+    // the temporary folder, else the data folder; a lock file someone else owns is never used.
+    const uid_t uid = getuid();
+    const auto private_folder = [uid](const fs::path& path) {
+        struct stat st{};
+        return !path.empty() && lstat(path.c_str(), &st) == 0 && S_ISDIR(st.st_mode) && st.st_uid == uid && (st.st_mode & 022) == 0;
+    };
+    fs::path dir;
+    if (const char* runtime = std::getenv("XDG_RUNTIME_DIR"); runtime && *runtime == '/' && private_folder(runtime)) dir = runtime;
+    if (dir.empty()) {
+        const fs::path temp = fs::temp_directory_path(ec);
+        if (!ec && !temp.empty()) {
+            const fs::path own = temp / ("qilin-" + std::to_string(uid));
+            (void)mkdir(own.c_str(), 0700);  // already there, or not allowed: checked next
+            if (private_folder(own)) dir = own;
+        }
+    }
+    if (dir.empty()) dir = kit.user;
+    const fs::path lock = dir / ("qilin-" + std::to_string(uid) + "-" + name);
     // Kept open (and locked) until the launcher ends.
     const int fd = open(lock.c_str(), O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
     if (fd < 0) return std::unexpected("Can't lock this folder (" + std::string(std::strerror(errno)) + ").");
+    if (struct stat st{}; fstat(fd, &st) != 0 || st.st_uid != uid || !S_ISREG(st.st_mode)) {
+        close(fd);
+        return std::unexpected("Can't lock this folder (its lock file " + lock.string() + " belongs to someone else).");
+    }
     if (flock(fd, LOCK_EX | LOCK_NB) == 0) return true;
     const int error = errno;
     close(fd);

@@ -104,22 +104,30 @@ private:
 // Starts and waits: the exit code, or why it couldn't start.
 std::expected<unsigned long, std::string> run(const Command& command);
 
-// Reap the child before returning, so the caller can remove its staging files.
-inline std::expected<unsigned long, std::string> run(const Command& command, const std::atomic<bool>* cancel) {
-    if (!cancel) return run(command);
-    if (cancel->load()) return std::unexpected("stopped");
+// Starts and waits, ending it as soon as `stop()` says so (looked at before it
+// starts, then every 50 ms): "stopped". The child is reaped before returning,
+// so the caller can remove its staging files. A tool started just after a
+// stop_build_tools() (its worker past its own check) is ended here too.
+template <class Stop>
+std::expected<unsigned long, std::string> run_until(const Command& command, Stop&& stop) {
+    if (stop()) return std::unexpected("stopped");
     auto process = Process::start(command);
     if (!process) return std::unexpected(process.error());
     while (process->running()) {
-        if (cancel->load()) {
+        if (stop()) {
             process->terminate();
             break;
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
     }
     const auto code = process->wait();
-    if (cancel->load()) return std::unexpected("stopped");
+    if (stop()) return std::unexpected("stopped");
     return code;
+}
+
+inline std::expected<unsigned long, std::string> run(const Command& command, const std::atomic<bool>* cancel) {
+    if (!cancel) return run(command);
+    return run_until(command, [cancel] { return cancel->load(); });
 }
 
 // Ends every build tool still running (closing the launcher does the same).

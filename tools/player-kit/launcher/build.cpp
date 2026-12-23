@@ -749,7 +749,8 @@ std::expected<std::vector<std::string>, std::string> compile_lifted(const Compil
                     Command cc = compiler_tool(job.cxxflags, job.logs / ("compile-" + std::to_string(s.index) + ".log"));
                     cc.low_priority = true;
                     cc.args.insert(cc.args.end(), {"-c", job.gen + "/" + s.name, "-o", job.obj + "/" + s.stem + ".o"});
-                    const auto result = run(cc);
+                    // Ended by Stop or another file's failure, even one started just after it.
+                    const auto result = run_until(cc, [&] { return cancel.load() || broken.load(); });
                     if (!result || *result != 0) disk_full = disk_full_note(work, cc.out);
                     log.tool(cc, cc.out, result ? describe_exit(*result) : result.error());
                     return result;
@@ -976,7 +977,7 @@ std::expected<void, std::string> build_game(const Kit& kit, const fs::path& inpu
         const auto command = kit_command(kit, kit.steps[i], input, work / "logs" / ("step-" + std::to_string(i + 1) + ".log"));
         if (!command)
             return failed(definition_name(kit) + "'s step." + std::to_string(i + 1) + " can't be used (" + command.error() + "). Unpack the download again.");
-        const auto code = run(*command);
+        const auto code = run(*command, &cancel);
         const std::string disk_full = code && *code != 0 ? disk_full_note(work, command->out) : std::string();
         log.tool(*command, command->out, code ? describe_exit(*code) : code.error());
         if (cancel) return stopped();
@@ -1069,7 +1070,7 @@ std::expected<void, std::string> build_game(const Kit& kit, const fs::path& inpu
         link.args.insert(link.args.end(), objects->begin(), objects->end());
         if (!kit.runner_lib.empty()) link.args.push_back(kit_dir + "/" + kit.runner_lib);
         link.args.insert(link.args.end(), libs.begin(), libs.end());
-        const auto code = run(link);
+        const auto code = run(link, &cancel);
         const std::string disk_full = !code || *code != 0 || !nonempty_file(linked) ? disk_full_note(work, link.out) : std::string();
         log.tool(link, link.out, code ? describe_exit(*code) : code.error());
         if (cancel) return stopped();
