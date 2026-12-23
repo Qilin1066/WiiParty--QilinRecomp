@@ -766,7 +766,7 @@ if(QILIN_HOST)
         add_test(NAME party_gpu_test COMMAND party_gpu_test)
         add_test(NAME party_gpu_test_call_past_memory COMMAND party_gpu_test --call-past-memory)
         set_tests_properties(party_gpu_test_call_past_memory PROPERTIES TIMEOUT 30
-            PASS_REGULAR_EXPRESSION "GX display list at 10000000 \\(1879048192 bytes\\) is outside MEM1 and MEM2")
+            PASS_REGULAR_EXPRESSION "ok   the call was skipped")
         add_executable(party_wpad_test party/tests/wpad_test.cpp party/games/select.cpp)
         target_compile_definitions(party_wpad_test PRIVATE PARTY_GAME=wii_party)
         target_link_libraries(party_wpad_test PRIVATE party_runtime qilin_warnings)

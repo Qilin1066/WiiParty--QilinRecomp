@@ -411,9 +411,9 @@ void squeeze(gx::Frame& f, float w, Place p, float ix, float iy) {
     thread_local std::vector<uint32_t> order;
     order.resize(flats.size());
     std::iota(order.begin(), order.end(), 0u);
-    std::sort(order.begin(), order.end(), [&](uint32_t p, uint32_t q) {
-        const Flat& a = flats[p];
-        const Flat& b = flats[q];
+    std::sort(order.begin(), order.end(), [&](uint32_t m, uint32_t n) {
+        const Flat& a = flats[m];
+        const Flat& b = flats[n];
         if (a.left != b.left) return a.left < b.left;
         if (a.right != b.right) return a.right < b.right;
         return a.y0 < b.y0;
