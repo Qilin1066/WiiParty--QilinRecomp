@@ -124,6 +124,7 @@ struct Channel {
     m::Quat rotation;
     uint32_t recentre_seq = 0;
     uint32_t seen_strike[2] = {0, 0};
+    uint32_t seen_follow[2] = {0, 0};
     double held[2] = {0, 0};
     RealSample last_real = kStillRemote;
     uint32_t motion_instance = 0;
@@ -203,7 +204,10 @@ void connect(uint32_t ch) {
             // The strokes made before it came on are not struck now: a controller unplugged reads as a
             // fresh RemoteInput (sequence 0) for a moment, and the next one in its place (or the same
             // one switched back on) struck its last swing again with nobody swinging.
-            for (size_t k = 0; k < 2; ++k) p.seen_strike[k] = g_remote_input[ch].strike_seq[k];
+            for (size_t k = 0; k < 2; ++k) {
+                p.seen_strike[k] = g_remote_input[ch].strike_seq[k];
+                p.seen_follow[k] = g_remote_input[ch].follow_seq[k];
+            }
         }
         p.connected = true;
         p.dev = device_for(p);
@@ -286,6 +290,9 @@ void make_sample(Cpu& c, uint32_t ch) {
             p.seen_strike[k] = in.strike_seq[k];
             bodies[k]->strike(in.strike[k]);
             p.held[k] = 0;
+            // A flick or shake made with it: queued behind it (Body::strike).
+            if (in.follow_seq[k] != p.seen_follow[k]) bodies[k]->strike(in.follow[k]);
+            p.seen_follow[k] = in.follow_seq[k];
         } else if (in.wind[k].kind != m::Gesture::none) {
             p.held[k] += 1 / m::kSampleHz;
             bodies[k]->wind(in.wind[k], p.held[k]);

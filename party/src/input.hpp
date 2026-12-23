@@ -45,6 +45,10 @@ struct RemoteInput {
     motion::GestureCommand wind[2];
     motion::GestureCommand strike[2];
     uint32_t strike_seq[2] = {0, 0};
+    // A flick or shake made in the same update as `strike` (a swing let go): a new `follow_seq`
+    // strikes it right after, so it follows the swing.
+    motion::GestureCommand follow[2];
+    uint32_t follow_seq[2] = {0, 0};
     // A controller with motion sensors: its readings (g_real_samples) are
     // the remote's accelerometer and gyroscope.
     bool real = false;

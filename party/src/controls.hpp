@@ -68,6 +68,8 @@ private:
         motion::GestureCommand wind[2];
         uint32_t strike_seq[2] = {0, 0};
         motion::GestureCommand strike[2];
+        uint32_t follow_seq[2] = {0, 0};
+        motion::GestureCommand follow[2];
         // A motion controller: its readings turned to 200 a second, the pointer's turning, and
         // its tilt (from gravity) for the twist.
         uint32_t motion_instance = 0;

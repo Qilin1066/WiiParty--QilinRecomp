@@ -165,6 +165,7 @@ void Controls::release_all(host::Display* display) {
         for (RemoteInput& r : g_remote_input) {
             const bool was = r.present;
             const uint32_t seq[2] = {r.strike_seq[0], r.strike_seq[1]};
+            const uint32_t follow[2] = {r.follow_seq[0], r.follow_seq[1]};
             const uint32_t recentre = r.recentre_seq;
             const bool nunchuk = r.nunchuk;
             const bool native = r.native, motion_plus = r.motion_plus;
@@ -175,6 +176,7 @@ void Controls::release_all(host::Display* display) {
             r.motion_plus = motion_plus;
             r.recentre_seq = recentre;
             r.strike_seq[0] = seq[0], r.strike_seq[1] = seq[1];
+            r.follow_seq[0] = follow[0], r.follow_seq[1] = follow[1];
         }
     }
     for (Player& p : players_) {
@@ -496,21 +498,32 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
         constexpr unsigned no_gesture = kCtlNunchukThrust - kCtlSwingLeft;
         motion::GestureCommand wind[2] = {kinds[std::countr_zero(remote_wind) - kCtlSwingLeft],
                                           kinds[on(kCtlNunchukThrust) ? thrust : no_gesture]};
-        if (pressed & bit(kCtlFlick)) ++pl.strike_seq[0], pl.strike[0] = {motion::Gesture::flick, 0, 0, 1};
+        // A flick or a shake, and a swing let go, can come in one update: each is a stroke of its own
+        // (the swing first, the other following it), where the later one replaced the earlier and a
+        // flick made as a swing was let go was lost. A flick and a shake at once: the shake.
+        motion::GestureCommand quick;
+        if (pressed & bit(kCtlFlick)) quick = {motion::Gesture::flick, 0, 0, 1};
         // A shake held goes on shaking (a stroke every half second, its length), as a player keeps
         // shaking a remote for as long as a minigame asks; it was one shake however long it was held.
         if (on(kCtlShake) && ((pressed & bit(kCtlShake)) || seconds >= pl.shake_again)) {
-            ++pl.strike_seq[0], pl.strike[0] = {motion::Gesture::shake, 0, 0, 1};
-            pl.shake_again = seconds + motion::gesture_length(pl.strike[0]);
+            quick = {motion::Gesture::shake, 0, 0, 1};
+            pl.shake_again = seconds + motion::gesture_length(quick);
         }
         for (size_t hand = 0; hand < 2; ++hand) {
             const motion::GestureCommand& was = pl.wind[hand];
             const bool same = was.kind == wind[hand].kind && was.dir_x == wind[hand].dir_x && was.dir_y == wind[hand].dir_y;
-            if (was.kind != motion::Gesture::none && !same) ++pl.strike_seq[hand], pl.strike[hand] = was;  // let go: it strikes
+            const bool let_go = was.kind != motion::Gesture::none && !same;
+            if (let_go) ++pl.strike_seq[hand], pl.strike[hand] = was;  // let go: it strikes
+            if (hand == 0 && quick.kind != motion::Gesture::none) {
+                if (let_go) ++pl.follow_seq[0], pl.follow[0] = quick;
+                else ++pl.strike_seq[0], pl.strike[0] = quick;
+            }
             pl.wind[hand] = wind[hand];
             r.wind[hand] = wind[hand];
             r.strike[hand] = pl.strike[hand];
             r.strike_seq[hand] = pl.strike_seq[hand];
+            r.follow[hand] = pl.follow[hand];
+            r.follow_seq[hand] = pl.follow_seq[hand];
         }
         pl.held_before = held;
     }
