@@ -32,6 +32,9 @@ struct InputCheck {
 };
 
 // Whether `path` has one of game.txt's extensions (any, if it names none).
+// What a file browser leaves in a folder it opened (Finder's .DS_Store and ._ files, Explorer's
+// desktop.ini and Thumbs.db): not the disc's, so not part of what an unpacked disc is.
+bool browser_clutter(const std::filesystem::path& file);
 bool input_name_ok(const Kit& kit, const std::filesystem::path& path);
 
 // game.txt's input_inside: the game folder that `chosen` is inside of, when it is one of the

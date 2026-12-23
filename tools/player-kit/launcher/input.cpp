@@ -18,6 +18,13 @@ namespace qilin::launcher {
 
 namespace fs = std::filesystem;
 
+bool browser_clutter(const std::filesystem::path& file) {
+    std::string name = show(file.filename());
+    for (char& ch : name)
+        if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
+    return name == ".ds_store" || name.starts_with("._") || name == "desktop.ini" || name == "thumbs.db";
+}
+
 bool input_name_ok(const Kit& kit, const fs::path& path) {
     if (kit.input_extensions.empty()) return true;
     std::string ext = show(path.extension());
@@ -120,7 +127,9 @@ std::optional<std::string> identify_fingerprint(const std::vector<std::string>& 
     std::vector<std::pair<std::string, fs::path>> files;
     for (auto it = fs::recursive_directory_iterator(long_path(input), ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
         if (files.size() > 200000) return std::nullopt;
-        if (it->is_regular_file(ec)) files.emplace_back(show(it->path().lexically_relative(long_path(input))), it->path());
+        // (A browser's own files left out: Finder opening the folder changed its fingerprint.)
+        if (it->is_regular_file(ec) && !browser_clutter(it->path()))
+            files.emplace_back(show(it->path().lexically_relative(long_path(input))), it->path());
     }
     if (ec) return std::nullopt;
     std::sort(files.begin(), files.end());

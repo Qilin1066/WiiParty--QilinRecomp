@@ -183,8 +183,11 @@ std::expected<std::string, std::string> build_input_identity(const fs::path& inp
     } else if (fs::is_directory(status)) {
         const auto files = files_under(root);
         if (!files) return std::unexpected(files.error());
+        // (Not a browser's own files: Finder opening the folder after a build had it built again, and
+        // one written during a build failed it as "the build input changed".)
         for (const auto& [name, path] : *files)
-            if (auto added = add_file(name, path); !added) return std::unexpected(added.error());
+            if (browser_clutter(path)) continue;
+            else if (auto added = add_file(name, path); !added) return std::unexpected(added.error());
     } else {
         return std::unexpected(show(input) + " is not a file or folder.");
     }

@@ -13,6 +13,7 @@
 #include <mutex>
 #include <set>
 #if defined(_WIN32)
+#include <io.h>
 #include <process.h>
 #else
 #include <unistd.h>
@@ -486,7 +487,15 @@ std::expected<void, std::string> write_file(const fs::path& path, std::string_vi
         if (file || errno != EEXIST) break;
     }
     if (!file) return std::unexpected("can't open a temporary file for " + show(path));
-    const bool written = text.empty() || std::fwrite(text.data(), 1, text.size(), file) == text.size();
+    bool written = text.empty() || std::fwrite(text.data(), 1, text.size(), file) == text.size();
+    // On the disk before the rename: after a power cut the new name could hold an empty file (the
+    // disc forgotten, a build thought stale).
+    written = written && std::fflush(file) == 0;
+#ifdef _WIN32
+    written = written && _commit(_fileno(file)) == 0;
+#else
+    written = written && fsync(fileno(file)) == 0;
+#endif
     if (std::fclose(file) != 0 || !written) {
         std::error_code ec;
         fs::remove(temporary, ec);
