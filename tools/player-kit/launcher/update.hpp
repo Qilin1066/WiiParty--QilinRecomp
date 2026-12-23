@@ -22,7 +22,9 @@ struct UpdateCheck {
     std::string message;           // what to tell the player
 };
 
-std::expected<UpdateCheck, std::string> check_for_update(const Kit& kit);
+inline constexpr const char* kUpdateCheckStopped = "The check was stopped.";
+// `cancel` stops it between and during its requests ("The check was stopped.").
+std::expected<UpdateCheck, std::string> check_for_update(const Kit& kit, const std::atomic<bool>* cancel = nullptr);
 
 struct UpdateProgress {
     std::atomic<std::uint64_t> received{0};

@@ -1017,9 +1017,15 @@ private:
     void check_updates() {
         update_ = UpdateState::Checking;
         update_message_ = "Asking GitHub...";
+        cancel_ = false;
         run_task([this, kit = games_.front().kit] {
-            auto checked = check_for_update(kit);
+            auto checked = check_for_update(kit, &cancel_);
             post([this, checked] {
+                if (!checked && checked.error() == kUpdateCheckStopped) {  // (Stop: nothing went wrong)
+                    update_ = UpdateState::Idle;
+                    update_message_.clear();
+                    return;
+                }
                 if (!checked) {
                     update_ = UpdateState::Failed;
                     update_message_ = checked.error();
@@ -1232,6 +1238,17 @@ void App::draw_update() {
                 if (ImGui::Button("Stop")) cancel_ = true;
                 ImGui::EndDisabled();
             }
+            return;
+        }
+        case UpdateState::Checking: {
+            // A slow or stalled network held the whole launcher (each of up to ten requests can wait
+            // a minute): Stop ends the check, as it ends a download.
+            const float stop_width = ImGui::CalcTextSize("Stop").x + ImGui::GetStyle().FramePadding.x * 2 + ImGui::GetStyle().ItemSpacing.x;
+            ImGui::ProgressBar(-1.0f * static_cast<float>(ImGui::GetTime()), ImVec2(-stop_width, 0), update_message_.c_str());
+            ImGui::SameLine();
+            ImGui::BeginDisabled(cancel_);
+            if (ImGui::Button("Stop")) cancel_ = true;
+            ImGui::EndDisabled();
             return;
         }
         default: break;

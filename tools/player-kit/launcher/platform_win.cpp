@@ -278,15 +278,19 @@ fs::path system_tool(const wchar_t* name) {
 
 }  // namespace
 
-std::expected<std::string, std::string> fetch_text(const std::string& url, const std::vector<std::string>& headers) {
+std::expected<std::string, std::string> fetch_text(const std::string& url, const std::vector<std::string>& headers,
+                                                   const std::atomic<bool>* cancel) {
+    if (cancel && cancel->load()) return std::unexpected(std::string("stopped"));
     std::string body;
     bool oversized = false;
     const auto got = http_get(url, headers, [&](const char* p, std::size_t n) {
+        if (cancel && cancel->load()) return false;
         oversized = n > kMaxFetchedTextBytes - body.size();
         if (oversized) return false;
         body.append(p, n);
         return true;
     });
+    if (cancel && cancel->load()) return std::unexpected(std::string("stopped"));
     if (oversized) return std::unexpected("the server's response exceeds the size limit");
     if (!got) return std::unexpected(got.error());
     return body;

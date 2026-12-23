@@ -90,7 +90,9 @@ std::string host_architecture();
 
 // HTTPS, sending only a generic program name: a short answer as text...
 inline constexpr std::size_t kMaxFetchedTextBytes = 64u << 20;
-std::expected<std::string, std::string> fetch_text(const std::string& url, const std::vector<std::string>& headers);
+// `cancel` (when given) stops it, as a download stops.
+std::expected<std::string, std::string> fetch_text(const std::string& url, const std::vector<std::string>& headers,
+                                                   const std::atomic<bool>* cancel = nullptr);
 // ...or a download to a file. `received` counts as it goes; `cancel` stops it.
 std::expected<void, std::string> download(const std::string& url, const std::filesystem::path& to, std::atomic<std::uint64_t>& received,
                                           const std::atomic<bool>& cancel);

@@ -141,7 +141,7 @@ std::expected<void, std::string> check_download_version(const fs::path& folder, 
 
 }  // namespace
 
-std::expected<UpdateCheck, std::string> check_for_update(const Kit& kit) {
+std::expected<UpdateCheck, std::string> check_for_update(const Kit& kit, const std::atomic<bool>* cancel) {
     if (kit.repo.empty()) return std::unexpected(std::string("This download doesn't say where its updates are published (game.txt has no repo)."));
     if (!github_repo(kit.repo))
         return std::unexpected("This download's game.txt says repo = " + kit.repo + ", which isn't a GitHub repository (owner/name).");
@@ -156,8 +156,10 @@ std::expected<UpdateCheck, std::string> check_for_update(const Kit& kit) {
         if (page > max_pages)
             return std::unexpected("GitHub's list of releases didn't end after " + std::to_string(max_pages * page_size) +
                                    " releases. Try again later.");
+        if (cancel && cancel->load()) return std::unexpected(std::string(kUpdateCheckStopped));
         const auto body = fetch_text(url + "&page=" + std::to_string(page),
-                                     {"Accept: application/vnd.github+json", "X-GitHub-Api-Version: 2022-11-28"});
+                                     {"Accept: application/vnd.github+json", "X-GitHub-Api-Version: 2022-11-28"}, cancel);
+        if (cancel && cancel->load()) return std::unexpected(std::string(kUpdateCheckStopped));
         if (!body) return std::unexpected("Couldn't ask GitHub for updates: " + body.error() + ".");
         size_t release_count = 0;
         auto candidate = newest_release(*body, kit.release_tag_prefix, kit.release_asset_prefix, release_asset_suffix(), &release_count);

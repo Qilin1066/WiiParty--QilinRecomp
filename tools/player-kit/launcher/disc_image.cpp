@@ -147,8 +147,11 @@ std::optional<std::string> disc_id(const fs::path& folder) {
 
 struct ImageInfo {
     fs::path path;
-    std::uint64_t size;
+    std::uint64_t size;  // with every part of a split image
     fs::file_time_type time;
+    // A WBFS image split by its maker (FAT32's 4 GB limit) goes on in x.wbf1, x.wbf2 ... beside it,
+    // which Dolphin reads with it: their paths, sizes and times.
+    std::vector<std::pair<fs::path, std::pair<std::uint64_t, fs::file_time_type>>> parts;
 };
 
 std::expected<ImageInfo, std::string> image_info(const fs::path& image) {
@@ -162,28 +165,53 @@ std::expected<ImageInfo, std::string> image_info(const fs::path& image) {
     if (ec) return std::unexpected("Can't read " + name + "'s size (" + ec.message() + ").");
     const auto time = fs::last_write_time(native, ec);
     if (ec) return std::unexpected("Can't read " + name + "'s modification time (" + ec.message() + ").");
-    return ImageInfo{absolute, size, time};
+    ImageInfo info{absolute, size, time, {}};
+    if (lower(show(absolute.extension())) == ".wbfs") {
+        for (int n = 1; n <= 9; ++n) {
+            fs::path part = absolute;
+            part.replace_extension(".wbf" + std::to_string(n));
+            if (!fs::is_regular_file(long_path(part), ec)) break;  // (the parts are numbered without a gap)
+            const auto part_size = fs::file_size(long_path(part), ec);
+            if (ec) return std::unexpected("Can't read " + show(part.filename()) + "'s size (" + ec.message() + ").");
+            const auto part_time = fs::last_write_time(long_path(part), ec);
+            if (ec) return std::unexpected("Can't read " + show(part.filename()) + "'s modification time (" + ec.message() + ").");
+            info.size += part_size;
+            info.parts.push_back({part, {part_size, part_time}});
+        }
+    }
+    return info;
 }
 
 bool unchanged(const ImageInfo& before) {
     const auto after = image_info(before.path);
-    return after && before.size == after->size && before.time == after->time;
+    return after && before.size == after->size && before.time == after->time && before.parts == after->parts;
 }
 
 bool stopped(const std::atomic<bool>* cancel) { return cancel && cancel->load(); }
 
 std::unexpected<std::string> stopped_message() { return std::unexpected(std::string(kPreparationStopped)); }
 
-std::expected<std::string, std::string> extraction_input(const ImageInfo& info, const std::atomic<bool>* cancel) {
-    auto identity = build_input_identity(info.path, cancel);
+// The image's identity, from the digests the launcher remembers (input-hashes.txt, by each file's
+// stamp, as the start-up check keeps them): choosing an image unpacked before, and the check after
+// unpacking that it didn't change meanwhile, read gigabytes again only for a file that changed.
+std::expected<std::string, std::string> extraction_input(const ImageInfo& info, const std::atomic<bool>* cancel, FileDigests& digests) {
+    auto identity = build_input_identity(info.path, cancel, &digests);
     if (stopped(cancel)) return stopped_message();
     if (!identity) return identity;
+    // A split image's other parts: what Dolphin reads with the first.
+    for (const auto& part : info.parts) {
+        const auto digest = digests.digest(part.first, cancel);
+        if (stopped(cancel)) return stopped_message();
+        if (!digest) return std::unexpected(digest.error());
+        *identity += "\n" + show(part.first.filename()) + " " + *digest;
+    }
     if (!unchanged(info)) return std::unexpected(std::string("The disc image changed while it was being read. Choose it again."));
+    digests.save();
     return identity;
 }
 
-bool same_input(const ImageInfo& info, std::string_view expected, const std::atomic<bool>* cancel) {
-    const auto current = extraction_input(info, cancel);
+bool same_input(const ImageInfo& info, std::string_view expected, const std::atomic<bool>* cancel, FileDigests& digests) {
+    const auto current = extraction_input(info, cancel, digests);
     return current && *current == expected;
 }
 
@@ -432,7 +460,8 @@ std::expected<fs::path, std::string> publish_disc(const fs::path& data, const fs
 std::expected<fs::path, std::string> extract_disc_image(const Kit& kit, const fs::path& image, const std::atomic<bool>* cancel) {
     const auto info = image_info(image);
     if (!info) return std::unexpected(info.error());
-    const auto input_identity = extraction_input(*info, cancel);
+    FileDigests digests(kit.user / "input-hashes.txt");
+    const auto input_identity = extraction_input(*info, cancel, digests);
     if (!input_identity) return std::unexpected(input_identity.error());
     const std::string name = show(info->path.filename());
     const auto extractor = sha256_file(kit.qilin(), cancel);
@@ -466,7 +495,7 @@ std::expected<fs::path, std::string> extract_disc_image(const Kit& kit, const fs
                                (said.empty() ? "" : " " + said) + " See " +
                                show(*discs / command.out.filename()) + ".");
     }
-    if (!same_input(*info, *input_identity, cancel)) {
+    if (!same_input(*info, *input_identity, cancel, digests)) {
         if (stopped(cancel)) return stopped_message();
         return std::unexpected("The disc image changed while it was being extracted. Choose it again.");
     }
@@ -483,7 +512,8 @@ std::expected<fs::path, std::string> extract_natively(const Kit& kit, const fs::
     declined = false;
     const auto info = image_info(image);
     if (!info) return std::unexpected(info.error());
-    const auto input_identity = extraction_input(*info, cancel);
+    FileDigests digests(kit.user / "input-hashes.txt");
+    const auto input_identity = extraction_input(*info, cancel, digests);
     if (!input_identity) return std::unexpected(input_identity.error());
     const std::string name = show(info->path.filename());
     const auto extractor = sha256_file(kit.qilin(), cancel);
@@ -516,7 +546,7 @@ std::expected<fs::path, std::string> extract_natively(const Kit& kit, const fs::
                                " If Dolphin can't start it either, the image is damaged: make it again from your disc.");
     if (const auto whole = check_unpacked(staging); !whole)
         return std::unexpected("Reading " + name + " came out incomplete (" + whole.error() + "). Make sure the drive has room and choose it again.");
-    if (!same_input(*info, *input_identity, cancel)) {
+    if (!same_input(*info, *input_identity, cancel, digests)) {
         if (stopped(cancel)) return stopped_message();
         return std::unexpected("The disc image changed while it was being read. Choose it again.");
     }
@@ -661,7 +691,8 @@ std::expected<fs::path, std::string> unpack_disc_image(const Kit& kit, const std
                                                        const fs::path& image, bool frontend, const std::atomic<bool>* cancel) {
     const auto info = image_info(image);
     if (!info) return std::unexpected(info.error());
-    const auto input_identity = extraction_input(*info, cancel);
+    FileDigests digests(kit.user / "input-hashes.txt");
+    const auto input_identity = extraction_input(*info, cancel, digests);
     if (!input_identity) return std::unexpected(input_identity.error());
     const std::string name = show(info->path.filename());
     const std::vector<fs::path> places = disc_places(kit, image);
@@ -735,7 +766,7 @@ std::expected<fs::path, std::string> unpack_disc_image(const Kit& kit, const std
                                    "Properties, Filesystem tab, right-click the disc, Extract Entire Disc) and choose that folder with "
                                    "\"Choose an extracted disc's folder\".");
     }
-    if (!same_input(*info, *input_identity, cancel)) {
+    if (!same_input(*info, *input_identity, cancel, digests)) {
         if (stopped(cancel)) return stopped_message();
         return std::unexpected("The disc image changed while it was being unpacked. Choose it again.");
     }
