@@ -1122,6 +1122,12 @@ int cmd_lift_rel(const Args& given) {
 
         Cfg cfg(*module);
         cfg.set_external([&main_cfg](uint32_t target) { return main_cfg.functions().contains(target); });
+        // Another module's image: a call there goes through the dispatcher (that module may be built in or not).
+        cfg.set_foreign([&layout, place](uint32_t target) {
+            for (const ModulePlace& other : layout->modules())
+                if (&other != place && target >= other.address && target - other.address < other.size) return true;
+            return false;
+        });
         for (uint32_t e : {linked->entries[1], linked->entries[2]})
             if (e) cfg.add_entry(e);
         cfg.set_shared_tails(true);

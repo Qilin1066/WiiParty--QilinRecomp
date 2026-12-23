@@ -112,7 +112,12 @@ public:
     void add_entry(uint32_t a) { entries_.push_back(a); }
     // Branches into the middle of another function (a shared epilogue) split it there.
     void set_shared_tails(bool on) { shared_tails_ = on; }
-    bool external(uint32_t a) const { return external_ && !in_text(a) && external_(a); }
+    // Code of another module of the layout (a module calling into another, which the SDK's linker
+    // allows): a call or tail call there is known, made through the dispatcher by address. It made
+    // the whole calling function a stub ("isn't a known function"). Set before run().
+    void set_foreign(std::function<bool(uint32_t)> is_code) { foreign_ = std::move(is_code); }
+    bool foreign(uint32_t a) const { return foreign_ && !in_text(a) && foreign_(a); }
+    bool external(uint32_t a) const { return (external_ && !in_text(a) && external_(a)) || foreign(a); }
     void run();
 
     const std::map<uint32_t, Function>& functions() const { return funcs_; }
@@ -164,6 +169,7 @@ private:
 
     const Dol& dol_;
     std::function<bool(uint32_t)> external_;
+    std::function<bool(uint32_t)> foreign_;
     std::vector<uint32_t> entries_;
     bool shared_tails_ = false;
     std::vector<const DolSection*> text_;  // text sections, by address

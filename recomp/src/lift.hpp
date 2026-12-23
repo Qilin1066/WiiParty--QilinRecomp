@@ -61,6 +61,9 @@ struct LiftInput {
     bool single_leaf_only = false;                      // single mode for leaf functions only, as before v0.23 (to measure against)
     bool paired_vectors = true;                         // single mode with paired-single work keeps each FPR as one vector (cpu.hpp, ps::V)
     std::function<bool(uint32_t)> is_function;          // a known function start (tail and call targets)
+    // A target in another module (rel.hpp's layout), which may not be built into the same program: called
+    // and tail-called through the dispatcher by its address, never by name.
+    std::function<bool(uint32_t)> is_foreign;
     // What a called function, with all it calls, may touch (close_over_calls); null, or a null
     // answer: everything, and every register goes back and forth around the call.
     std::function<const RegSet*(uint32_t)> callee_regs;

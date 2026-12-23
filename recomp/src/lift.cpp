@@ -1185,7 +1185,12 @@ private:
     }
 
     // A transfer to `target` that leaves the function: a tail call.
+    bool foreign(uint32_t target) const { return f_.is_foreign && f_.is_foreign(target); }
     bool tail_to(uint32_t target, std::string& out) {
+        if (foreign(target)) {
+            out = std::format("{} c.hooks->call(c, {}); return;", sync_out(), hex(target));
+            return true;
+        }
         if (!f_.is_function || !f_.is_function(target)) {
             error_ = std::format("branch to {:08X}, which is neither in the function nor a function", target);
             return false;
@@ -1754,6 +1759,11 @@ private:
                     line(std::format("{} = {};", LR(), hex(pc + 4)));
                     return true;
                 }
+                if (foreign(t)) {  // into another module: by address, through the dispatcher
+                    line(std::format("{} = {}; {} c.hooks->call(c, {}); {}", LR(), hex(pc + 4), sync_out(), hex(t), sync_in()));
+                    kind_[cur_] = kReadAll;
+                    return true;
+                }
                 if (!f_.is_function || !f_.is_function(t)) {
                     error_ = std::format("call to {:08X}, which isn't a known function", t);
                     return false;
@@ -1780,6 +1790,11 @@ private:
                 pre += std::format("{} = {}; ", LR(), hex(pc + 4));
                 if (t == pc + 4) {  // the get-PC idiom: only LR changes
                     line(pre);
+                    return true;
+                }
+                if (foreign(t)) {
+                    line(std::format("{}if ({}) {{ {} c.hooks->call(c, {}); {} }}", pre, cond, sync_out(), hex(t), sync_in()));
+                    if (cond == "true") kind_[cur_] = kReadAll;  // (not taken, nothing was written back)
                     return true;
                 }
                 if (!f_.is_function || !f_.is_function(t)) {
@@ -2072,6 +2087,7 @@ LiftInput lift_input(const Cfg& cfg, const Function& f) {
     in.falls_into = f.falls_into;
     const auto& fs = cfg.functions();
     in.is_function = [&fs, &cfg](uint32_t a) { return fs.contains(a) || cfg.external(a); };
+    in.is_foreign = [&cfg](uint32_t a) { return cfg.foreign(a); };
     in.pure_call = [&cfg](uint32_t target, RegEffects& e) {
         const FunctionInsns code = [&cfg](uint32_t start) {
             std::vector<std::pair<uint32_t, Insn>> v;

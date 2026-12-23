@@ -1502,6 +1502,27 @@ void test_cfg_ori_table_address() {
           f->second.jtabs[0].table == 0x80005040);
 }
 
+// Calls and tail calls into another module's code (Cfg::set_foreign): known, made through the
+// dispatcher by address; they made the caller a stub ("isn't a known function").
+void test_cfg_foreign_calls() {
+    Program p;
+    p.word(0x80003104, Program::b(0x80003104, 0x80100000, true));  // bl into the other module
+    p.word(0x80003120, Program::b(0x80003120, 0x80100040));        // b: a tail call there
+    const auto dol = Dol::parse(p.bytes);
+    CHECK(dol.has_value());
+    if (!dol) return;
+    Cfg cfg(*dol);
+    cfg.set_foreign([](uint32_t a) { return a >= 0x80100000u && a < 0x80200000u; });
+    cfg.run();
+    const auto& fs = cfg.functions();
+    CHECK(fs.contains(0x80003100) && !fs.contains(0x80100000));
+    if (!fs.contains(0x80003100)) return;
+    const Lifted l = lift(lift_input(cfg, fs.at(0x80003100)));
+    CHECK(l.ok);
+    CHECK(l.code.contains("c.hooks->call(c, 0x80100000u);"));
+    CHECK(l.code.contains("c.hooks->call(c, 0x80100040u); return;"));
+}
+
 void test_cfg() {
     const Program p;
     auto dol = Dol::parse(p.bytes);
@@ -2687,6 +2708,7 @@ int main(int argc, char** argv) {
     test_extract();
     test_decoder();
     test_cfg();
+    test_cfg_foreign_calls();
     test_cfg_ori_table_address();
     test_cfg_loop_callback();
     test_cfg_switches();
