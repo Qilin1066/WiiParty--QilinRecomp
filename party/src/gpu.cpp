@@ -325,12 +325,9 @@ void call_display_list(Cpu& c, uint32_t address, uint32_t size) {
     // (GXCallDisplayList passes the caller's pointer) reaches the same memory.
     const uint32_t physical = address & 0x1FFFFFE0u;
     size &= ~31u;
-    // A stale display-list pointer (a freed model's) stopped the game: skipped, said once.
-    if (!physical_in_memory(physical, size)) {
-        static bool said = false;
-        if (!said) said = true, rt::log("gx: a display list at %08X (%u bytes) is outside memory: skipped", address, size);
-        return;
-    }
+    // (MEM1, MEM2 or the loaded modules' space, whose module data lists can be drawn from.)
+    if (!physical_in_memory(physical, size))
+        rt::fatal(reported(c), "GX display list at %08X (%u bytes) is outside MEM1 and MEM2", address, size);
     ++g_stats.display_lists;
     size_t used = 0;
     g_dl_address = physical, g_dl_size = size;
@@ -799,12 +796,8 @@ void decode(Cpu& c, const uint8_t* data, size_t size, size_t& used, bool in_disp
             const uint32_t v = be32(p + 1), index = v >> 16, words = ((v >> 12) & 15) + 1, addr = v & 0xFFF;
             const unsigned array = 12 + (op - 0x20) / 8;
             const uint32_t src = (g_cpmem[0xA0 + array] + index * g_cpmem[0xB0 + array]) & 0x1FFFFFFFu;
-            if (!physical_in_memory(src, 4 * words)) {  // (skipped and said once: it stopped the game)
-                static bool said = false;
-                if (!said) said = true, rt::log("gx: an indexed matrix load from %08X is outside memory: skipped", src);
-                used += 5;
-                continue;
-            }
+            if (!physical_in_memory(src, 4 * words))  // (the sum in 64 bits: it wrapped past 4 GB)
+                rt::fatal(reported(c), "GX indexed load from %08X is outside MEM1 and MEM2", src);
             if (g_dff_recording) gx::dff_use_memory(src, 4 * words);
             const uint8_t* m = rt::guest_ptr(0x80000000u | src);
             bool changed = false;

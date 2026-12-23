@@ -231,7 +231,7 @@ int32_t read_file(Cpu& c, uint32_t start, uint32_t addr, uint32_t length, uint32
     // memory as the cached one, which is where guest memory is mapped (the uncached range is not);
     // one outside memory is said, where it was written through as a host crash.
     if (addr >= 0xC0000000u && addr < 0xE0000000u) addr -= 0x40000000u;
-    if (length && (addr < 0x80000000u || addr >= 0xA0000000u || !physical_in_memory(addr, length)))
+    if (length && !physical_in_memory(addr & 0x1FFFFFFFu, length))
         rt::fatal(&c, "DVD read of %u bytes from %s into %08X, outside memory", length, e.path.c_str(), addr);
     // As the SDK checks (DVDReadAsyncPrio), the read ending less than
     // 32 bytes (its least transfer) past the file's end. Rounding the size up to 32 refused reads it allows: a

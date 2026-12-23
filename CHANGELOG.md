@@ -23,7 +23,7 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 - Recompiler: resolve switch tables whose table base is in the second register of the load.
 - Let minigames hand GX and the DSP their own static data (vertex arrays, display lists, textures, samples) from the module space.
 - Keep EFB copies honest: drop copies written over by a newer one, bound how many are kept, and stop crashes on copies outside memory; count XFB lines as the SDK does and leave texture copies without gamma.
-- Skip, rather than stop on, bad display lists, indexed matrix loads, vertex indices and texture formats.
+- Skip, rather than stop on, bad vertex indices and texture formats.
 - Launcher: install every file an update carries, offer Stop while unpacking and identifying, check free space before an update, reuse disc hashes during builds, stop the other compiles when one fails, and say why a folder can't be locked.
 - Display: turning vsync off where only vsync exists no longer raises latency; covered windows stop rendering; keep the sRGB colour space; moving to another monitor in full screen works on X11, Wayland and macOS.
 - Save the Miis page's changes when the menu closes or the game quits; keep Mii names to ten characters in the field.
