@@ -546,6 +546,13 @@ if(NOT QILIN_SANITIZE)
     add_test(NAME qilin_crash_report_test_overflow COMMAND qilin_crash_report_test overflow)
     set_tests_properties(qilin_crash_report_test_overflow PROPERTIES TIMEOUT 30
         PASS_REGULAR_EXPRESSION "crashed: (a stack overflow|a segmentation fault|a bus error)[^\n]*\n  .not on a guest thread: on the test's thread")
+    # The same on a fiber's stack, as guest threads run: an overflow there is named as one.
+    add_test(NAME qilin_crash_report_test_fiber_fault COMMAND qilin_crash_report_test fiber-fault)
+    set_tests_properties(qilin_crash_report_test_fiber_fault PROPERTIES TIMEOUT 30
+        PASS_REGULAR_EXPRESSION "crashed: (an access violation|a segmentation fault|a bus error)[^\n]*\n  .not on a guest thread: on the test's thread")
+    add_test(NAME qilin_crash_report_test_fiber_overflow COMMAND qilin_crash_report_test fiber-overflow)
+    set_tests_properties(qilin_crash_report_test_fiber_overflow PROPERTIES TIMEOUT 30
+        PASS_REGULAR_EXPRESSION "crashed: a stack overflow \\(a fiber's stack[^\n]*\n  .not on a guest thread: on the test's thread")
     # The log file stops at 64 MiB, but for a crash report after it.
     add_test(NAME qilin_crash_report_test_log COMMAND qilin_crash_report_test log)
     set_tests_properties(qilin_crash_report_test_log PROPERTIES TIMEOUT 120)

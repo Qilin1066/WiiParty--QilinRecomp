@@ -56,6 +56,15 @@ public:
     // of this fiber's.
     bool restore(const Snapshot& s);
 
+    // Whether an address lies in the guard pages below the stack of the fiber this thread runs
+    // (a fault there is that fiber's stack overflowing), for the crash report.
+    static bool in_guard(const void* address);
+    // Whether this thread runs on a fiber's own stack now (not the thread's), where the thread's
+    // outermost frames, and Windows' unhandled-exception filter with them, are out of reach.
+    static bool on_fiber_stack();
+    // Windows: the room below a fiber's trap page that its exception handlers run on.
+    static constexpr size_t kGuardReserve = 64u << 10;
+
     // A new fiber's first code (internal: public for the platform's start callback).
     static void start(void* self);
     // For AddressSanitizer: the bounds of this fiber's stack, where they weren't known.
@@ -68,6 +77,7 @@ private:
     void* sp_ = nullptr;            // saved stack pointer (while suspended)
     void* stack_ = nullptr;         // allocated stack, guard page first (none for the thread's own)
     size_t stack_size_ = 0;
+    size_t guard_ = 0;              // the guard pages (and Windows' handler room) below the stack
     unsigned char* top_ = nullptr;  // the end of what a suspended fiber's state can be in
     Entry entry_ = nullptr;
     void* arg_ = nullptr;

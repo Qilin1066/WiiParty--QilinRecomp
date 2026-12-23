@@ -222,13 +222,25 @@ Fiber::Fiber(Entry entry, void* arg, size_t stack_size) : entry_(entry), arg_(ar
 #else
     const size_t page = static_cast<size_t>(sysconf(_SC_PAGESIZE));
 #endif
-    stack_size_ = (stack_size + page - 1) / page * page + page;  // and a guard page below
+#if defined(_WIN32)
+    // Windows runs an exception's handlers on the stack that faulted, pushing their frames below the
+    // faulting stack pointer: an overflow onto a lone no-access page left them no room, and the
+    // process ended with no crash report. The usable stack ends in a guard page instead, as a thread's
+    // own does; below it lie kGuardReserve bytes, within the stack's bounds, where the system raises
+    // the stack overflow with room left for the handlers (the thread's SetThreadStackGuarantee), and
+    // a last no-access page.
+    const size_t guard = page + (kGuardReserve + page - 1) / page * page + page;
+#else
+    const size_t guard = page;  // (POSIX: the crash report runs on the thread's signal stack)
+#endif
+    stack_size_ = (stack_size + page - 1) / page * page + guard;
 #if defined(_WIN32)
     // Committed whole (pages are only backed once touched): no guard-page growth to emulate.
     void* stack = VirtualAlloc(nullptr, stack_size_, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
     if (!stack) return;
     DWORD old = 0;
-    if (!VirtualProtect(stack, page, PAGE_NOACCESS, &old)) {
+    if (!VirtualProtect(stack, page, PAGE_NOACCESS, &old) ||
+        !VirtualProtect(static_cast<char*>(stack) + guard - page, page, PAGE_READWRITE | PAGE_GUARD, &old)) {
         VirtualFree(stack, 0, MEM_RELEASE);
         return;
     }
@@ -242,8 +254,9 @@ Fiber::Fiber(Entry entry, void* arg, size_t stack_size) : entry_(entry), arg_(ar
     }
 #endif
     stack_ = stack;
-    bottom_ = static_cast<char*>(stack_) + page;
-    size_ = stack_size_ - page;
+    guard_ = guard;
+    bottom_ = static_cast<char*>(stack_) + guard;
+    size_ = stack_size_ - guard;
     auto* top = reinterpret_cast<uintptr_t*>((reinterpret_cast<uintptr_t>(stack_) + stack_size_) & ~uintptr_t{15});
     top_ = reinterpret_cast<unsigned char*>(top);
     const auto start_fn = reinterpret_cast<uintptr_t>(&Fiber::start);
@@ -254,7 +267,7 @@ Fiber::Fiber(Entry entry, void* arg, size_t stack_size) : entry_(entry), arg_(ar
     // After the restores and ret the stack pointer is `top` less 4 words of zeros, 16-aligned; the
     // trampoline takes its 32 bytes of shadow space below that.
     tib_base_ = top_;
-    tib_limit_ = const_cast<void*>(bottom_);
+    tib_limit_ = static_cast<char*>(stack_) + page;
     tib_dealloc_ = stack_;
     uintptr_t* s = top - 4 - kFrameWords;  // (16-aligned, as the switch leaves it)
     for (uintptr_t* w = s; w < top; ++w) *w = 0;
@@ -294,6 +307,16 @@ Fiber::~Fiber() {
     munmap(stack_, stack_size_);
 #endif
 }
+
+bool Fiber::in_guard(const void* address) {
+    const Fiber* f = t_current;
+    if (!f || !f->stack_) return false;
+    const auto* p = static_cast<const unsigned char*>(address);
+    const auto* lo = static_cast<const unsigned char*>(f->stack_);
+    return p >= lo && p < lo + f->guard_;
+}
+
+bool Fiber::on_fiber_stack() { return t_current && t_current->stack_; }
 
 void Fiber::switch_to() {
     Fiber& from = current();

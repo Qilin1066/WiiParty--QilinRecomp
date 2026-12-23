@@ -3,6 +3,7 @@
 // (formatting, stdio), but the program is ending either way; SA_RESETHAND
 // means a second fault inside the handler just ends it.
 #include "qilin/rt/report.hpp"
+#include "qilin/rt/fiber.hpp"
 #include "qilin/rt/system.hpp"
 
 #include <cstdio>
@@ -65,15 +66,46 @@ LONG WINAPI on_exception(EXCEPTION_POINTERS* e) {
                        : r.ExceptionCode == EXCEPTION_IN_PAGE_ERROR         ? "a page that couldn't be read in"
                                                                             : "an exception";
     char what[192], guest[32];
-    if (r.ExceptionCode == EXCEPTION_ACCESS_VIOLATION && r.NumberParameters >= 2) {
+    if ((r.ExceptionCode == EXCEPTION_ACCESS_VIOLATION || r.ExceptionCode == EXCEPTION_GUARD_PAGE) && r.NumberParameters >= 2 &&
+        Fiber::in_guard(reinterpret_cast<void*>(r.ExceptionInformation[1]))) {
+        // Into the guard pages below a fiber's stack: its recursion went too deep.
+        std::snprintf(what, sizeof what, "a stack overflow (a fiber's stack, at %p) at %p",
+                      reinterpret_cast<void*>(r.ExceptionInformation[1]), r.ExceptionAddress);
+    } else if (r.ExceptionCode == EXCEPTION_ACCESS_VIOLATION && r.NumberParameters >= 2) {
         guest_note(reinterpret_cast<void*>(r.ExceptionInformation[1]), guest, sizeof guest);
         std::snprintf(what, sizeof what, "%s (%s address %p%s) at %p", kind, r.ExceptionInformation[0] == 1 ? "writing" : "reading",
                       reinterpret_cast<void*>(r.ExceptionInformation[1]), guest, r.ExceptionAddress);
     }
+    else if (r.ExceptionCode == EXCEPTION_STACK_OVERFLOW && Fiber::on_fiber_stack())
+        std::snprintf(what, sizeof what, "a stack overflow (a fiber's stack) at %p", r.ExceptionAddress);
     else
         std::snprintf(what, sizeof what, "%s (code %08lX) at %p", kind, static_cast<unsigned long>(r.ExceptionCode), r.ExceptionAddress);
     report_crash(what);
     std::_Exit(70);
+}
+
+// The unhandled-exception filter is called from the thread's outermost frame (where the system
+// started it), which a fault on a fiber's stack never unwinds to: the search ends at the fiber's
+// first frame and the process ended with no report. Last among the vectored handlers (after
+// texture.cpp's page watching), a fault on a fiber is reported here instead.
+LONG CALLBACK on_fiber_exception(EXCEPTION_POINTERS* e) {
+    if (!Fiber::on_fiber_stack()) return EXCEPTION_CONTINUE_SEARCH;  // (the filter will see it)
+    const EXCEPTION_RECORD& r = *e->ExceptionRecord;
+    switch (r.ExceptionCode) {
+    case EXCEPTION_GUARD_PAGE:  // (a fiber's trap page: its stack overflowing; any other is someone's own)
+        if (r.NumberParameters < 2 || !Fiber::in_guard(reinterpret_cast<void*>(r.ExceptionInformation[1]))) return EXCEPTION_CONTINUE_SEARCH;
+        [[fallthrough]];
+    case EXCEPTION_ACCESS_VIOLATION:
+    case EXCEPTION_STACK_OVERFLOW:
+    case EXCEPTION_ILLEGAL_INSTRUCTION:
+    case EXCEPTION_INT_DIVIDE_BY_ZERO:
+    case EXCEPTION_IN_PAGE_ERROR:
+    case EXCEPTION_PRIV_INSTRUCTION:
+    case EXCEPTION_DATATYPE_MISALIGNMENT:
+        return on_exception(e);
+    default:
+        return EXCEPTION_CONTINUE_SEARCH;  // (C++ exceptions and the like: their own handlers)
+    }
 }
 #else
 void on_signal(int sig, siginfo_t* info, void*) {
@@ -84,7 +116,9 @@ void on_signal(int sig, siginfo_t* info, void*) {
                                        : "an abort";
     char what[160], guest[32];
     // An address only for a fault that has one: an abort's (sent by the process) held its pid and uid.
-    if (info && info->si_code > 0 && sig != SIGABRT) {
+    if (info && info->si_code > 0 && (sig == SIGSEGV || sig == SIGBUS) && Fiber::in_guard(info->si_addr)) {
+        std::snprintf(what, sizeof what, "a stack overflow (a fiber's stack, at %p)", info->si_addr);
+    } else if (info && info->si_code > 0 && sig != SIGABRT) {
         guest_note(info->si_addr, guest, sizeof guest);
         std::snprintf(what, sizeof what, "%s (address %p%s)", kind, info->si_addr, guest);
     } else {
@@ -100,6 +134,8 @@ void install_crash_handler() {
     std::set_terminate(on_terminate);
 #if defined(_WIN32)
     SetUnhandledExceptionFilter(on_exception);
+    static const bool fibers = AddVectoredExceptionHandler(0, on_fiber_exception) != nullptr;  // once
+    (void)fibers;
 #else
     struct sigaction sa;
     std::memset(&sa, 0, sizeof sa);

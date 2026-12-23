@@ -11,6 +11,7 @@
 #include <string>
 #include <thread>
 
+#include "qilin/rt/fiber.hpp"
 #include "qilin/rt/file.hpp"
 #include "qilin/rt/report.hpp"
 #include "qilin/rt/system.hpp"
@@ -38,7 +39,7 @@ int deeper(int n) {
 int main(int argc, char** argv) {
     namespace rt = qilin::rt;
     if (argc != 2) {
-        std::fprintf(stderr, "usage: qilin_crash_report_test overflow|fault|log\n");
+        std::fprintf(stderr, "usage: qilin_crash_report_test overflow|fault|fiber-overflow|fiber-fault|log\n");
         return 2;
     }
     if (std::strcmp(argv[1], "log") == 0) {
@@ -80,12 +81,22 @@ int main(int argc, char** argv) {
     }
     rt::install_crash_handler();
     rt::set_build("the test's build 1.2.3");  // (named in the report, the platform after it)
-    const bool overflow = std::strcmp(argv[1], "overflow") == 0;
-    std::thread([overflow] {
+    const bool overflow = std::strcmp(argv[1], "overflow") == 0 || std::strcmp(argv[1], "fiber-overflow") == 0;
+    // On a fiber, as each guest thread's code runs: out of reach of the thread's outermost frame.
+    const bool on_fiber = std::strncmp(argv[1], "fiber-", 6) == 0;
+    std::thread([overflow, on_fiber] {
         rt::set_thread_role("the test's thread");
         rt::prepare_crash_stack();
-        if (overflow) g_sum = deeper(0);
-        else *g_nowhere = 1;
+        if (!on_fiber) {
+            if (overflow) g_sum = deeper(0);
+            else *g_nowhere = 1;
+            return;
+        }
+        rt::Fiber fiber([](void* arg) {
+            if (*static_cast<bool*>(arg)) g_sum = deeper(0);
+            else *g_nowhere = 1;
+        }, const_cast<bool*>(&overflow), 256u << 10);
+        if (fiber.ok()) fiber.switch_to();
     }).join();
     std::printf("FAIL the fault was not taken\n");
     return 1;
