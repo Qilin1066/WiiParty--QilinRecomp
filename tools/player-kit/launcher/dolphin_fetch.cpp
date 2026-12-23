@@ -246,6 +246,7 @@ std::expected<DolphinTool, std::string> fetch_dolphin_tool(const std::atomic<boo
 
     const fs::path unpacked = stage / "dolphin";
     fs::create_directories(long_path(unpacked), ec);
+    if (ec) return std::unexpected("can't make " + show(unpacked) + " (" + ec.message() + ")");
 #if defined(_WIN32)
     if (const auto done = unpack_7z(archive,
                                     {"Dolphin-x64/DolphinTool.exe", "Dolphin-x64/COPYING", "Dolphin-x64/Licenses/GPL-2.0-or-later.txt",

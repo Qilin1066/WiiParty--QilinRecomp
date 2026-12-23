@@ -170,7 +170,8 @@ std::expected<Kit, std::string> load_kit(const std::filesystem::path& launcher);
 std::expected<Kit, std::string> load_kit(const std::filesystem::path& launcher, const std::filesystem::path& user);
 
 // One launcher per folder at a time: false if another already has it.
-bool claim_folder(const Kit& kit);
+// true: claimed; false: another launcher holds it; an error: it couldn't be locked (said why).
+std::expected<bool, std::string> claim_folder(const Kit& kit);
 
 // The launcher's own path.
 std::filesystem::path own_path();

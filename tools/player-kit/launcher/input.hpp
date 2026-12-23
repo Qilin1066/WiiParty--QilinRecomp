@@ -12,6 +12,7 @@
 // be read at all.
 #pragma once
 
+#include <atomic>
 #include <expected>
 #include <filesystem>
 #include <optional>
@@ -42,7 +43,8 @@ std::optional<std::filesystem::path> input_folder_for(const Kit& kit, const std:
 // Runs game.txt's `identify` on `input` (in work/, its answer kept in
 // work/logs/identify.json). A disc image of a kit with dolphin_images is
 // given to identify too (it may read the image's header: refused_image).
-InputCheck check_input(const Kit& kit, const std::filesystem::path& input);
+// `cancel`: the player's Stop ends identify (not ok, kPreparationStopped).
+InputCheck check_input(const Kit& kit, const std::filesystem::path& input, const std::atomic<bool>* cancel = nullptr);
 
 // Which of a download's games `input` is (several games, or one): each
 // game's identify in turn, `preferred` first (the game whose "Choose" the
@@ -56,7 +58,8 @@ struct Routed {
     int game = -1;
     InputCheck check;
 };
-Routed identify_input(const std::vector<Kit>& kits, const std::filesystem::path& input, int preferred = -1);
+Routed identify_input(const std::vector<Kit>& kits, const std::filesystem::path& input, int preferred = -1,
+                      const std::atomic<bool>* cancel = nullptr);
 // A disc image (dolphin_images) before Dolphin unpacks it, which takes
 // minutes and needs Dolphin: identify reads its header where it can (disc ID,
 // region, revision, format), and an image that every game of `kits` says is
@@ -64,7 +67,8 @@ Routed identify_input(const std::vector<Kit>& kits, const std::filesystem::path&
 // Nothing when any game takes it, or when its header can't be read (a
 // compressed image, or a recompiler that reads only folders): then it is
 // unpacked and the folder identified as before.
-std::optional<InputCheck> refused_image(const std::vector<Kit>& kits, const std::filesystem::path& image, int preferred = -1);
+std::optional<InputCheck> refused_image(const std::vector<Kit>& kits, const std::filesystem::path& image, int preferred = -1,
+                                        const std::atomic<bool>* cancel = nullptr);
 
 // The message for a dropped disc that none of `kits` builds from, given
 // what one game's identify said it is (title, id, version); `kind` what

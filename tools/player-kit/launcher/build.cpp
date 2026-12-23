@@ -304,7 +304,7 @@ unsigned memory_job_limit(unsigned jobs, std::uint64_t available, std::uint64_t 
 std::uintmax_t size_under(const fs::path& root) {
     std::uintmax_t total = 0;
     std::error_code ec;
-    for (fs::recursive_directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
+    for (fs::recursive_directory_iterator it(long_path(root), ec), end; !ec && it != end; it.increment(ec)) {
         std::error_code file_error;
         if (!it->is_regular_file(file_error)) continue;
         const auto size = it->file_size(file_error);
@@ -562,7 +562,7 @@ std::expected<std::vector<std::string>, std::string> compile_lifted(const Compil
         c.environment = job.environment;
         return c;
     };
-    fs::create_directories(job.logs, ec);
+    fs::create_directories(long_path(job.logs), ec);
     if (ec) return std::unexpected("Can't create " + show(job.logs) + ": " + ec.message() + "." + job.see_log);
 
     // Every .cpp under gen, subfolders too (gen/dsp/x.cpp): by its path
@@ -675,10 +675,10 @@ std::expected<std::vector<std::string>, std::string> compile_lifted(const Compil
     // The cache is in the data folder, whose path the player doesn't choose:
     // past Windows' 260-character limit it still works (platform.hpp).
     const fs::path cache = long_path(job.cache);
-    fs::create_directories(obj, ec);
+    fs::create_directories(long_path(obj), ec);
     if (ec) return std::unexpected("Can't make the folder " + show(obj) + ": " + ec.message() + "." + job.see_log);
     // Without a cache folder the build still works (every file is compiled), but says why it is slow.
-    fs::create_directories(cache, ec);
+    fs::create_directories(long_path(cache), ec);
     if (ec) log.line("No object cache (" + show(job.cache) + ": " + ec.message() + "): every file is compiled.");
     std::vector<const Source*> misses;
     for (Source& s : sources) {
@@ -754,6 +754,9 @@ std::expected<std::vector<std::string>, std::string> compile_lifted(const Compil
                     if (!broken.exchange(true)) {
                         const std::string reason = !code ? code.error() : *code != 0 ? describe_exit(*code) : "the compiler produced no object";
                         error = "Compiling " + s.name + " failed (" + reason + ")." + disk_full + job.see_log;
+                        // The others' compiles in flight (the largest files, sorted first) ran on to
+                        // the end before the failure was shown, minutes later: stopped now.
+                        stop_build_tools();
                     }
                     return;
                 }
@@ -910,7 +913,7 @@ std::expected<void, std::string> build_game(const Kit& kit, const fs::path& inpu
     if (cancel) return std::unexpected(std::string("The build was stopped."));
     std::error_code ec;
     const fs::path& work = kit.work;
-    fs::create_directories(work / "logs", ec);
+    fs::create_directories(long_path(work / "logs"), ec);
     if (ec) return std::unexpected("Can't make the folder " + show(work) + ": " + ec.message() + ".");
     BuildLog log(kit.build_log());
     // Everything below is told through build.log: a build that can't write it would fail without a word.
@@ -938,7 +941,11 @@ std::expected<void, std::string> build_game(const Kit& kit, const fs::path& inpu
     const auto identity = build_identity(kit);
     if (!identity) return failed(identity.error());
     log.line("Kit: " + *identity);
-    const auto input_identity = build_input_identity(input, &cancel);
+    // The digests the start-up check keeps (up_to_date): a disc image or an unpacked folder was
+    // read whole twice more each build, minutes on a slow drive. A file whose stamp (id, size,
+    // write and change time) moved is read again, so a change during the build is still seen.
+    FileDigests digests(kit.user / "input-hashes.txt");
+    const auto input_identity = build_input_identity(input, &cancel, &digests);
     if (cancel) return stopped();
     if (!input_identity) return failed(input_identity.error());
 
@@ -1066,9 +1073,10 @@ std::expected<void, std::string> build_game(const Kit& kit, const fs::path& inpu
         }
     }
 
-    const auto final_input_identity = build_input_identity(input, &cancel);
+    const auto final_input_identity = build_input_identity(input, &cancel, &digests);
     if (cancel) return stopped();
     if (!final_input_identity) return failed(final_input_identity.error());
+    digests.save();
     if (*final_input_identity != *input_identity)
         return failed("The build input changed during the build. Choose it again and rebuild.");
     const auto executable_identity = sha256_file(linked, &cancel);

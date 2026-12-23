@@ -628,6 +628,15 @@ std::expected<void, std::string> check_unpacked(const fs::path& folder) {
                 if (ec) break;
                 continue;
             }
+            // What a file browser leaves in a folder it opened (Finder's .DS_Store and ._ files,
+            // Explorer's desktop.ini and Thumbs.db) isn't the disc's: counted, the folder was judged
+            // broken and the whole image unpacked again at every start.
+            {
+                std::string name = show(it->path().filename());
+                for (char& ch : name)
+                    if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
+                if (name == ".ds_store" || name.starts_with("._") || name == "desktop.ini" || name == "thumbs.db") continue;
+            }
             const auto size = it->file_size(ec);
             if (ec) break;
             ++files;

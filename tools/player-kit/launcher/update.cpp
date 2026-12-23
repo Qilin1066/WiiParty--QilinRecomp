@@ -214,6 +214,16 @@ std::expected<fs::path, std::string> install_update(const Kit& kit, const Releas
     };
     fs::create_directory(long_path(staging / "unpacked"), ec);
     if (ec) return give_up("Can't prepare the download folder (" + ec.message() + ").");
+    // Room for the archive and what it unpacks to (the kit, its toolchain included, is several
+    // times the archive): a full drive failed late, as "Unpacking the download failed".
+    if (release.asset_size > 0) {
+        const auto asset = static_cast<std::uintmax_t>(release.asset_size);
+        const std::uintmax_t need = asset + 4 * asset + (256u << 20);
+        const fs::space_info room = fs::space(long_path(staging), ec);
+        if (!ec && room.available < need)
+            return give_up("The update needs about " + std::to_string((need + (1u << 30) - 1) >> 30) + " GB free beside this folder (" +
+                           std::to_string(room.available >> 20) + " MB are). Make room, then try again.");
+    }
 
     // Download.
     progress.total = release.asset_size > 0 ? static_cast<std::uint64_t>(release.asset_size) : 0;
@@ -303,6 +313,7 @@ std::expected<fs::path, std::string> install_update(const Kit& kit, const Releas
         }
     }
     if (cancel) return give_up("The update was stopped.");
+    progress.committing = true;
     if (!plain_directory(kit.kit) || !plain_file(kit.launcher))
         return give_up("The current app is incomplete. Its previous version was kept.");
     // Named after the new app, so the new launcher's start-up (clean_after_update) removes it.
@@ -345,6 +356,7 @@ std::expected<fs::path, std::string> install_update(const Kit& kit, const Releas
             return give_up("The new launcher name is already in use (" + new_name + ").");
     }
     if (cancel) return give_up("The update was stopped.");
+    progress.committing = true;
 
     if (!plain_directory(kit.kit) || !plain_file(kit.launcher))
         return give_up("The current installation is incomplete. Its previous version was kept.");
@@ -361,8 +373,8 @@ std::expected<fs::path, std::string> install_update(const Kit& kit, const Releas
         return give_up("Can't move the new kit into place (" + moved.error() + ").");
     }
     fs::path launcher_old = with_suffix(kit.launcher, ".old");
-    fs::remove(launcher_old, ec);
-    if (fs::exists(launcher_old, ec))
+    fs::remove(long_path(launcher_old), ec);
+    if (fs::exists(long_path(launcher_old), ec))
         launcher_old = with_suffix(kit.launcher, "." + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".old");
     // The new kit back into the download, the old one back in place: the second
     // can't run while the first failed (kit/ is still there), so it isn't tried.
@@ -409,6 +421,23 @@ std::expected<fs::path, std::string> install_update(const Kit& kit, const Releas
                     return target;
                 }
             }
+        }
+    }
+    // Every other file at the download's top (recomplauncher.json, the scripts
+    // beside the launcher): replaced as the README is, through a temporary file.
+    // Only README and LICENSES were installed, so a frontend kept reading the
+    // old version's manifest against the new kit.
+    for (fs::directory_iterator it(long_path(root), ec), end; !ec && it != end; it.increment(ec)) {
+        const fs::path name = it->path().filename();
+        const std::string text = show(name);
+        if (text == "kit" || text == "LICENSES" || text == "README.txt" || text == new_name) continue;
+        if (!portable_plain_name(text) || !plain_file(root / name)) continue;
+        const fs::path to = kit.top / name;
+        std::error_code status_ec;
+        const auto to_status = fs::symlink_status(long_path(to), status_ec);
+        if (to_status.type() != fs::file_type::not_found && (status_ec || !fs::is_regular_file(to_status))) continue;
+        if (const auto contents = read_file(root / name, 16 << 20); contents) {
+            if (!write_file(to, *contents)) note_update(kit, release, "Couldn't update " + text + ".");
         }
     }
     std::error_code ignore;
@@ -473,7 +502,7 @@ void clean_after_update(const Kit& kit) {
                     }
                 }
 #endif
-                for (fs::directory_iterator it(top, ec), end; !ec && it != end; it.increment(ec)) {
+                for (fs::directory_iterator it(long_path(top), ec), end; !ec && it != end; it.increment(ec)) {
                     const std::string name = show(it->path().filename());
                     // (".qilin-new": an earlier launcher's new launcher, from an update cut short.)
                     if (name.starts_with("Play ") && (name.ends_with(".old") || name.ends_with(".qilin-new"))) {

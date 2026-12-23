@@ -29,6 +29,7 @@ struct UpdateProgress {
     std::atomic<std::uint64_t> total{0};  // 0 while unknown
     std::atomic<bool> verifying{false};
     std::atomic<bool> unpacking{false};
+    std::atomic<bool> committing{false};  // past the last point it can be stopped
 };
 
 // Downloads, unpacks and installs `release`: the new launcher's path (start

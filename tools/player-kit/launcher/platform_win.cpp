@@ -137,8 +137,9 @@ std::expected<void, std::string> swap_in(const fs::path& target, const fs::path&
     // ReplaceFileW can fail halfway: ERROR_UNABLE_TO_MOVE_REPLACEMENT_2, the old file already
     // moved to the backup and the new one left where it was (an antivirus holding it). Put the
     // old one back, so a failure leaves `target` as it was.
-    if (had && error == ERROR_UNABLE_TO_MOVE_REPLACEMENT_2 && !fs::exists(destination, ec))
-        MoveFileExW(backup.c_str(), destination.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+    if (had && error == ERROR_UNABLE_TO_MOVE_REPLACEMENT_2 && !fs::exists(destination, ec) &&
+        !MoveFileExW(backup.c_str(), destination.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+        return std::unexpected(system_message(error) + "; the previous version couldn't be put back and is at " + show(previous));
     return std::unexpected(system_message(error));
 }
 
@@ -146,16 +147,16 @@ std::string release_asset_suffix() { return "windows-x64.zip"; }
 std::string_view executable_suffix() { return ".exe"; }
 std::string host_architecture() { return "x86_64"; }  // the Windows download is x64 only
 
-bool claim_folder(const Kit& kit) {
+std::expected<bool, std::string> claim_folder(const Kit& kit) {
     std::error_code ec;
     std::wstring folder = fs::canonical(long_path(kit.top), ec).wstring();
-    if (ec) return false;
+    if (ec) return std::unexpected("Can't lock this folder (" + ec.message() + ").");
     for (wchar_t& c : folder) c = static_cast<wchar_t>(towlower(c));
     const std::string key = narrow(folder);
     const std::string name = "Local\\QilinRecomp-launcher-" + sha256_hex(std::span(reinterpret_cast<const uint8_t*>(key.data()), key.size()));
     // Kept until the launcher ends.
     const HANDLE mutex = CreateMutexW(nullptr, FALSE, widen(name).c_str());
-    if (!mutex) return false;
+    if (!mutex) return std::unexpected("Can't lock this folder (" + system_message(GetLastError()) + ").");
     if (GetLastError() != ERROR_ALREADY_EXISTS) return true;
     CloseHandle(mutex);
     return false;

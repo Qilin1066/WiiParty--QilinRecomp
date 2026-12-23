@@ -271,7 +271,8 @@ int recomplauncher_main(bool prepare, int argc, char** argv) {
         (void)remember_dolphin_tool(kits.front(), *dolphin);
     }
 
-    if (!claim_folder(kits.front())) return fail("This folder's launcher is already open.");
+    if (const auto claimed = claim_folder(kits.front()); !claimed) return fail(claimed.error());
+    else if (!*claimed) return fail("This folder's launcher is already open.");
     const std::string save_env = save_env_option.empty() ? "QILIN_SAVE_DIR" : std::string(save_env_option);
     bool finished = false;
     bool built_game = false;
@@ -409,12 +410,16 @@ public:
         // After an update the old launcher starts this one, then quits: it holds the folder
         // until it has closed its window, which can take a moment. Asked again for three
         // seconds (under Windows' five-second "not responding" mark) before giving up.
-        bool claimed = claim_folder(first);
-        for (int attempt = 0; !claimed && attempt < 30; ++attempt) {
+        auto claimed = claim_folder(first);
+        for (int attempt = 0; claimed && !*claimed && attempt < 30; ++attempt) {
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
             claimed = claim_folder(first);
         }
         if (!claimed) {
+            fail_start(claimed.error());  // (not another launcher: no use waiting)
+            return;
+        }
+        if (!*claimed) {
             fail_start("This folder's launcher is already open.");
             return;
         }
@@ -728,7 +733,7 @@ private:
             // A disc image of none of the games is said at once, before Dolphin
             // unpacks it; else it is unpacked by Dolphin first, and its folder is the input.
             // Stop (cancel_) ends the hashing, Dolphin's download or its unpacking; closing the window too.
-            const std::optional<InputCheck> refused = refused_image(kits, disc, preferred);
+            const std::optional<InputCheck> refused = refused_image(kits, disc, preferred, &cancel_);
             const Prepared prepared =
                 refused ? Prepared{{}, false, false, refused->message} : prepare_input(kits.front(), disc, std::nullopt, false, &cancel_);
             preparing_ = false;
@@ -738,7 +743,7 @@ private:
                 routed.check.ok = prepared.ok;
                 routed.check.message = prepared.message;
             } else {
-                routed = identify_input(kits, input, preferred);
+                routed = identify_input(kits, input, preferred, &cancel_);
             }
             std::expected<std::string, std::string> identity = std::string();
             bool ready = false;
@@ -1034,6 +1039,7 @@ private:
         download_.total = 0;
         download_.verifying = false;
         download_.unpacking = false;
+        download_.committing = false;
         cancel_ = false;
         run_task([this, kit = games_.front().kit, release = *release_] {
             auto installed = install_update(kit, release, download_, cancel_);
@@ -1047,8 +1053,10 @@ private:
                 if (start_detached(*installed)) {
                     quit_ = true;
                 } else {
+                    // The kit is the new one and this launcher the old: building or playing here
+                    // would run the old launcher's logic against the new kit. Only Quit is left.
                     update_ = UpdateState::Known;
-                    update_message_ = "Updated. Start " + show(installed->filename()) + " again to build the new version.";
+                    fail_start("Updated. Start " + show(installed->filename()) + " to build the new version.");
                 }
             });
         });
@@ -1199,8 +1207,16 @@ void App::draw_update() {
         case UpdateState::Installing: {
             const std::uint64_t total = download_.total;
             const std::uint64_t got = download_.received;
-            if (download_.unpacking) {
-                ImGui::ProgressBar(-1.0f * static_cast<float>(ImGui::GetTime()), ImVec2(-1, 0), "Unpacking and installing...");
+            if (download_.unpacking && download_.committing) {
+                ImGui::ProgressBar(-1.0f * static_cast<float>(ImGui::GetTime()), ImVec2(-1, 0), "Installing...");
+            } else if (download_.unpacking) {
+                // Unpacking can take minutes (an SD card) and minds cancel_ until the swap begins.
+                const float stop_width = ImGui::CalcTextSize("Stop").x + ImGui::GetStyle().FramePadding.x * 2 + ImGui::GetStyle().ItemSpacing.x;
+                ImGui::ProgressBar(-1.0f * static_cast<float>(ImGui::GetTime()), ImVec2(-stop_width, 0), "Unpacking...");
+                ImGui::SameLine();
+                ImGui::BeginDisabled(cancel_);
+                if (ImGui::Button("Stop")) cancel_ = true;
+                ImGui::EndDisabled();
             } else {
                 // Its size unknown (GitHub gave none): moving, not stuck at nothing.
                 const bool verifying = download_.verifying;

@@ -159,7 +159,7 @@ std::string one_line(std::string text) {
 
 }  // namespace
 
-InputCheck check_input(const Kit& kit, const fs::path& input) {
+InputCheck check_input(const Kit& kit, const fs::path& input, const std::atomic<bool>* cancel) {
     InputCheck out;
     const auto fail = [&](std::string message) {
         out.ok = false;
@@ -189,7 +189,7 @@ InputCheck check_input(const Kit& kit, const fs::path& input) {
 
     // The recompiler's answer.
     const fs::path logs = kit.work / "logs";
-    fs::create_directories(logs, ec);
+    fs::create_directories(long_path(logs), ec);
     if (ec) return fail("Can't make the folder " + show(logs) + ": " + ec.message() + ".");
     const auto words = expand_command(kit, kit.identify, input);
     if (!words)
@@ -204,7 +204,8 @@ InputCheck check_input(const Kit& kit, const fs::path& input) {
     if (fingerprint)
         if (auto kept = cached_answer(cache, digest)) return *kept;
     c.err = logs / "identify-errors.txt";
-    const auto code = run(c);
+    const auto code = run(c, cancel);
+    if (cancel && *cancel) return fail(std::string(kPreparationStopped));
     const std::string checking = "Checking " + kit.the_input() + " failed";
     if (!code) return fail(checking + ": the recompiler didn't start (" + code.error() + ").");
     const auto text = read_file(c.out, 1 << 20);
@@ -284,7 +285,7 @@ const InputCheck* same_game_refusal(const std::vector<Kit>& kits, const std::vec
     return found && found->code == 3 && !found->message.empty() ? found : nullptr;
 }
 
-Routed identify_input(const std::vector<Kit>& kits, const fs::path& input, int preferred) {
+Routed identify_input(const std::vector<Kit>& kits, const fs::path& input, int preferred, const std::atomic<bool>* cancel) {
     Routed out;
     if (kits.empty()) return out;
     std::vector<int> order;
@@ -294,7 +295,11 @@ Routed identify_input(const std::vector<Kit>& kits, const fs::path& input, int p
         if (i != preferred) order.push_back(i);
     std::vector<InputCheck> answers;
     for (const int i : order) {
-        InputCheck check = check_input(kits[static_cast<std::size_t>(i)], input);
+        InputCheck check = check_input(kits[static_cast<std::size_t>(i)], input, cancel);
+        if (cancel && *cancel) {
+            out.check = std::move(check);
+            return out;
+        }
         if (check.ok) {
             out.game = i;
             out.check = std::move(check);
@@ -317,7 +322,8 @@ Routed identify_input(const std::vector<Kit>& kits, const fs::path& input, int p
     return out;
 }
 
-std::optional<InputCheck> refused_image(const std::vector<Kit>& kits, const fs::path& image, int preferred) {
+std::optional<InputCheck> refused_image(const std::vector<Kit>& kits, const fs::path& image, int preferred,
+                                        const std::atomic<bool>* cancel) {
     if (kits.empty() || kits.front().disc_images.empty() || !is_disc_image(kits.front(), image)) return std::nullopt;
     std::vector<int> order;
     const int count = static_cast<int>(kits.size());
@@ -326,7 +332,8 @@ std::optional<InputCheck> refused_image(const std::vector<Kit>& kits, const fs::
         if (i != preferred) order.push_back(i);
     std::vector<InputCheck> answers;
     for (const int i : order) {
-        InputCheck check = check_input(kits[static_cast<std::size_t>(i)], image);
+        InputCheck check = check_input(kits[static_cast<std::size_t>(i)], image, cancel);
+        if (cancel && *cancel) return check;  // stopped: said as such
         if (check.code != 3) return std::nullopt;  // its game, or a header identify can't read
         answers.push_back(std::move(check));
     }
@@ -348,7 +355,7 @@ std::expected<std::vector<LibraryDisc>, std::string> scan_library(const Kit& kit
     const fs::path root = fs::absolute(folder, ec);
     if (ec) return std::unexpected("Can't open " + show(folder) + " (" + ec.message() + ").");
     const fs::path logs = kit.work / "logs";
-    fs::create_directories(logs, ec);
+    fs::create_directories(long_path(logs), ec);
     if (ec) return std::unexpected("Can't make " + show(logs) + " (" + ec.message() + ").");
 
     Command command = tool(kit.qilin(), {"library", show(root), "--json"}, kit.work, logs / "library.json");

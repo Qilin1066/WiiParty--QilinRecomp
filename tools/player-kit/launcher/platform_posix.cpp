@@ -179,18 +179,26 @@ std::string host_architecture() {
 #endif
 }
 
-bool claim_folder(const Kit& kit) {
+std::expected<bool, std::string> claim_folder(const Kit& kit) {
     std::error_code ec;
     const auto root = fs::canonical(kit.top, ec);
-    if (ec) return false;
+    if (ec) return std::unexpected("Can't lock this folder (" + ec.message() + ").");
     const std::string key = root.string();
     const std::string name = "launcher-" + sha256_hex(std::span(reinterpret_cast<const uint8_t*>(key.data()), key.size())).substr(0, 16) + ".lock";
+    // In the system's temporary folder, under this user's id: keyed on the download folder
+    // alone. In the data folder (which QILIN_SAVE_DIR moves), a launcher started with it set
+    // and one without both claimed the same download and built into the same work/ at once.
+    fs::path dir = fs::temp_directory_path(ec);
+    if (ec || dir.empty()) dir = kit.user;
+    const fs::path lock = dir / ("qilin-" + std::to_string(getuid()) + "-" + name);
     // Kept open (and locked) until the launcher ends.
-    const int fd = open((kit.user / name).c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0644);
-    if (fd < 0) return false;
+    const int fd = open(lock.c_str(), O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (fd < 0) return std::unexpected("Can't lock this folder (" + std::string(std::strerror(errno)) + ").");
     if (flock(fd, LOCK_EX | LOCK_NB) == 0) return true;
+    const int error = errno;
     close(fd);
-    return false;
+    if (error == EWOULDBLOCK) return false;
+    return std::unexpected("Can't lock this folder (" + std::string(std::strerror(error)) + ").");
 }
 
 std::string cpu_identity() {

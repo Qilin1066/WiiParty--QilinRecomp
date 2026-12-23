@@ -103,7 +103,11 @@ std::expected<Process, std::string> Process::start(const Command& command) {
             return std::unexpected("can't start " + command.exe.filename().string() + ": " + std::strerror(e));
         }
     }
-    const int flags = O_WRONLY | O_CREAT | O_CLOEXEC | (command.append ? O_APPEND : O_TRUNC);
+    // Not truncated here: the child empties them once it is about to exec (a chdir, a second
+    // log's open, the pipe or the fork failing emptied them before, losing the last run's errors).
+    const int flags = O_WRONLY | O_CREAT | O_CLOEXEC | (command.append ? O_APPEND : 0);
+    const bool empty_out = !command.append && !command.out.empty();
+    const bool empty_err = !command.append && !command.err.empty() && command.err != command.out;
     // Standard input is /dev/null, never the launcher's own (as on Windows).
     const int in = open("/dev/null", O_RDONLY | O_CLOEXEC);
     if (in < 0) return std::unexpected(std::string("can't open /dev/null: ") + std::strerror(errno));
@@ -176,6 +180,8 @@ std::expected<Process, std::string> Process::start(const Command& command) {
             (void)!write(report[1], &e, sizeof e);
             _exit(127);
         }
+        if (empty_out) (void)!ftruncate(1, 0);
+        if (empty_err) (void)!ftruncate(2, 0);
         execve(exe.c_str(), argv.data(), envp.data());
         const int e = errno;
         (void)!write(report[1], &e, sizeof e);
