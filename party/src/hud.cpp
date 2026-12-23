@@ -23,7 +23,9 @@
 // viewports reach across nine tenths of the frame, each viewport at least two
 // fifths of the frame both ways (a render of a model into a corner of the EFB
 // for a texture doesn't count, and isn't widened). Any other frame (menus,
-// loading screens, movies) is shown at the console's shape, untouched.
+// loading screens, movies) is shown at the console's shape, untouched. In a wide frame, a
+// smaller perspective view that stays on the screen (no texture copy reads it back) is squeezed
+// with the HUD about its anchor, viewport and all, which also gives it its shape back.
 //
 // What's left alone: draws that fill their view's width (fades, wipes, the
 // screen effects' quads, backgrounds: nine tenths or more), and draws a later
@@ -46,6 +48,7 @@
 #include <cstddef>
 #include <cstring>
 #include <numeric>
+#include <utility>
 #include <vector>
 
 namespace party::hud {
@@ -250,8 +253,52 @@ void widen(gx::Frame& f, float w) {
     thread_local std::vector<uint32_t> made_for;
     made_for.assign(f.states.size(), UINT32_MAX);
     const float k = 1.0f / w;
-    for (gx::Draw& d : f.draws) {
-        if (!scene_view(d, width, height) || flat(f, d.state) || screen_effect(f, d)) continue;
+    // A smaller perspective view (a player's corner of a split screen under a third of the frame, a
+    // picture in a picture) is on the screen too, and was left at the console's shape, stretched
+    // across with the frame: it is widened unless a texture copy after it reads its part of the EFB
+    // back (a model rendered into a corner for a texture, a shadow).
+    thread_local std::vector<std::pair<uint32_t, Box>> read_back;  // texture copies: draws before them, what they read
+    read_back.clear();
+    {
+        uint32_t draws = 0;
+        for (const gx::Packet& pk : f.packets) {
+            if (pk.kind == gx::Packet::kDraw) draws = std::max(draws, pk.index + 1);
+            else if (pk.kind == gx::Packet::kCopy && !f.copies[pk.index].to_xfb) {
+                const gx::Copy& c = f.copies[pk.index];
+                read_back.push_back({draws, {float(c.src[0]), float(c.src[1]), float(c.src[0] + c.src[2]), float(c.src[1] + c.src[3])}});
+            }
+        }
+    }
+    const auto on_screen = [&](uint32_t index, const gx::Draw& d) {
+        const Box v = cut(viewport_of(d), d);
+        if (!(v.x1 > v.x0) || !(v.y1 > v.y0)) return false;
+        for (const auto& [before, b] : read_back)
+            if (index < before && b.x0 < v.x1 && b.x1 > v.x0 && b.y0 < v.y1 && b.y1 > v.y0) return false;
+        return true;
+    };
+    const Place p = g_place.load(std::memory_order_relaxed);
+    for (uint32_t di = 0; di < f.draws.size(); ++di) {
+        gx::Draw& d = f.draws[di];
+        if (flat(f, d.state) || screen_effect(f, d)) continue;
+        if (!scene_view(d, width, height)) {
+            if (!on_screen(di, d)) continue;
+            // Placed as the HUD around it is (anchor_of): its viewport, and a scissor that bounds it,
+            // squeezed by k about the anchor, which gives it its shape back as well. Stretched HUD: its
+            // camera widened in place instead.
+            const Box v = viewport_of(d);
+            float at = 0;
+            if (anchor_of(p, 0.0f, width, v.x0, v.x1, false, at)) {
+                const auto squeezed = [&](float x) { return at + (x - at) * k; };
+                const Box sc = {float(d.scissor[0]), float(d.scissor[1]), float(d.scissor[0] + d.scissor[2]), float(d.scissor[1] + d.scissor[3])};
+                if (sc.x0 >= v.x0 - 1 && sc.x1 <= v.x1 + 1) {  // (one that bounds this view, not the frame)
+                    const int sl = int(std::lround(squeezed(sc.x0))), sr = int(std::lround(squeezed(sc.x1)));
+                    d.scissor[0] = sl, d.scissor[2] = std::max(1, sr - sl);
+                }
+                d.viewport[0] = squeezed(d.viewport[0]);
+                d.viewport[2] *= k;
+                continue;
+            }
+        }
         if (d.state < made_for.size() && made_for[d.state] != UINT32_MAX) {
             d.state = made_for[d.state];
             continue;
