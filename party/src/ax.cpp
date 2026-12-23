@@ -852,6 +852,12 @@ void start(uint32_t crc) {
     } else {
         rt::log("dsp: no dsp_coef.bin in the user folder: polyphase voices are resampled linearly");
     }
+    // A new boot starts from rest, as the microcode does: the last session's volumes (which the first
+    // mixes ramped from), its compressor and what was left on the buses carried over a reset.
+    g_bus = {};
+    g_last_main_volume = 0x8000;
+    for (u16& v : g_last_aux_volume) v = 0x8000;
+    g_compressor = 0;
     g_state = State::ListSize;
     dsp::push_mail(0xDCD10000, true);  // DSP_INIT
 }

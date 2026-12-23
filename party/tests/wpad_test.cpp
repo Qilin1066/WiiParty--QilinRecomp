@@ -136,6 +136,20 @@ int main() {
     sample(c);
     call(c, "WPADProbe", kStatus);
     check(c.r[3] == 0 && !extensions.empty() && extensions.front() == 0, "a button pressed connects it again");
+    // Switched off while the press that asked for it is still held: it goes, and the held button
+    // doesn't bring it back; letting go and pressing again does.
+    extensions.clear();
+    party::g_remote_input[0].buttons = 0x0800;
+    call(c, "WPADDisconnect");
+    for (int i = 0; i < 10; ++i) sample(c, 10);
+    call(c, "WPADProbe", kStatus);
+    check(c.r[3] == 0xFFFFFFFFu, "a remote switched off with a button held stays away while it is held");
+    party::g_remote_input[0].buttons = 0;
+    for (int i = 0; i < 5; ++i) sample(c, 10);
+    party::g_remote_input[0].buttons = 0x0800;
+    for (int i = 0; i < 10; ++i) sample(c, 20);
+    call(c, "WPADProbe", kStatus);
+    check(c.r[3] == 0, "and a fresh press connects it again");
     party::g_remote_input[0].buttons = 0;
     return failures ? 1 : 0;
 }

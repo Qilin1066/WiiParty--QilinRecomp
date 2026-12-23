@@ -111,13 +111,13 @@ The Wii Remote's pointer and motion are mapped to what you have: the mouse and k
 | Home | Guide | H |
 | Cross pad | D-pad (and the left stick, without a Nunchuk; held sideways, the left stick tilts and turns the remote) | arrow keys |
 | Swing left, right, up, down | | J, L, I, K |
-| Thrust; Nunchuk thrust | R3; L3 | U; O |
-| Flick up, shake | | Y, G |
+| Thrust; Nunchuk thrust | R3; none | U; O |
+| Flick up, shake | none; RB | Y, G |
 | Twist left, right | LT, RT | Q, E (and the mouse wheel) |
 | Tilt forward, back | | F, V |
-| Hold sideways (switch) | | Tab |
-| Point at the middle (recentre) | | middle mouse button, R |
-| Nunchuk C, Z | LB, RB | C, Z |
+| Hold sideways (switch) | LB | Tab |
+| Point at the middle (recentre) | L3 | middle mouse button, R |
+| Nunchuk C, Z | | C, Z |
 | Nunchuk stick | left stick (with a Nunchuk plugged in) | W, A, S, D |
 
 Escape, F1, F3, F9 and F11 are kept for the program (below) and can't be bound.

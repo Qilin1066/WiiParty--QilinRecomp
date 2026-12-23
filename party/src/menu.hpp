@@ -31,6 +31,7 @@
 #include "qilin/host/display.hpp"
 #include "settings.hpp"
 #include "save_history.hpp"
+#include "mii_editor.hpp"
 
 namespace party {
 
@@ -48,7 +49,7 @@ public:
     bool is_open() const { return open_; }
     // The window closed with the menu open: its changes kept, as closing the menu keeps them.
     void save_if_open() {
-        if (open_) save();
+        if (open_) save(), (void)mii_save_pending();
     }
     // Open, or opening once the game parks (Android: the overlay hides at once).
     bool is_active() const { return open_ || opening_; }

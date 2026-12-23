@@ -246,23 +246,20 @@ bool has_scene(const gx::Frame& f) {
 void widen(gx::Frame& f, float w) {
     float width, height;
     frame_size(f, width, height);
-    struct Made {
-        uint32_t from, to;
-    };
-    thread_local std::vector<Made> made;
-    made.clear();
+    // Each source state's widened copy, by its index (a search of every copy made, for every draw).
+    thread_local std::vector<uint32_t> made_for;
+    made_for.assign(f.states.size(), UINT32_MAX);
     const float k = 1.0f / w;
     for (gx::Draw& d : f.draws) {
         if (!scene_view(d, width, height) || flat(f, d.state) || screen_effect(f, d)) continue;
-        const auto same = std::find_if(made.begin(), made.end(), [&](const Made& m) { return m.from == d.state; });
-        if (same != made.end()) {
-            d.state = same->to;
+        if (d.state < made_for.size() && made_for[d.state] != UINT32_MAX) {
+            d.state = made_for[d.state];
             continue;
         }
         gx::State widened = f.states[d.state];
         for (unsigned c = 0; c < 4; ++c) widened.projection[0][c] *= k;
         const uint32_t to = push_like(f, widened, d.state);
-        made.push_back({d.state, to});
+        if (d.state < made_for.size()) made_for[d.state] = to;
         d.state = to;
     }
     // The cameras' own projections, as pictures between frames know them (gx::View: XF's values,
@@ -361,11 +358,26 @@ void squeeze(gx::Frame& f, float w, Place p, float ix, float iy) {
         while (part[i] != i) i = part[i] = part[part[i]];
         return i;
     };
-    for (uint32_t i = 0; i < flats.size(); ++i)
-        for (uint32_t j = i + 1; j < flats.size(); ++j) {
+    // By view, then top: a pair can only share a line when the lower one starts above the upper
+    // one's foot, so each looks only that far down its view. (Every pair was compared: quadratic
+    // in a busy 2D layer's draws, on the recording thread, every frame.)
+    thread_local std::vector<uint32_t> order;
+    order.resize(flats.size());
+    std::iota(order.begin(), order.end(), 0u);
+    std::sort(order.begin(), order.end(), [&](uint32_t p, uint32_t q) {
+        const Flat& a = flats[p];
+        const Flat& b = flats[q];
+        if (a.left != b.left) return a.left < b.left;
+        if (a.right != b.right) return a.right < b.right;
+        return a.y0 < b.y0;
+    });
+    for (size_t oi = 0; oi < order.size(); ++oi)
+        for (size_t oj = oi + 1; oj < order.size(); ++oj) {
+            const uint32_t i = order[oi], j = order[oj];
             const Flat& a = flats[i];
             const Flat& b = flats[j];
-            if (a.left != b.left || a.right != b.right || a.follows || b.follows) continue;
+            if (a.left != b.left || a.right != b.right || !(b.y0 < a.y1)) break;
+            if (a.follows || b.follows) continue;
             const float shared = std::min(a.y1, b.y1) - std::max(a.y0, b.y0);
             if (shared < 0.5f * std::min(a.y1 - a.y0, b.y1 - b.y0) || !(shared > 0)) continue;
             if (std::max(a.x0, b.x0) - std::min(a.x1, b.x1) > kLineGap * (a.right - a.left)) continue;

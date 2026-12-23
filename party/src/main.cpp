@@ -934,6 +934,7 @@ int main(int argc, char** argv) {
     uint64_t arrived_ns = 0, next_present_ns = 0;
     uint32_t vi_xfb = 0, vi_h = 0;
     std::optional<uint32_t> held_last_xfb;
+    uint32_t held_retrace = 0, held_ticks = 1;  // the newest held frame's retrace, and the retraces since the one before
     bool was_between = false, was_unlimited = false;
     double shown_phase = 1.0;
     std::unique_ptr<party::gx::Frame> waiting_frame;  // taken while waiting to present, drawn next pass
@@ -1017,7 +1018,7 @@ int main(int argc, char** argv) {
         // Full screen as last left (F11, Alt+Enter), kept for the next start.
         if (display && display->take_fullscreen_changed() && display->fullscreen() != settings.fullscreen) {
             settings.fullscreen = display->fullscreen();
-            if (!party::save_settings(data, settings)) rt::log("the settings can't be saved");
+            if (settings.save_allowed && !party::save_settings(data, settings)) rt::log("the settings can't be saved");
         }
         if (menu) {
 #if defined(QILIN_ANDROID)
@@ -1105,6 +1106,7 @@ int main(int argc, char** argv) {
         if (between != was_between) {
             renderer->discard_held();
             arrived_ns = next_present_ns = 0;
+            held_retrace = 0, held_ticks = 1;
             rt::log(between ? "frame rate: pictures between the game's frames (%s)" : "frame rate: the game's own%s",
                     !between ? "" : unlimited ? "unlimited, no vsync" : "the display's refresh rate");
             was_between = between;
@@ -1128,6 +1130,8 @@ int main(int argc, char** argv) {
                     if (f->captured) rt::log("PARTY_DFF: no picture of the captured frame while pictures between frames are on (frame_rate)");
                     const auto last = std::find_if(f->copies.rbegin(), f->copies.rend(), [](const auto& c) { return c.to_xfb; });
                     held_last_xfb = last == f->copies.rend() ? std::nullopt : std::optional{last->dest};
+                    held_ticks = held_retrace && f->retrace > held_retrace ? f->retrace - held_retrace : 1;
+                    held_retrace = f->retrace;
                     renderer->render_held(std::move(f));
                     arrived_ns = clock_ns(), frame_came = true;
                     continue;
@@ -1189,7 +1193,9 @@ int main(int argc, char** argv) {
         // game's own rate, the path below, which shows each frame as VI shows it and nothing else.
         const party::gx::Frame* newest = between ? renderer->held() : nullptr;
         bool presented = false;
-        if (newest && vi_xfb) {
+        // (Only while what VI shows is a GPU copy: a frame buffer the CPU writes, an error screen in
+        // the ROM font, goes the path below, which converts it. This one kept the last 3D picture.)
+        if (newest && vi_xfb && (renderer->xfb(vi_xfb) || (held_last_xfb && *held_last_xfb == vi_xfb))) {
             const bool vsynced = display->sdl_window() && display->picture().vsync && !display->picture().variable_refresh;
             uint64_t now = clock_ns(), seen = now;
             if (unlimited) {
@@ -1213,7 +1219,7 @@ int main(int argc, char** argv) {
                 seen = next_present_ns;
                 next_present_ns += period;
             }
-            const double phase = party::interp::phase(arrived_ns, seen);
+            const double phase = party::interp::phase(arrived_ns, seen, held_ticks);
             const qilin::host::Image* x = phase < 1.0 ? renderer->render_between(float(phase)) : nullptr;
             float picture_aspect = console_shape * newest->widening;
             if (!x) {  // the newest frame itself (its phase has come, or it can't be blended): its own picture
@@ -1223,7 +1229,10 @@ int main(int argc, char** argv) {
             } else {
                 shown_phase = phase;
             }
-            if (!x) continue;  // (no picture of it yet)
+            if (!x) {  // (no picture of it yet: waited for, not spun on)
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                continue;
+            }
             renderer->set_shown(x);  // (kept for the menu: renderer.hpp)
             presented = display->present_image(x->image, x->view, x->width, x->height, picture_aspect, vi_h ? vi_h : x->height / renderer_scale, party::kXfbLayout);
             shown_image = x;

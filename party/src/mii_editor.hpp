@@ -16,5 +16,8 @@ namespace party {
 
 // Draws the page (in an open tab item).
 void mii_page();
+// The Miis page's unsaved changes saved (closing the menu, quitting, the window closing): they
+// were only in the page, and lost without a word. False if there were some and saving failed.
+bool mii_save_pending();
 
 }  // namespace party

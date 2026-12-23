@@ -529,8 +529,10 @@ bool parse_lines(const std::string& text, Settings& out, std::vector<std::string
             } else if (name == "fsr3_frame_generation") {
                 if (!boolean(s.fsr3_frame_generation)) return false;
             } else if (name == "draw_distance") {
-                if (!number(s.draw_distance, 1, 16)) return false;
-                if (s.draw_distance & (s.draw_distance - 1)) return fail("draw_distance is 1, 2, 4, 8 or 16");
+                unsigned distance = 0;  // (kept only once it has passed, as anisotropy: a rejected 3 was saved back)
+                if (!number(distance, 1, 16)) return false;
+                if (distance & (distance - 1)) return fail("draw_distance is 1, 2, 4, 8 or 16");
+                s.draw_distance = distance;
             } else if (name == "texture_lod_bias") {
                 // A decimal in quarters, -2 to +2: "-0.5", "1", "0.25" (as Billy Hatcher's).
                 std::istringstream input(v);

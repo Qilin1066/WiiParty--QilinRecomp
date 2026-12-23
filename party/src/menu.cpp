@@ -365,7 +365,7 @@ void Menu::toggle() {
 }
 
 void Menu::close() {
-    if (open_) save();
+    if (open_) save(), (void)mii_save_pending();
     if (open_) ImGui::SetWindowFocus(nullptr);
     open_ = opening_ = peek_ = false;
     preview_input_.clear();
@@ -473,7 +473,11 @@ void Menu::tick() {
         if (!peek_) draw_menu();
         ImGui::Render();
         drawn_ = true;
-        display_.set_picture(picture_of(s_));  // shown at once, under the menu
+        // Shown at once, under the menu. (Unlimited frame rate presents without vsync, which the main
+        // loop sets: kept, or every visit rebuilt the swapchain twice, a black frame each way.)
+        host::Picture shown_picture = picture_of(s_);
+        if (s_.frame_rate == FrameRate::unlimited && !display_.picture().vsync) shown_picture.vsync = false;
+        display_.set_picture(shown_picture);
         if (close_asked_ || quit_) {
             close_asked_ = false;
             if (quit_) save();
@@ -672,6 +676,7 @@ void Menu::draw_menu() {
         if (ImGui::Button("Keep playing")) ImGui::CloseCurrentPopup();
         ImGui::SameLine();
         if (ImGui::Button("Quit")) {
+            (void)mii_save_pending();  // (the Miis page's edits too, as closing the menu keeps them)
             quit_ = true;
             ImGui::CloseCurrentPopup();
         }

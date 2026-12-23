@@ -135,8 +135,17 @@ struct Editor {
 Editor g_editor;
 
 // A line of text kept to RFL's ten characters (UTF-16), written back if it was cut.
+// The field itself refuses a character past the ten: ImGui ignores a write to the buffer of the
+// field being edited, so a cut name kept showing (and editing) the long text while the Mii got its
+// first ten characters.
+int keep_to_name_length(ImGuiInputTextCallbackData* data) {
+    if (data->EventFlag != ImGuiInputTextFlags_CallbackCharFilter) return 0;
+    const std::u16string now = mii::from_utf8(data->UserData ? static_cast<const char*>(data->UserData) : "");
+    const unsigned adding = data->EventChar >= 0x10000 ? 2u : 1u;  // (a pair of UTF-16 units)
+    return now.size() + adding > mii::kNameLength ? 1 : 0;
+}
 bool text_field(const char* label, char (&buffer)[64], std::u16string& out) {
-    if (!ImGui::InputText(label, buffer, sizeof buffer)) return false;
+    if (!ImGui::InputText(label, buffer, sizeof buffer, ImGuiInputTextFlags_CallbackCharFilter, keep_to_name_length, buffer)) return false;
     out = mii::from_utf8(buffer);
     if (out.size() > mii::kNameLength) {
         out.resize(mii::kNameLength);
@@ -364,5 +373,7 @@ void mii_page() {
     ImGui::TextDisabled("Folder: %s", qilin::utf8_path(e.dir).c_str());
     if (!e.note.empty()) ImGui::TextWrapped("%s", e.note.c_str());
 }
+
+bool mii_save_pending() { return !g_editor.dirty || g_editor.save(); }
 
 }  // namespace party

@@ -60,7 +60,9 @@ bool unlimited();
 // `arrived_ns`: above 0, the frame before, up to 1, the newest frame itself,
 // reached one tick after it came. Where the display's rate is a whole multiple
 // n of the game's, phases are the n even steps k/n.
-double phase(uint64_t arrived_ns, uint64_t now_ns);
+// `ticks`: the retraces between the newest frame and the one before (a scene drawn at 30 a second
+// gives 2): the blend spans them all. At one, the phase reached 1 halfway and the motion froze.
+double phase(uint64_t arrived_ns, uint64_t now_ns, unsigned ticks = 1);
 
 // ---- blending (renderer.cpp)
 

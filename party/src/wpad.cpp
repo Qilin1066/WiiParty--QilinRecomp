@@ -170,11 +170,16 @@ void announce_extension(Cpu& c, uint32_t ch) {
 // A remote the game switched off (WPADDisconnect): away until its player presses a button, as a
 // console's remote is (pressing one connects it again).
 std::atomic<bool> g_switched_off[kRemotes];
+// The buttons held when it was switched off (under g_input_lock): only a new press connects it
+// again. The press that made the game switch it off is usually still down, and it came straight
+// back (or never went).
+uint32_t g_switched_off_held[kRemotes];
 
 bool present(uint32_t ch) {
     std::lock_guard lock(g_input_lock);
     if (g_switched_off[ch].load(std::memory_order_relaxed)) {
-        if (!g_remote_input[ch].present || !g_remote_input[ch].buttons) return false;
+        g_switched_off_held[ch] &= g_remote_input[ch].buttons;  // let go: pressing it again counts
+        if (!g_remote_input[ch].present || !(g_remote_input[ch].buttons & ~g_switched_off_held[ch])) return false;
         g_switched_off[ch].store(false, std::memory_order_relaxed);
     }
     return ch == 0 || g_remote_input[ch].present;
@@ -454,6 +459,10 @@ void WPADDisconnect(Cpu& c) {
         return;
     }
     g_rumble[ch].store(false, std::memory_order_relaxed);
+    {
+        std::lock_guard lock(g_input_lock);
+        g_switched_off_held[ch] = g_remote_input[ch].buttons;
+    }
     g_switched_off[ch].store(true, std::memory_order_relaxed);
     disconnect(ch);
     c.r[3] = kErrNone;
