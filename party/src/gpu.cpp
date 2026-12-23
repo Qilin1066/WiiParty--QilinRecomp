@@ -326,8 +326,13 @@ void call_display_list(Cpu& c, uint32_t address, uint32_t size) {
     const uint32_t physical = address & 0x1FFFFFE0u;
     size &= ~31u;
     // (MEM1, MEM2 or the loaded modules' space, whose module data lists can be drawn from.)
-    if (!physical_in_memory(physical, size))
-        rt::fatal(reported(c), "GX display list at %08X (%u bytes) is outside MEM1 and MEM2", address, size);
+    if (!physical_in_memory(physical, size)) {
+        // (A stale list pointer: skipped and said once, where it stopped the game.)
+        static bool said = false;
+        if (!said) said = true, rt::log("gpu: a display list at %08X (%u bytes) is outside memory: skipped", address, size);
+        (void)c;
+        return;
+    }
     ++g_stats.display_lists;
     size_t used = 0;
     g_dl_address = physical, g_dl_size = size;
@@ -796,8 +801,14 @@ void decode(Cpu& c, const uint8_t* data, size_t size, size_t& used, bool in_disp
             const uint32_t v = be32(p + 1), index = v >> 16, words = ((v >> 12) & 15) + 1, addr = v & 0xFFF;
             const unsigned array = 12 + (op - 0x20) / 8;
             const uint32_t src = (g_cpmem[0xA0 + array] + index * g_cpmem[0xB0 + array]) & 0x1FFFFFFFu;
-            if (!physical_in_memory(src, 4 * words))  // (the sum in 64 bits: it wrapped past 4 GB)
-                rt::fatal(reported(c), "GX indexed load from %08X is outside MEM1 and MEM2", src);
+            if (!physical_in_memory(src, 4 * words)) {  // (the sum in 64 bits: it wrapped past 4 GB)
+                // A stale array base (a scene changing over): the GPU reads whatever is there and goes
+                // on; here the load is skipped, said once. It stopped the game.
+                static bool said = false;
+                if (!said) said = true, rt::log("gpu: an indexed load from %08X, outside memory: skipped", src);
+                used += 5;
+                continue;
+            }
             if (g_dff_recording) gx::dff_use_memory(src, 4 * words);
             const uint8_t* m = rt::guest_ptr(0x80000000u | src);
             bool changed = false;
@@ -1138,6 +1149,10 @@ void write_reg(Cpu& c, uint32_t a, uint32_t v, unsigned size) {
             if (v & 4) g_token_pending = g_token_raised = false;
             if (v & 8) g_finish_pending = g_finish_raised = false;
             g_pe[i] = static_cast<uint16_t>(v & 3);
+            // The interrupt line is status and enable: one already pending is raised when its enable is
+            // turned on (it waited for the next event, a frame late or never).
+            if ((v & 2) && g_finish_pending && !g_finish_raised) g_finish_raised = true, raise_interrupt(19);
+            if ((v & 1) && g_token_pending && !g_token_raised) g_token_raised = true, raise_interrupt(18);
             return;
         }
         g_pe[i] = static_cast<uint16_t>(v);

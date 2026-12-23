@@ -1640,9 +1640,14 @@ static int32_t texture_lookup(const uint32_t* bp, unsigned map, Frame& frame, ui
                               uint32_t mode1, uint32_t image0, uint32_t image3, uint32_t tlut, uint32_t image1, uint32_t image2);
 
 void load_tlut(uint32_t source, uint32_t tmem_address, uint32_t bytes) {
-    if (kTlutBase + tmem_address + bytes > sizeof g_tmem) rt::fatal(nullptr, "a palette load runs past TMEM (%u bytes at %X)", bytes, tmem_address);
     if (outside_memory("a palette", source, bytes)) return;
-    std::memcpy(g_tmem + kTlutBase + tmem_address, guest(source, bytes), bytes);
+    // A load running past TMEM's end (BP 0x65 allows 0x7FE00 plus up to 64 KB) wraps to the start of
+    // the palettes' half, as TMEM's addresses do; it stopped the game.
+    tmem_address &= 0x7FFFF;
+    const uint8_t* from = guest(source, bytes);
+    const uint32_t first = std::min<uint32_t>(bytes, 0x80000 - tmem_address);
+    std::memcpy(g_tmem + kTlutBase + tmem_address, from, first);
+    if (bytes > first) std::memcpy(g_tmem + kTlutBase, from + first, std::min<uint32_t>(bytes - first, 0x80000));
     g_palette_hash_valid = 0;
     forget_memo();
     if (g_dff_use) [[unlikely]] dff_use_memory(source, bytes);

@@ -898,7 +898,8 @@ void choose_fused(Plan& pl) {
                 ops[i] = op(kCColRGBA8, index);
                 break;
             case Step::kUv:
-                if (st.n != 2 || st.slot > 2 || st.fmt == 1) return;
+                // (5-7 read as floats by the other decoders: no fused one, where they were read as bytes.)
+                if (st.n != 2 || st.slot > 2 || st.fmt == 1 || st.fmt > 4) return;
                 ops[i] = op(st.fmt == 4 ? kCUvF : st.fmt == 3 ? kCUvS16 : st.fmt == 2 ? kCUvU16 : kCUvU8, index, st.slot);
                 break;
             default: return;
