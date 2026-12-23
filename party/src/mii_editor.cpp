@@ -141,7 +141,8 @@ Editor g_editor;
 int keep_to_name_length(ImGuiInputTextCallbackData* data) {
     if (data->EventFlag != ImGuiInputTextFlags_CallbackCharFilter) return 0;
     const std::u16string now = mii::from_utf8(data->UserData ? static_cast<const char*>(data->UserData) : "");
-    const unsigned adding = data->EventChar >= 0x10000 ? 2u : 1u;  // (a pair of UTF-16 units)
+    const uint32_t ch = data->EventChar;  // (16 or 32 bits, as ImGui is built)
+    const unsigned adding = ch >= 0x10000u ? 2u : 1u;  // (a pair of UTF-16 units)
     return now.size() + adding > mii::kNameLength ? 1 : 0;
 }
 bool text_field(const char* label, char (&buffer)[64], std::u16string& out) {
