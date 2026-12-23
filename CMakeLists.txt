@@ -790,6 +790,10 @@ function(party_manifest target)
         target_sources(${target} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/party/res/game.rc)
     endif()
 endfunction()
+# The recompiler too: the launcher has it unpack a disc into a staging folder deep in the data
+# folder, and without the manifest a path past 260 characters (or one outside the code page)
+# failed half-way with "can't create ...".
+party_manifest(qilin)
 if(WIN32 AND (MSVC OR QILIN_WINDOWS_RESOURCES))  # the manifest at work: paths in any script, and long ones
     add_executable(party_utf8_paths_test party/tests/utf8_paths_test.cpp)
     target_link_libraries(party_utf8_paths_test PRIVATE qilin_rt qilin_warnings)
