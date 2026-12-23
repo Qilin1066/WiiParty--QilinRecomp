@@ -514,7 +514,9 @@ void push_mail(uint32_t mail, bool interrupt) {
     ++g_stats.mails_out;
     if (interrupt) {
         if (g_mail.empty()) raise_flag(kDspFlag);
-        else g_mail.front().second = true;
+        // The mail before this one raises it once read: with three or more queued, marking the
+        // front again and again left the later ones without theirs (the game never saw a YIELD).
+        else g_mail.back().second = true;
     }
     g_mail.emplace_back(mail, false);
 }

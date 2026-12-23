@@ -26,6 +26,7 @@
 // operations are facts taken from there (they decide what the game sounds
 // like); the code is this project's own.
 #include <algorithm>
+#include <atomic>
 #include <array>
 #include <bit>
 #include <cstddef>
@@ -37,6 +38,7 @@
 #endif
 
 #include "audio.hpp"
+#include "modules.hpp"
 #include "qilin/host/paths.hpp"
 
 namespace party::ax {
@@ -200,7 +202,17 @@ struct Accelerator {
         yn2 = v;
         stopped = false;
     }
-    uint8_t memory(uint32_t a) const { return *dsp::physical(cpu, a & 0x13FFFFFFu, 1); }
+    // A sample address outside memory (a stale block, a game's slip) reads as silence, said once: on
+    // the console one voice plays garbage; it stopped the game.
+    uint8_t memory(uint32_t a) const {
+        const uint32_t at = a & 0x13FFFFFFu;
+        if (!party::physical_in_memory(at, 1)) [[unlikely]] {
+            static std::atomic<bool> said{false};
+            if (!said.exchange(true)) rt::log("ax: a voice reads samples at %08X, outside memory: silent", at);
+            return 0;
+        }
+        return *dsp::physical(cpu, at, 1);
+    }
     u16 raw() const {
         switch (format & 3) {
             case 0: {
@@ -536,7 +548,15 @@ u16 pb_word(u16 guest) {
 
 void process_list(Cpu& c, uint32_t a) {
     PB pb;
+    // A block linked back into the list (a game's slip) walked it forever, the game frozen in the
+    // mail write: AX has 96 voices, so the walk ends well past that, said once.
+    unsigned voices = 0;
     while (a) {
+        if (++voices > 1024) {
+            static bool said = false;
+            if (!said) said = true, rt::log("ax: the voice list doesn't end (a block links back into it): cut at 1024");
+            break;
+        }
         // A voice that isn't playing (most of the 96, most of the time) mixes nothing, and its block
         // would go back as it came: only its link to the next is read. (Not with the older versions'
         // timed updates, which change a block whether or not it plays.) The words read are the first
