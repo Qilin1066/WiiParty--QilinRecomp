@@ -513,10 +513,25 @@ void process_voice(Cpu& c, PB& pb, const BusPtrs& out, unsigned count) {
         s16* d[8] = {&pb.remote_dpop.main0, &pb.remote_dpop.aux0, &pb.remote_dpop.main1, &pb.remote_dpop.aux1,
                      &pb.remote_dpop.main2, &pb.remote_dpop.aux2, &pb.remote_dpop.main3, &pb.remote_dpop.aux3};
         for (unsigned k = 0; k < 8; ++k) {
+            // Bit 0 mixes the bus, bit 1 ramps it: a ramp bit alone (a bus being faded out and switched
+            // off) mixed the voice into it anyway.
             const unsigned bits = (pb.remote_mixer_control >> (2 * k)) & 3;
-            if (bits) mix_add(out.remote[k], wm, n, *v[k], *d[k], (bits & 2) != 0);
+            if (bits & 1) mix_add(out.remote[k], wm, n, *v[k], *d[k], (bits & 2) != 0);
         }
     }
+}
+
+// A word offset into a version's block in guest memory, as the struct's word (kPbWords: none).
+u16 pb_word(u16 guest) {
+    size_t n = 0;
+    const auto r = runs(g_version->layout, n);
+    size_t at = 0;
+    for (size_t i = 0; i < n; ++i) {
+        const size_t words = r[i].end - r[i].begin;
+        if (guest < at + words) return u16(r[i].begin + (guest - at));
+        at += words;
+    }
+    return u16(kPbWords);
 }
 
 void process_list(Cpu& c, uint32_t a) {
@@ -548,7 +563,11 @@ void process_list(Cpu& c, uint32_t a) {
                 const unsigned n = counts[ms];
                 if (first < 32 && n <= 32 - first)
                     for (unsigned i = first; i < first + n; ++i) {
-                        const u16 off = upd[2 * i], value = upd[2 * i + 1];
+                        // The offset is in the block as the game lays it out: past the runs' first gap
+                        // (Updates_NoGap leaves out the biquad's words), the struct's word is further on.
+                        // It was applied at the guest's offset, so an update to the remote's fields landed
+                        // six words early.
+                        const u16 off = pb_word(upd[2 * i]), value = upd[2 * i + 1];
                         if (off < kPbWords) {
                             // Apply a native-endian word to the PB image without staging the whole block.
                             std::memcpy(reinterpret_cast<unsigned char*>(&pb) + size_t(off) * sizeof(value), &value, sizeof(value));
@@ -776,7 +795,9 @@ void run_list(Cpu& c) {
         switch ((old ? kOld : kNew)[cmd]) {
             case Setup: setup(c, addr()); break;
             case AddAdd1: add_to_lr(c, addr(), 1, 1, false); break;
-            case SubAdd1: add_to_lr(c, addr(), -1, 1, false); break;
+            // SUB_TO_LR takes the buffer from both channels (it subtracted from the left and added to
+            // the right, which put a game's cancelling mix out of phase between the speakers).
+            case SubAdd1: add_to_lr(c, addr(), -1, -1, false); break;
             case AddSub2: add_to_lr(c, addr(), 0, 0, true); break;
             case PbAddr: pb = addr(); break;
             case Process: process_list(c, old ? pb : addr()); break;
