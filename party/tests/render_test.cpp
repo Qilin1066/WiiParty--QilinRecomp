@@ -1136,6 +1136,36 @@ int pack_test() {
         check(kept <= gx::kCacheBytes, "cache: 200 large textures in 200 frames keep " + std::to_string(kept >> 20) + " MB");
         frame.clear();
     }
+    // TMEM preloads (BP 0x60-0x63) and textures read from TMEM (image1 bit 21): an I8 8x4 texture
+    // (one 32-byte line) and an RGBA8 4x4 one (one 64-byte tile split across the banks), drawn
+    // from TMEM while memory at their address registers holds something else.
+    {
+        constexpr uint32_t kSrc = 0x00600000, kRgba = 0x00600100, kElsewhere = 0x00600200;
+        for (uint32_t i = 0; i < 32; ++i) rt::guest_ptr(0x80000000u | kSrc)[i] = uint8_t(i * 8);
+        for (uint32_t i = 0; i < 64; ++i) rt::guest_ptr(0x80000000u | kRgba)[i] = uint8_t(i + 1);
+        std::memset(rt::guest_ptr(0x80000000u | kElsewhere), 0xEE, 64);
+        gx::preload_tmem(kSrc, 0x1000, 0, 1);  // one line, I8's type
+        bp[0x80] = 0, bp[0x84] = 0;
+        bp[0x88] = 7 | 3 << 10 | 1u << 20, bp[0x94] = kElsewhere >> 5, bp[0x8C] = (0x1000 >> 5) | 1u << 21, bp[0x90] = 0;
+        const int32_t id = gx::texture_for(bp, 0, frame, w, h);
+        const gx::Texture* tx = texture(id);
+        check(tx && tx->rgba[0] == 0 && tx->rgba[4] == 8 && tx->rgba[7 * 4] == 56 && tx->rgba[8 * 4] == 64,
+              "tmem: a preloaded I8 texture is read from TMEM, not from its address register's memory");
+        gx::preload_tmem(kRgba, 0x2000, 0x40000, 1u | 3u << 15);  // one RGBA8 tile: AR to the even bank, GB to the odd
+        bp[0x88] = 3 | 3 << 10 | 6u << 20, bp[0x8C] = (0x2000 >> 5) | 1u << 21, bp[0x90] = 0x40000 >> 5;
+        const gx::Texture* rgba = texture(gx::texture_for(bp, 0, frame, w, h));
+        // Texel 0: A = byte 0, R = byte 1 (the AR half), G = byte 32, B = byte 33 (the GB half).
+        check(rgba && rgba->rgba[0] == 2 && rgba->rgba[1] == 33 && rgba->rgba[2] == 34 && rgba->rgba[3] == 1,
+              "tmem: a preloaded RGBA8 texture joins its AR and GB halves from the two banks");
+        // A palette load after the preload is still read where it was put (the palettes' half of TMEM).
+        for (uint32_t i = 0; i < 32; ++i) rt::guest_ptr(0x80000000u | kSrc)[i] = uint8_t(i);  // RGB5A3 with its top bit clear: not opaque
+        gx::load_tlut(kSrc, 0, 32);
+        gx::preload_tmem(kElsewhere, 0, 0, 2);  // texture data at TMEM's start does not reach the palettes
+        bp[0x88] = 7 | 7 << 10 | 8u << 20, bp[0x8C] = 0, bp[0x94] = kC4 >> 5, bp[0x98] = 0 | 2u << 10;
+        const gx::Texture* c4 = texture(gx::texture_for(bp, 0, frame, w, h));
+        check(c4 && c4->rgba[3] != 0xFF, "tmem: a preload to TMEM's start leaves the palettes alone");
+        frame.clear();
+    }
     fs::remove_all(root, ec);
     std::puts(g_failures ? "FAILED" : "all passed");
     return g_failures ? 1 : 0;

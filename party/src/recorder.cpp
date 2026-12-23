@@ -1692,6 +1692,11 @@ void record_tlut_load(const Registers& r, uint32_t command) {
     g_join.valid = false;  // the same registers, another palette
 }
 
+void record_tmem_preload(const Registers& r, uint32_t command) {
+    preload_tmem((r.bp[0x60] & 0xFFFFFF) << 5, (r.bp[0x61] & 0x7FFF) << 5, (r.bp[0x62] & 0x7FFF) << 5, command);
+    g_join.valid = false;  // the same registers, other texels
+}
+
 
 
 static void record_copy_timed(const Registers& r, uint32_t command) {

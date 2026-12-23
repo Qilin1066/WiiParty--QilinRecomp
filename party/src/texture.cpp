@@ -59,7 +59,13 @@ namespace rt = qilin::rt;
 
 namespace {
 
-uint8_t g_tmem[1024 * 1024];  // TMEM: palettes live here (offsets in 512-byte units)
+// TMEM: 1 MB, its lower half texture data the game preloads (BP 0x60-0x63) and its upper half the
+// palettes (offsets in 512-byte units from 0x80000, as GX gives them). A palette's offset, plus the
+// 32 KB a C14X2 palette reads, reaches 0x80000 + 0x7FE00 + 0x8000: the tail is room for that, never
+// written by a preload. (Palettes were kept from 0: a texture preloaded to the lower half would have
+// written over them.)
+constexpr uint32_t kTmemBytes = 1024 * 1024, kTlutBase = 0x80000;
+uint8_t g_tmem[kTlutBase + 0x80000 + 0x8000];
 
 constexpr uint8_t c3(unsigned v) { return static_cast<uint8_t>((v << 5) | (v << 2) | (v >> 1)); }
 constexpr uint8_t c4(unsigned v) { return static_cast<uint8_t>(v * 17); }
@@ -875,7 +881,7 @@ std::map<uint32_t, CopyEntry> g_copies;
 // texture_for reads may have changed: a cache invalidation (BP 0x66), a
 // palette load, an EFB copy, a new frame. Any of those clears it.
 struct Memo {
-    uint32_t regs[5];  // mode0, mode1, image0, image3, tlut
+    uint32_t regs[7];  // mode0, mode1, image0, image3, tlut, image1, image2
     int32_t id;
     uint32_t w, h;
     bool valid;
@@ -1631,13 +1637,36 @@ void packs_take_loaded(PackWorker* w, Frame& frame) {
 }  // namespace
 
 static int32_t texture_lookup(const uint32_t* bp, unsigned map, Frame& frame, uint32_t& w, uint32_t& h, uint32_t mode0,
-                              uint32_t mode1, uint32_t image0, uint32_t image3, uint32_t tlut);
+                              uint32_t mode1, uint32_t image0, uint32_t image3, uint32_t tlut, uint32_t image1, uint32_t image2);
 
 void load_tlut(uint32_t source, uint32_t tmem_address, uint32_t bytes) {
-    if (tmem_address + bytes > sizeof g_tmem) rt::fatal(nullptr, "a palette load runs past TMEM (%u bytes at %X)", bytes, tmem_address);
+    if (kTlutBase + tmem_address + bytes > sizeof g_tmem) rt::fatal(nullptr, "a palette load runs past TMEM (%u bytes at %X)", bytes, tmem_address);
     if (outside_memory("a palette", source, bytes)) return;
-    std::memcpy(g_tmem + tmem_address, guest(source, bytes), bytes);
+    std::memcpy(g_tmem + kTlutBase + tmem_address, guest(source, bytes), bytes);
     g_palette_hash_valid = 0;
+    forget_memo();
+    if (g_dff_use) [[unlikely]] dff_use_memory(source, bytes);
+}
+
+void preload_tmem(uint32_t source, uint32_t even, uint32_t odd, uint32_t tile_info) {
+    const uint32_t lines = tile_info & 0x7FFF, type = (tile_info >> 15) & 3;
+    if (!lines) return;
+    // RGBA8 (type 3) puts each 64-byte tile's AR half in the even bank and its GB half in the odd
+    // one; every other format is one run into the even bank. Lines past TMEM's end are not loaded.
+    const uint32_t bytes = type == 3 ? lines * 64 : lines * 32;
+    if (outside_memory("a TMEM preload", source, bytes)) return;
+    const uint8_t* src = guest(source, bytes);
+    if (type == 3) {
+        for (uint32_t k = 0; k < lines; ++k) {
+            const uint32_t e = even + k * 32, o = odd + k * 32;
+            if (e + 32 > kTmemBytes || o + 32 > kTmemBytes) break;
+            std::memcpy(g_tmem + e, src + 64 * k, 32);
+            std::memcpy(g_tmem + o, src + 64 * k + 32, 32);
+        }
+    } else if (even < kTmemBytes) {
+        std::memcpy(g_tmem + even, src, std::min(bytes, kTmemBytes - even));
+    }
+    g_palette_hash_valid = 0;  // (a preload may reach the palettes' half)
     forget_memo();
     if (g_dff_use) [[unlikely]] dff_use_memory(source, bytes);
 }
@@ -1647,25 +1676,31 @@ int32_t texture_for(const uint32_t* bp, unsigned map, Frame& frame, uint32_t& w,
     const uint32_t mode0 = bp[(set ? 0xA0 : 0x80) + i], mode1 = bp[(set ? 0xA4 : 0x84) + i];
     const uint32_t image0 = bp[(set ? 0xA8 : 0x88) + i], image3 = bp[(set ? 0xB4 : 0x94) + i];
     const uint32_t tlut = bp[(set ? 0xB8 : 0x98) + i];
-    const uint32_t regs[5] = {mode0, mode1, image0, image3, tlut};
+    const uint32_t image1 = bp[(set ? 0xAC : 0x8C) + i], image2 = bp[(set ? 0xB0 : 0x90) + i];
+    const uint32_t regs[7] = {mode0, mode1, image0, image3, tlut, image1, image2};
     Memo& memo = g_memo[map & 7];
     if (memo.valid && std::memcmp(memo.regs, regs, sizeof regs) == 0) {
         w = memo.w, h = memo.h;
         return memo.id;
     }
-    const int32_t id = texture_lookup(bp, map, frame, w, h, mode0, mode1, image0, image3, tlut);
+    const int32_t id = texture_lookup(bp, map, frame, w, h, mode0, mode1, image0, image3, tlut, image1, image2);
     std::memcpy(memo.regs, regs, sizeof regs);
     memo.id = id, memo.w = w, memo.h = h, memo.valid = true;
     return id;
 }
 
 static int32_t texture_lookup(const uint32_t*, unsigned, Frame& frame, uint32_t& w, uint32_t& h, uint32_t mode0, uint32_t mode1,
-                       uint32_t image0, uint32_t image3, uint32_t tlut) {
-    const uint32_t address = (image3 & 0xFFFFFF) << 5;
+                       uint32_t image0, uint32_t image3, uint32_t tlut, uint32_t image1, uint32_t image2) {
+    // A preloaded texture (image1 bit 21) is read from TMEM where the game preloaded it, not from
+    // memory: its address register may name anything. Known by its place in TMEM, tagged above every
+    // physical address.
+    const bool preloaded = (image1 >> 21) & 1;
+    const uint32_t tmem_even = (image1 & 0x7FFF) << 5, tmem_odd = (image2 & 0x7FFF) << 5;
+    const uint32_t address = preloaded ? 0x80000000u | tmem_even : (image3 & 0xFFFFFF) << 5;
     w = (image0 & 0x3FF) + 1;
     h = ((image0 >> 10) & 0x3FF) + 1;
     const unsigned format = (image0 >> 20) & 15;
-    if (auto c = g_copies.find(address); c != g_copies.end()) {  // an EFB copy, if memory still holds what it did
+    if (auto c = preloaded ? g_copies.end() : g_copies.find(address); c != g_copies.end()) {  // an EFB copy, if memory still holds what it did
         if (c->second.width == w && c->second.height == h && c->second.ram && c->second.ram == ram_hash(address, w, h, c->second.bits)) {
             c->second.used = g_frame;
             return c->second.id;
@@ -1693,9 +1728,37 @@ static int32_t texture_lookup(const uint32_t*, unsigned, Frame& frame, uint32_t&
         lh = std::max(1u, lh / 2);
         bytes += texture_bytes(format, lw, lh);
     }
-    if (outside_memory("a texture", address, bytes)) return -1;
-    const uint8_t* src = guest(address, bytes);
-    if (g_dff_use) [[unlikely]] dff_use_memory(address, bytes);
+    static thread_local std::vector<uint8_t> staged;  // a preloaded texture, laid out as in memory
+    const uint8_t* src = nullptr;
+    if (preloaded) {
+        // Its levels as GXPreLoadEntireTexture lays them: RGBA8's tiles split, AR halves in the even
+        // bank and GB halves in the odd one; any other format's levels alternate, 0 in the even bank,
+        // 1 in the odd, 2 in the even after 0, and so on. Past TMEM's end reads as zeros.
+        staged.assign(bytes, 0);
+        const auto tmem = [](uint32_t at, uint8_t* to, uint32_t n) {
+            if (at < kTmemBytes) std::memcpy(to, g_tmem + at, std::min(n, kTmemBytes - at));
+        };
+        uint32_t even = tmem_even, odd = tmem_odd, at = 0;
+        for (uint32_t l = 0, lw = w, lh = h; l < levels; ++l, lw = std::max(1u, lw / 2), lh = std::max(1u, lh / 2)) {
+            const uint32_t n = texture_bytes(format, lw, lh);
+            if (format == 6) {
+                for (uint32_t k = 0; k < n / 64; ++k, even += 32, odd += 32) {
+                    tmem(even, staged.data() + at + 64 * k, 32);
+                    tmem(odd, staged.data() + at + 64 * k + 32, 32);
+                }
+            } else {
+                uint32_t& bank = (l & 1) ? odd : even;
+                tmem(bank, staged.data() + at, n);
+                bank += n;
+            }
+            at += n;
+        }
+        src = staged.data();
+    } else {
+        if (outside_memory("a texture", address, bytes)) return -1;
+        src = guest(address, bytes);
+        if (g_dff_use) [[unlikely]] dff_use_memory(address, bytes);
+    }
     const uint8_t* palette = nullptr;
     uint32_t palette_bytes = 0;
     uint64_t palette_hash = 0;
@@ -1704,14 +1767,15 @@ static int32_t texture_lookup(const uint32_t*, unsigned, Frame& frame, uint32_t&
         const uint32_t offset = (tlut & 0x3FF) << 9;
         const uint32_t entries = format == 8 ? 16 : format == 9 ? 256 : 16384;
         palette_bytes = entries * 2;
-        if (offset + palette_bytes > sizeof g_tmem) rt::fatal(nullptr, "a palette runs past TMEM");
-        palette = g_tmem + offset;
+        if (kTlutBase + offset + palette_bytes > sizeof g_tmem) rt::fatal(nullptr, "a palette runs past TMEM");
+        palette = g_tmem + kTlutBase + offset;
         palette_hash = (format == 8 ? hash_bytes(palette, palette_bytes) : palette_hash_for(palette, offset, palette_bytes)) ^ tf;
     }
     RecorderStats& st = recorder_stats();
     st.texture_lookups.fetch_add(1, std::memory_order_relaxed);
     const uint64_t h0 = now_ns();
-    const uint64_t hash = hash_texture(address, src, bytes);
+    // (TMEM isn't watched: a preloaded texture's bytes are hashed each time, a small copy.)
+    const uint64_t hash = preloaded ? hash_bytes(src, bytes) : hash_texture(address, src, bytes);
     st.hash_ns.fetch_add(now_ns() - h0, std::memory_order_relaxed);
     const Key key{address, format, w, h, levels, palette_hash};
     // Keep the insertion point if this texture is missing.

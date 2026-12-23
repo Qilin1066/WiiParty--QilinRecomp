@@ -16,6 +16,10 @@ namespace party::gx {
 
 // BP 0x65: copy `bytes` of palette from guest memory into TMEM.
 void load_tlut(uint32_t source, uint32_t tmem_address, uint32_t bytes);
+// BP 0x63: preload `tile_info`'s count of 32-byte lines (bits 0-14; type in 15-16, 3 for RGBA8's split
+// tiles) from guest memory at `source` into TMEM at byte offsets `even` and `odd`. A texture map whose
+// image1 register has bit 21 set reads its texels from there (texture_for).
+void preload_tmem(uint32_t source, uint32_t even, uint32_t odd, uint32_t tile_info);
 
 // The texture texture map `map` names in the BP registers `bp`: its id,
 // decoded into `frame` if it's new or its memory changed. Width and height

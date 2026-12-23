@@ -308,8 +308,8 @@ void on_bp(Cpu& c, uint32_t reg, uint32_t value) {
         else ++g_stats.texture_copies;
         gx::record_copy(regs(), value);
         break;
-    case 0x63:                                                      // TMEM preload
-        if (value & 0x7FFF) rt::fatal(reported(c), "GX preloads TMEM (BP 63 = %06X): not handled", value);
+    case 0x63:                                                      // TMEM preload (it stopped the game)
+        if (g_bp[reg] & 0x7FFF) gx::record_tmem_preload(regs(), g_bp[reg]);
         break;
     case 0x65: gx::record_tlut_load(regs(), g_bp[reg]); break;      // palette load
     default: break;
