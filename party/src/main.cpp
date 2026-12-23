@@ -1043,7 +1043,7 @@ int main(int argc, char** argv) {
             if (menu->is_open()) {  // the game is parked: the last picture, with the menu over it
                 controls.release_all(display.get());
                 display->present_again();
-                if (!settings.vsync) SDL_Delay(8);  // without vsync the menu needn't spin
+                if (!display->picture().vsync) SDL_Delay(8);  // without vsync (Unlimited's too) the menu needn't spin
                 continue;
             }
         }

@@ -57,7 +57,8 @@ void test_unchecked() {
     CHECK(same(c.game->title, wp.title) && same(c.game->plan, wp.plan) && c.game->sdk == wp.sdk);
     const Program& p = c.game->main_program();
     CHECK(same(p.sha256, "dd") && same(p.sha1, "ee") && p.boot.stack_top == 1 && p.boot.os_init == 10 && p.boot.known());
-    CHECK(p.gx_load_pos_mtx_imm == 0 && p.kpad.base == 0 && p.matrix_sites.empty() && p.hooks.empty() && p.wenc_get_encode_data == 0);
+    CHECK(p.gx_load_pos_mtx_imm == 0 && p.kpad.base == 0 && p.matrix_sites.empty() && p.hooks.empty() && p.wenc_get_encode_data == 0 &&
+          p.camera_set_perspective == 0);
     // The supported build's ID and revision with another main.dol (a modified one): unchecked too, the USA's languages.
     c = choose_game(wp, lifted("ff", "", "SUPE01", 0, found));
     CHECK(c.game->standing == Standing::unchecked && same(c.game->region, "USA"));

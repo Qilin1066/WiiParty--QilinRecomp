@@ -123,6 +123,7 @@ GameChoice choose_game(const Game& supported, const LiftedBuildView& lifted) {
         p.matrix_sites = {};
         p.wenc_get_encode_data = 0;
         p.kpad = {};
+        p.camera_set_perspective = 0;  // (its draw distance code wrote another build's function's fields)
     }
     problem = merge_boot(p.boot, lifted.boot);
     if (!problem.empty())

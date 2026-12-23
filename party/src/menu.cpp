@@ -1108,7 +1108,8 @@ void Menu::display_page() {
             ImGui::TextDisabled("Raise internal resolution to %ux for FSR 3 (it's %ux): MSAA is used until then.", fsr3_least_scale(s_.fsr3), at);
         else
             ImGui::TextDisabled("The 3D scene smoothed over frames, the HUD drawn after it; in MSAA's place. Quality and below draw it smaller.");
-        if (s_.fsr3 != Fsr3::off) {
+        // (Only with pictures between frames, which it makes: where they can't be had, the box did nothing.)
+        if (s_.fsr3 != Fsr3::off && interp::supported()) {
             ImGui::Checkbox("FSR 3 frame generation", &s_.fsr3_frame_generation);
             ImGui::TextDisabled("With a frame rate above 60: FSR 3's frames made between the game's are the pictures between.");
         }
@@ -1163,6 +1164,7 @@ void Menu::game_page() {
                 // The settings are saved on the way if they can be; a run whose settings can't be
                 // saved (the .ini unreadable, a read-only folder) can still restore a save.
                 const bool settings_saved = save_settings(folder_, s_);
+                (void)mii_save_pending();  // (the Miis page's edits too, into the save history: the restart dropped them)
                 if (request_save_restore(folder_, backups[i].file, restore_note_)) {
                     if (!settings_saved) qilin::rt::log("settings: not saved before the save restore's restart");
                     restore_pending_ = true;
