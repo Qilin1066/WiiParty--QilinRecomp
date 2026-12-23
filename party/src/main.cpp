@@ -235,8 +235,15 @@ void match_retrace_to_display(qilin::host::Display& display) {
 }
 }  // namespace
 
-// Passes of the main loop, for the watchdog.
+// PARTY_STEP's pause (see below): the retrace waiting for its picture, 0 when written.
+static std::atomic<uint32_t> g_step_snap{0};
+
+// Passes of the main loop, for the watchdog, and the step of one it's at (a stall said with where it is:
+// one in wave 5's runs was a frame dump's write under a loaded disk, not a lock, and only the log's order told).
 static std::atomic<uint64_t> g_main_passes{0};
+static std::atomic<const char*> g_main_step{"starting"};
+// PARTY_STEP waiting for its next lines (below): the game stands still on purpose.
+static std::atomic<bool> g_step_waiting{false};
 
 // A thread that only watches: says in the log when the game draws no new
 // frame for 10 s while not paused (stuck, or a long load), and when the main
@@ -253,7 +260,7 @@ static void start_watchdog() {
         for (;;) {
             std::this_thread::sleep_for(std::chrono::seconds(1));
             const uint32_t f = party::frame_count();
-            if (f != frames || party::game_parked()) {
+            if (f != frames || party::game_parked() || g_step_waiting.load(std::memory_order_relaxed)) {
                 if (game_still >= 10) rt::log("watchdog: the game draws again, after %u s without a new frame", game_still);
                 frames = f, game_still = 0;
             } else if (++game_still == 10) {
@@ -270,7 +277,8 @@ static void start_watchdog() {
                 if (main_still >= 5) rt::log("watchdog: the main loop runs again, after %u s stopped", main_still);
                 passes = p, main_still = 0;
             } else if (++main_still == 5) {
-                rt::log("watchdog: the main loop (input, drawing, presenting) has been stopped for 5 s");
+                rt::log("watchdog: the main loop (input, drawing, presenting) has been stopped for 5 s, %s",
+                        g_main_step.load(std::memory_order_relaxed));
             }
         }
     }).detach();
@@ -883,8 +891,51 @@ int main(int argc, char** argv) {
     static const uint32_t replay_end = [] {
         return rt::env_integer<uint32_t>("PARTY_REPLAY_RETRACES").value_or(0);
     }();
+    // PARTY_STEP=<file> (with PARTY_REPLAY): the run in steps, driven from outside. At each pause the guest waits
+    // on its retrace, the picture shown is written to <file>.ppm and "paused <retrace> <seconds>" to <file>.state;
+    // then lines appended to <file> are read: input as Controls::add_step takes it, "run <retraces>" to go on,
+    // "quit" to end. (For reaching deep scenes in few runs: a fixed script can't see what's on the screen.)
+    static const std::string step_file = [] {
+        const char* f = party::replay() ? std::getenv("PARTY_STEP") : nullptr;
+        return std::string(f ? f : "");
+    }();
+    static uint64_t step_until = 0, step_read = 0;
     if (party::replay() || hashes)
         party::g_on_retrace = [&controls, &settings](uint32_t retrace) {
+            if (!step_file.empty() && retrace >= step_until) {
+                const double seconds = party::frame_count() / 60.0;
+                std::this_thread::sleep_for(std::chrono::milliseconds(250));  // (the last frame drawn and shown)
+                g_step_snap.store(retrace, std::memory_order_release);
+                for (int i = 0; i < 100 && g_step_snap.load(std::memory_order_acquire) != 0; ++i)
+                    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+                if (std::ofstream state(step_file + ".state", std::ios::trunc); state)
+                    state << "paused " << retrace << ' ' << seconds << '\n';
+                g_step_waiting.store(true, std::memory_order_relaxed);
+                for (bool go = false; !go;) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+                    std::ifstream in(step_file, std::ios::binary);
+                    if (!in) continue;
+                    in.seekg(static_cast<std::streamoff>(step_read));
+                    std::string line;
+                    while (!go && std::getline(in, line)) {
+                        if (in.eof()) break;  // (a line still being written: read again once it ends)
+                        step_read += line.size() + 1;
+                        if (!line.empty() && line.back() == '\r') line.pop_back();
+                        if (line.empty() || line[0] == '#') continue;
+                        unsigned n = 0;
+                        if (std::sscanf(line.c_str(), "run %u", &n) == 1) {
+                            step_until = retrace + std::max(1u, n), go = true;
+                            g_step_waiting.store(false, std::memory_order_relaxed);
+                        } else if (line == "quit") {
+                            rt::log("PARTY_STEP: quit at retrace %u", retrace);
+                            replay_ended.store(true, std::memory_order_release);
+                            for (;;) std::this_thread::sleep_for(std::chrono::seconds(1));
+                        } else if (!controls.add_step(line, seconds)) {
+                            rt::log("PARTY_STEP: not understood: %s", line.c_str());
+                        }
+                    }
+                }
+            }
             if (party::replay()) controls.update(settings, nullptr, party::frame_count() / 60.0);
             if (hashes) hashes->retrace(retrace);
             if (replay_end && retrace >= replay_end) {
@@ -982,6 +1033,7 @@ int main(int argc, char** argv) {
     uint64_t main_passes = 0;
     for (;;) {
         g_main_passes.store(++main_passes, std::memory_order_relaxed);  // this thread is the only writer
+        g_main_step.store("handling the window's events", std::memory_order_relaxed);
         if (audio) audio->set_volume(settings.volume, settings.mute_unfocused && display && display->sdl_window() && !display->focused());
         if (display && !display->poll()) {
             rt::log("window closed");
@@ -1079,6 +1131,7 @@ int main(int argc, char** argv) {
         party::g_speakers_spread = settings.speaker_spread;
         party::g_speakers_on = settings.speaker;  // (read by the guest's sound thread: a bool, set from here alone)
         // The players' Wii Remotes (without a display, --headless: the scripted presses and pointer alone).
+        g_main_step.store("reading the controllers", std::memory_order_relaxed);
         if (!party::replay()) controls.update(settings, display.get(), party::frame_count() / 60.0);  // (game time: see the top)
         if (!renderer) {  // headless: nothing shows the frames, so they're only waited for, not converted
             if (audio) report_timing(nullptr, nullptr, audio.get(), std::chrono::steady_clock::now());  // (PARTY_AUDIO: the sound queue's numbers)
@@ -1122,6 +1175,7 @@ int main(int argc, char** argv) {
             was_unlimited = false;
         }
         bool frame_came = false;
+        g_main_step.store("waiting for the game's frame or drawing it", std::memory_order_relaxed);
         // Draw what the guest recorded, then show what VI shows.
         for (int i = 0; i < 2; ++i)  // what's queued (two at most), then on to showing
             if (auto f = waiting_frame ? std::move(waiting_frame) : party::gx::next_frame(between ? 0 : i == 0 ? 4 : 0, vi_ahead)) {
@@ -1185,6 +1239,14 @@ int main(int argc, char** argv) {
             // Every second: frame timing for F3, also logged every five seconds.
             report_timing(display.get(), menu.get(), audio.get(), t);
         }
+        if (g_step_snap.load(std::memory_order_acquire)) {
+            // (PARTY_STEP paused, the last frame shown: its picture, for whoever drives the run.)
+            static const std::string where = std::string(std::getenv("PARTY_STEP")) + ".ppm";
+            if (display && (shown_image || shown_w))
+                if (!rt::write_ppm(where, display->read_back(), 1280, 720, 1280, 720)) rt::log("PARTY_STEP: cannot write %s", where.c_str());
+            g_step_snap.store(0, std::memory_order_release);
+        }
+        g_main_step.store("presenting", std::memory_order_relaxed);
         uint32_t xfb, w, h;
         const bool vi_new = party::take_xfb(&sequence, 0, xfb, w, h);
         if (vi_new) vi_xfb = xfb, vi_h = h;
@@ -1262,6 +1324,7 @@ int main(int argc, char** argv) {
             }
         }
         if (presented && !dump.empty() && ++shown % every == 0) {
+            g_main_step.store("reading back and writing a frame dump (PARTY_DUMP)", std::memory_order_relaxed);
             const auto write = [&](const char* name, const std::vector<uint8_t>& px, double phase) {
                 const auto path = dump / name;
                 if (!rt::write_ppm(path, px, 1280, 720, 1280, 720))

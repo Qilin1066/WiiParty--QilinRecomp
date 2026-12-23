@@ -461,6 +461,14 @@ void biquad(s16* s, unsigned count, Biquad& f) {
 void process_voice(Cpu& c, PB& pb, const BusPtrs& out, unsigned count) {
     if (pb.running != 1) return;
     ++dsp::stats().voices;
+    // The interaural time delay (one ear's copy late, for direction): not mixed here; said once, with
+    // its numbers, so a game that uses it shows in the log (a voice then sounds centred).
+    if (pb.itd.on == 1) {
+        static std::atomic<bool> said{false};
+        if (!said.exchange(true))
+            rt::log("ax: a voice asks for a time delay (ITD: buffer %04X%04X, %u/%u samples, aiming at %u/%u): mixed without it",
+                    pb.itd.addr_hi, pb.itd.addr_lo, pb.itd.offset_l, pb.itd.offset_r, pb.itd.target_l, pb.itd.target_r);
+    }
     // Four tables of 0x200 in the DSP's coefficient ROM: a voice block naming another (a game's bug,
     // a block not yet set up) would read past the copy here, on the host; it resamples linearly, as
     // without the ROM's tables.

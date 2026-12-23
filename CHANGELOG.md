@@ -13,6 +13,10 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 
 ## [Unreleased]
 
+- Picture: dithering in the six-bit colour mode comes after fog, as the console's pixel engine does it (fog washed the pattern out); a matrix index past the 64 rows wraps instead of reading past the shader's matrix memory; the second texture transform applies to regular texture coordinates only, not to emboss or colour ones.
+- Controllers: swing with LB and the D-pad, and press Home with LB + Start where the Guide button is taken by the system or Steam; two pad buttons held together can be bound as `pad:LB+Up`. Settings files with the old default Home and swing bindings take the new ones.
+- Controllers: Back + Start (the settings menu) no longer gives the game a − or + on the way, and LB no longer turns the remote sideways on the way to a swing.
+- Testing: `PARTY_STEP` runs the game in steps driven from a file (input, how far to run, a picture at each pause), for reaching deep scenes in a scripted run; the watchdog names the main loop's step when it stalls.
 - Hear each Wii Remote's speaker from its own side, left to right by player (`speaker_spread`, on by default; Settings: "Each remote from its side"), so the House Party games that ask which remote made a sound can be played by ear.
 - Sound: a voice reading samples outside memory plays silence instead of stopping the game, a voice list that loops back on itself no longer freezes the game, and every queued DSP mail raises its own interrupt.
 - Picture: GX interrupts already pending fire when the game turns them on, and stale display lists, matrix loads and palette loads are skipped or wrapped instead of stopping the game; a frame buffer past the end of memory shows black.
