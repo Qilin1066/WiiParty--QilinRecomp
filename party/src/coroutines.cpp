@@ -232,13 +232,17 @@ void setjmp(Cpu& c) {
     const uint32_t jb = c.r[3];
     rt::Fiber* here = &rt::Fiber::current();
     save(c, jb);
-    const uint32_t serial = kSerialMark | (++t_state.serial & 0x00FFFFFFu);
+    // Past 2^24 setjmps the serials wrap: one still held by a point (a process suspended there all
+    // along) is skipped. Taking it over dropped that point while its fiber still named it, so its
+    // next setjmp dropped the new owner's point and a longjmp to it called into a function's middle.
+    uint32_t serial;
+    do serial = kSerialMark | (++t_state.serial & 0x00FFFFFFu);
+    while (t_state.points.contains(serial));
     rt::poke32(jb + kSerial, serial);
     // An earlier setjmp of this fiber's, not suspended at: good only with a saved stack.
     if (const auto old = t_state.at.find(here); old != t_state.at.end()) {
         if (const auto p = t_state.points.find(old->second); p != t_state.points.end() && !p->second.saved) drop(p);
     }
-    if (const auto clash = t_state.points.find(serial); clash != t_state.points.end()) drop(clash);  // (wrapped)
     t_state.points[serial] = {here, c.lr, c.r[1], nullptr};
     ++t_state.holding[here];
     t_state.at[here] = serial;
