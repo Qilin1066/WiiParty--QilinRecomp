@@ -1,6 +1,9 @@
 #include "qilin/host/cache_file.hpp"
 
+#include <algorithm>
 #include <array>
+#include <mutex>
+#include <vector>
 #include <atomic>
 #include <cerrno>
 #include <cstdio>
@@ -51,6 +54,27 @@ bool replace(const std::filesystem::path& path, Write write_contents) {
 #else
     const int pid = static_cast<int>(getpid());
 #endif
+    // The first write in a folder clears what a crash or a kill mid-save left there before: another
+    // process's temporaries (a pipeline cache's size each), which nothing removed, ever.
+    {
+        static std::mutex swept_lock;
+        static std::vector<std::filesystem::path> swept;
+        const std::lock_guard held(swept_lock);
+        const std::filesystem::path folder = path.parent_path();
+        if (std::find(swept.begin(), swept.end(), folder) == swept.end()) {
+            swept.push_back(folder);
+            const std::filesystem::path any(".qilin.tmp.cache."), own(".qilin.tmp.cache." + std::to_string(pid) + ".");
+            std::error_code ec;
+            for (std::filesystem::directory_iterator it(folder.empty() ? std::filesystem::path(".") : folder, ec), end; !ec && it != end;
+                 it.increment(ec)) {
+                const auto name = it->path().filename().native();  // (native: a name the code page can't hold doesn't throw)
+                if (name.starts_with(any.native()) && !name.starts_with(own.native())) {
+                    std::error_code ignored;
+                    std::filesystem::remove(it->path(), ignored);
+                }
+            }
+        }
+    }
     std::filesystem::path temporary;
     std::FILE* file = nullptr;
     for (unsigned attempt = 0; attempt < 32 && !file; ++attempt) {
@@ -128,21 +152,39 @@ bool append(const std::filesystem::path& path, std::string_view bytes) {
     if (ec) return false;
     if (!exists) return write(path, bytes);
     if (!std::filesystem::is_regular_file(path, ec) || ec) return false;
-    return replace(path, [&](std::FILE* file) {
-        std::ifstream input(path, std::ios::binary);
-        if (!input) return false;
-        std::array<char, 65536> block;
-        for (;;) {
-            input.read(block.data(), static_cast<std::streamsize>(block.size()));
-            if (input.bad() || (input.fail() && !input.eof()) ||
-                !put(file, {block.data(), static_cast<size_t>(input.gcount())})) return false;
-            if (input.eof()) break;
-        }
-        // Close the original before replacing it on Windows.
-        input.clear();
-        input.close();
-        return !input.fail() && put(file, bytes);
-    });
+    // Appended in place, and cut back to its old length on any failure: it was copied whole into a
+    // new file for every batch, so each save read and wrote everything saved before it.
+#ifdef _WIN32
+    std::FILE* file = _wfopen(path.c_str(), L"r+b");
+#else
+    std::FILE* file = std::fopen(path.c_str(), "r+b");
+#endif
+    if (!file) return false;
+#ifdef _WIN32
+    const bool at_end = _fseeki64(file, 0, SEEK_END) == 0;
+    const long long old = at_end ? _ftelli64(file) : -1;
+#else
+    (void)fcntl(fileno(file), F_SETFD, FD_CLOEXEC);
+    const bool at_end = fseeko(file, 0, SEEK_END) == 0;
+    const long long old = at_end ? static_cast<long long>(ftello(file)) : -1;
+#endif
+    if (old < 0) {
+        std::fclose(file);
+        return false;
+    }
+    bool ok = put(file, bytes) && std::fflush(file) == 0;
+#ifdef _WIN32
+    if (ok) ok = _commit(_fileno(file)) == 0;
+    if (!ok) (void)_chsize_s(_fileno(file), old);
+#else
+    if (ok) ok = sync_descriptor(fileno(file));
+    if (!ok) {
+        std::clearerr(file);
+        (void)!ftruncate(fileno(file), static_cast<off_t>(old));
+    }
+#endif
+    if (std::fclose(file) != 0) ok = false;
+    return ok;
 }
 
 }  // namespace qilin::host::cache_file

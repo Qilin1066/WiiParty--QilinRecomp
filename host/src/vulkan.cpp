@@ -488,6 +488,11 @@ void transition(VkCommandBuffer cmd, VkImage image, VkImageLayout from, VkImageL
 
 std::vector<uint8_t> read_image(const Gpu& gpu, const Image& image, VkImageLayout source_layout) {
     if (!image.image || image.width == 0 || image.height == 0) return {};
+    // Four bytes a texel is what the buffer holds: another format would be copied past its end.
+    if (image.format != VK_FORMAT_R8G8B8A8_UNORM && image.format != VK_FORMAT_B8G8R8A8_UNORM &&
+        image.format != VK_FORMAT_R8G8B8A8_SRGB && image.format != VK_FORMAT_B8G8R8A8_SRGB && image.format != VK_FORMAT_A2B10G10R10_UNORM_PACK32 &&
+        image.format != VK_FORMAT_A2R10G10B10_UNORM_PACK32)
+        return {};
     Buffer out = Buffer::host_visible(gpu, VkDeviceSize{image.width} * image.height * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT);
     VkCommandPoolCreateInfo pci{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
     pci.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;

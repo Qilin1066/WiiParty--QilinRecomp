@@ -279,7 +279,11 @@ bool lock_user_folder(unsigned wait_ms) {
             return true;
         }
         const DWORD error = GetLastError();
-        if (error != ERROR_SHARING_VIOLATION && error != ERROR_LOCK_VIOLATION) {
+        // ACCESS_DENIED too while there's time: the previous holder's file, delete-pending for a
+        // moment after a restart (a scanner still has it open), refuses opens that way, and the
+        // folder went unlocked.
+        const bool pending = error == ERROR_ACCESS_DENIED && std::chrono::steady_clock::now() < until;
+        if (error != ERROR_SHARING_VIOLATION && error != ERROR_LOCK_VIOLATION && !pending) {
             std::fprintf(stderr, "%s: %s can't be opened (error %lu): another copy of the game on this folder won't be noticed\n", g_program_name,
                          utf8_path(path).c_str(), static_cast<unsigned long>(error));
             return true;

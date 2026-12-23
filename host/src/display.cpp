@@ -307,7 +307,8 @@ struct Display::Impl {
     Image target;     // headless: what's presented
     bool need_rebuild = false;
     bool fullscreen_changed = false;  // (take_fullscreen_changed)
-    bool vsync_built = true;  // the present mode the swapchain has
+    bool vsync_built = true;  // the vsync setting the swapchain was built for
+    bool fifo_built = true;   // its present mode is FIFO (vsync off falls back to it where nothing else is offered)
     // iPadOS: the app isn't in front (in the background, or the system's view
     // over it). Nothing is drawn or submitted then (in_background).
     bool background = false;
@@ -872,7 +873,7 @@ struct Display::Impl {
         // Keep the overlay format when available to avoid rebuilding its pipeline.
         if (overlay && swap_format != VK_FORMAT_UNDEFINED && chosen.format != swap_format) {
             const auto current = std::find_if(formats.begin(), formats.end(), [&](const auto& format) {
-                return format.format == swap_format;
+                return format.format == swap_format && format.colorSpace == chosen.colorSpace;
             });
             if (current != formats.end()) chosen = *current;
         }
@@ -900,6 +901,11 @@ struct Display::Impl {
                                    : has(VK_PRESENT_MODE_IMMEDIATE_KHR) ? VK_PRESENT_MODE_IMMEDIATE_KHR
                                                                         : VK_PRESENT_MODE_FIFO_KHR;
         vsync_built = picture.vsync;
+        fifo_built = mode == VK_PRESENT_MODE_FIFO_KHR;
+        if (!picture.vsync && fifo_built) {
+            static bool said = false;
+            if (!said) said = true, say("display: vsync can't be turned off on this surface (it presents in step with the display only)");
+        }
         VkSwapchainCreateInfoKHR sci{VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};
         sci.surface = surface;
         sci.minImageCount = caps.minImageCount;
@@ -1383,9 +1389,11 @@ bool Display::poll() {
         // Reset here even if hide and show are delivered in the same poll.
         if (e.type == SDL_EVENT_WINDOW_HIDDEN || e.type == SDL_EVENT_WINDOW_SHOWN ||
             e.type == SDL_EVENT_WINDOW_MINIMIZED || e.type == SDL_EVENT_WINDOW_RESTORED ||
+            e.type == SDL_EVENT_WINDOW_OCCLUDED || e.type == SDL_EVENT_WINDOW_EXPOSED ||
             e.type == SDL_EVENT_WILL_ENTER_BACKGROUND || e.type == SDL_EVENT_DID_ENTER_FOREGROUND) {
             d.counting = false;
             d.hidden_next = {};
+            if (e.type == SDL_EVENT_WINDOW_EXPOSED) d.need_rebuild = true;  // (its images may have gone stale while covered)
         }
         if (e.type == SDL_EVENT_WINDOW_FOCUS_GAINED || e.type == SDL_EVENT_DID_ENTER_FOREGROUND)
             refresh_pads = true;
@@ -1948,7 +1956,9 @@ bool Display::Impl::show(VkImage src, VkImageView view, uint32_t sw, uint32_t sh
     uint32_t index = 0;
     bool acquire_suboptimal = false;
     if (d.window) {
-        if (d.background || (SDL_GetWindowFlags(d.window) & (SDL_WINDOW_HIDDEN | SDL_WINDOW_MINIMIZED))) {
+        // Occluded too (covered whole; Wayland never says minimised): a compositor stops releasing
+        // images then, and every frame waited out the acquire's timeout.
+        if (d.background || (SDL_GetWindowFlags(d.window) & (SDL_WINDOW_HIDDEN | SDL_WINDOW_MINIMIZED | SDL_WINDOW_OCCLUDED))) {
             if (!d.background) d.wait_hidden();
             return false;
         }
@@ -1962,7 +1972,7 @@ bool Display::Impl::show(VkImage src, VkImageView view, uint32_t sw, uint32_t sh
         }
         const auto waited_from = std::chrono::steady_clock::now();
         bool present_timed_out = false;
-        if (d.gpu.present_wait && d.vsync_built && d.picture.low_latency && d.waitable_id && !d.acquire_stuck) {
+        if (d.gpu.present_wait && d.fifo_built && d.picture.low_latency && d.waitable_id && !d.acquire_stuck) {
             // Bounded: a display that stops refreshing (asleep, covered) only costs 50 ms.
             const VkResult w = vkWaitForPresentKHR(d.gpu.device, d.swapchain, d.waitable_id, 50'000'000);
             if (w == VK_ERROR_OUT_OF_DATE_KHR) {
@@ -2076,10 +2086,8 @@ bool Display::Impl::show(VkImage src, VkImageView view, uint32_t sw, uint32_t sh
             }
         }
         else if (r == VK_ERROR_SURFACE_LOST_KHR) d.recreate_surface();
-        else {
-            check(r, "vkQueuePresentKHR");
-            d.suboptimal_rebuilds = 0;
-        }
+        else check(r, "vkQueuePresentKHR");  // (the rebuild count holds until the window changes: a surface
+                                             // suboptimal only now and then rebuilt, waiting idle, every time)
         if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) return false;
         d.waitable_id = id;
         d.surfaces_lost = 0;
@@ -2276,9 +2284,16 @@ void Display::move_to(const std::string& monitor) {
     if (!w) return;
     const SDL_DisplayID id = display_named(monitor);
     const bool full = fullscreen();
-    if (full) SDL_SetWindowFullscreen(w, false);
+    // Each step waited for (SDL_SyncWindow): leaving fullscreen is asynchronous on X11, Wayland
+    // and macOS, and once it completed SDL put the window back where it had been, so fullscreen
+    // came back on the old monitor.
+    if (full) {
+        SDL_SetWindowFullscreen(w, false);
+        SDL_SyncWindow(w);
+    }
     const int at = int(SDL_WINDOWPOS_CENTERED_DISPLAY(id));
     SDL_SetWindowPosition(w, at, at);
+    SDL_SyncWindow(w);
     // (Not the mode chosen before: that is the old display's, and would take the window back there.)
     if (full) fullscreen_on(true, id);
 }
