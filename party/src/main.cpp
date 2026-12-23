@@ -1242,8 +1242,13 @@ int main(int argc, char** argv) {
         if (g_step_snap.load(std::memory_order_acquire)) {
             // (PARTY_STEP paused, the last frame shown: its picture, for whoever drives the run.)
             static const std::string where = std::string(std::getenv("PARTY_STEP")) + ".ppm";
-            if (display && (shown_image || shown_w))
-                if (!rt::write_ppm(where, display->read_back(), 1280, 720, 1280, 720)) rt::log("PARTY_STEP: cannot write %s", where.c_str());
+            // (Written aside and renamed, so a reader still holding the last one never sees half.)
+            if (display && (shown_image || shown_w)) {
+                std::error_code e;
+                if (!rt::write_ppm(where + ".new", display->read_back(), 1280, 720, 1280, 720)
+                    || (std::filesystem::rename(where + ".new", where, e), e))
+                    rt::log("PARTY_STEP: cannot write %s", where.c_str());
+            }
             g_step_snap.store(0, std::memory_order_release);
         }
         g_main_step.store("presenting", std::memory_order_relaxed);
