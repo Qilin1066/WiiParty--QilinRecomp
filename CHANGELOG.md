@@ -13,6 +13,12 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 
 ## [Unreleased]
 
+- Load textures into TMEM ahead of use (GX preloads) instead of stopping the game, and read preloaded textures and palettes from it.
+- Fix AX SUB_TO_LR mixing the wrong sign into one channel and remote speakers mixing voices that only had a ramp bit set.
+- Draw small 3D views (picture-in-picture, minigame previews) at their shape and in place in a wide frame.
+- Recompiler: call code in another loaded module through the dispatcher instead of leaving the caller a stub.
+- Stop a reconnected controller replaying its last swing.
+- Keep unsaved Mii edits on Restore and restart, and keep a copy of the game's Mii database whenever it differs from the shared one.
 - Give each controller its own Wii Remote by default, with shake, sideways, recentre and twist on the pad; a held Shake keeps shaking and quick presses queue up.
 - Let a Wii Remote the game disconnects come back with a button press, and report real controllers' battery levels.
 - Fix several GX accuracy issues: logic-op blending, CP register aliases, the BP mask, blend subtract, Z24 depth, clear colours per EFB format and EFB peeks and pokes.
