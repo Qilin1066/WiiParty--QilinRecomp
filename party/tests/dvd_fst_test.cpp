@@ -20,6 +20,8 @@ const fs::path& game_folder() { return folder; }
 std::vector<std::function<void(rt::Cpu&)>> posted;  // the interrupts, run when the test says
 std::vector<std::pair<uint32_t, int32_t>> called;    // guest callbacks: (function, result)
 void post_interrupt(std::function<void(rt::Cpu&)> work) { posted.push_back(std::move(work)); }
+void add_timer_source(std::function<void()>, std::function<uint64_t()>, bool) {}
+uint32_t frame_count() { return 0; }
 void deliver_interrupts(rt::Cpu&) {}
 bool enabled = true, called_enabled = true;  // the interrupts, and as the last callback found them
 bool interrupts_enabled() { return enabled; }
@@ -31,7 +33,7 @@ int main(int argc, char** argv) {
     folder = fs::absolute(argv[1]).lexically_normal();
     if (folder.parent_path() != fs::current_path() || !folder.filename().string().starts_with("dvd-fst-")) return 2;
     fs::create_directories(folder / "sys");
-    struct Cleanup { ~Cleanup() { std::error_code ec; fs::remove_all(folder,ec); } } cleanup;
+    struct Cleanup { ~Cleanup() { party::g_open_files.close_all(); std::error_code ec; fs::remove_all(folder,ec); } } cleanup;
     using Bytes = std::vector<uint8_t>;
     const auto put = [](Bytes& data, size_t at, uint32_t value) {
         for (unsigned k = 0; k < 4; ++k) data[at+k] = uint8_t(value >> (24-8*k));
@@ -170,6 +172,64 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "FAIL a read past a file's end: not the next file's bytes\n");
         ++failures;
     }
+    // The drive's files kept open between reads: a.dat and b.dat read again and again (each read
+    // above reaching into b.dat too) are opened once each, not once a read.
+    {
+        party::g_open_files.close_all();
+        const uint64_t opens_before = party::g_open_files.opens();
+        bool same = true;
+        for (int k = 0; k < 6; ++k) {
+            cpu.r[3] = fi, cpu.r[4] = buffer, cpu.r[5] = 32, cpu.r[6] = 0, cpu.r[7] = 2;
+            party::DVDReadPrio(cpu);
+            same = same && cpu.r[3] == 32 && std::memcmp(qilin::rt::guest_ptr(buffer), want_bytes.data(), 32) == 0;
+            same = same && party::read_file(cpu, 0x12, buffer, 8, 0) == 8 && std::memcmp(qilin::rt::guest_ptr(buffer), "BBBBBBBB", 8) == 0;
+        }
+        const uint64_t opens = party::g_open_files.opens() - opens_before;
+        if (!same || opens != 2 || party::g_open_files.size() != 2) {
+            std::fprintf(stderr, "FAIL the drive's open files: %llu opens for 12 reads of two files (2 wanted), %zu kept, bytes %s\n",
+                         static_cast<unsigned long long>(opens), party::g_open_files.size(), same ? "right" : "wrong");
+            ++failures;
+        }
+        party::g_open_files.close_all();
+        if (party::g_open_files.size() != 0) {
+            std::fprintf(stderr, "FAIL the drive's open files not all closed\n");
+            ++failures;
+        }
+    }
+    // Asynchronous reads end in the console's drive order: the first (the drive is running it),
+    // then those waiting by priority (0 the highest), then in the order asked. Here 2 first, then
+    // the 1 asked third ahead of the 3 asked second, and of two of priority 1 the first asked first.
+    {
+        party::called.clear();
+        party::posted.clear();
+        const auto queue = [&](uint32_t block, uint32_t callback, uint32_t prio) {
+            qilin::rt::poke32(block + 0x30, 0x12);
+            cpu.r[3] = block, cpu.r[4] = buffer, cpu.r[5] = 8, cpu.r[6] = 0, cpu.r[7] = callback, cpu.r[8] = prio;
+            party::DVDReadAsyncPrio(cpu);
+        };
+        queue(0x400, 0xA1, 2), queue(0x440, 0xA2, 3), queue(0x480, 0xA3, 1), queue(0x4C0, 0xA4, 1);
+        for (size_t i = 0; i < party::posted.size(); ++i) party::posted[i](cpu);
+        party::posted.clear();
+        const std::vector<std::pair<uint32_t, int32_t>> order{{0xA1, 8}, {0xA3, 8}, {0xA4, 8}, {0xA2, 8}};
+        if (party::called != order) {
+            std::fprintf(stderr, "FAIL asynchronous reads not ended in the drive's order (by priority, the running one first):");
+            for (const auto& [fn, result] : party::called) std::fprintf(stderr, " %X(%d)", fn, result);
+            std::fprintf(stderr, "\n");
+            ++failures;
+        }
+        // One cancelled while waiting: the others still end, in order, each once.
+        party::called.clear();
+        queue(0x400, 0xB1, 2), queue(0x440, 0xB2, 3), queue(0x480, 0xB3, 1);
+        cpu.r[3] = 0x480; party::DVDCancel(cpu);
+        for (size_t i = 0; i < party::posted.size(); ++i) party::posted[i](cpu);
+        party::posted.clear();
+        if (party::called != std::vector<std::pair<uint32_t, int32_t>>{{0xB3, -3}, {0xB1, 8}, {0xB2, 8}}) {
+            std::fprintf(stderr, "FAIL a read cancelled while waiting: the others not ended in order, once each\n");
+            ++failures;
+        }
+        party::called.clear();
+    }
+    party::g_open_files.close_all();  // (the files the reads keep open, before they change)
     fs::rename(folder / "files", folder / "root");
     check(data, true, "assets under root");
     if (party::read_file(cpu, 0x12, buffer, 8, 0) != 8 ||
@@ -177,10 +237,12 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "FAIL reading disc data under root/\n");
         ++failures;
     }
+    party::g_open_files.close_all();  // (the files the reads keep open, before they change)
     fs::rename(folder / "root", folder / "files");
     check(data, true, "assets under files again");
     // The requested range is wholly in the padding after a.dat. Its bytes
     // come from b.dat even when the nominal file is not present.
+    party::g_open_files.close_all();  // (the files the reads keep open, before they change)
     fs::remove(folder / "files" / "a.dat");
     bool tail_ok = false;
     try {
@@ -218,6 +280,7 @@ int main(int argc, char** argv) {
     // A file shorter than the disc says (an extraction cut short) stops at once, not after the
     // 6.3 s of tries meant for a drive that stopped answering.
     {
+        party::g_open_files.close_all();  // (the files the reads keep open, before they change)
         { std::ofstream file(folder/"files"/"b.dat", std::ios::binary | std::ios::trunc); file.write("BBB", 3); }
         const auto start = std::chrono::steady_clock::now();
         bool failed = false;
@@ -226,10 +289,12 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "FAIL a disc file cut short was not refused at once\n");
             ++failures;
         }
+        party::g_open_files.close_all();  // (the files the reads keep open, before they change)
         { std::ofstream file(folder/"files"/"b.dat", std::ios::binary | std::ios::trunc); file.write("BBBBBBBB", 8); }
     }
     // A missing-file report can be temporarily unwritable. A later read
     // retries logging, and the first successful append marks it as reported.
+    party::g_open_files.close_all();  // (the files the reads keep open, before they change)
     fs::remove(folder/"files"/"b.dat");
     const fs::path log = folder/"missing-files.log";
     fs::create_directory(log);
