@@ -438,22 +438,22 @@ int main() {
         std::strcpy(reinterpret_cast<char*>(rt::guest_ptr(path)), "locked.dat");
         std::memcpy(rt::guest_ptr(buffer), "new-save", 8);
         rt::poke32(info, 0xFFFFFFFFu);
-        const unsigned before = callbacks;
+        const unsigned calls_before = callbacks;
         check(call("NANDPrivateSafeOpenAsync", path, info, 3, buffer, 32, 123, block) == 0 && call("NANDWrite", info, buffer, 8) == 8 &&
                   call("NANDSafeCloseAsync", info, 123, block) == 0,
               "a safe write over a read-only save is taken");
         for (auto& fn : pending) fn(cpu);
         pending.clear();
         std::ifstream in(save, std::ios::binary);
-        check(callbacks == before + 2 && last_callback_result == 0 && std::string(std::istreambuf_iterator<char>(in), {}) == "new-save",
+        check(callbacks == calls_before + 2 && last_callback_result == 0 && std::string(std::istreambuf_iterator<char>(in), {}) == "new-save",
               "and replaces it");
         in.close();
         const fs::path settings = home / "settings.ini";
         { std::ofstream(settings, std::ios::binary) << "old"; }
         fs::permissions(settings, fs::perms::owner_write | fs::perms::group_write | fs::perms::others_write, fs::perm_options::remove);
-        const bool written = rt::write_file_atomically(settings, "new");
-        std::ifstream now(settings, std::ios::binary);
-        check(written && std::string(std::istreambuf_iterator<char>(now), {}) == "new", "a read-only settings file is written over too");
+        const bool replaced = rt::write_file_atomically(settings, "new");
+        std::ifstream settings_now(settings, std::ios::binary);
+        check(replaced && std::string(std::istreambuf_iterator<char>(settings_now), {}) == "new", "a read-only settings file is written over too");
     }
     if (threaded()) check(slept > 0, "a close on the save thread puts the caller to sleep, not the game");
     check(party::finish_saves(), "nothing is left to write at the end");

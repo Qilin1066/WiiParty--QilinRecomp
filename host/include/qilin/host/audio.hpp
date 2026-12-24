@@ -364,7 +364,7 @@ private:
 };
 
 // The nth (from 1) playback device of one name, as it is listed and chosen: "Name", "Name (2)", ...
-std::string numbered_name(const std::string& name, unsigned nth);
+inline std::string numbered_name(const std::string& name, unsigned nth) { return nth < 2 ? name : name + " (" + std::to_string(nth) + ")"; }
 
 class AudioOut {
 public:

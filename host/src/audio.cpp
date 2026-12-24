@@ -73,8 +73,6 @@ struct AudioOut::Opening {
     std::thread thread;
 };
 
-std::string numbered_name(const std::string& name, unsigned nth) { return nth < 2 ? name : name + " (" + std::to_string(nth) + ")"; }
-
 void AudioOut::device_removed(uint32_t which) {
     if (which == 0 || which != stream_device_.load(std::memory_order_acquire)) return;
     if (!failed_.exchange(true, std::memory_order_acq_rel))
