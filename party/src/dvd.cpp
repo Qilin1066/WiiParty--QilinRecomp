@@ -493,33 +493,69 @@ void start_drive() {
     g_drive_running = !g_drive_order.empty();
     if (g_drive_running) post_interrupt(drive_interrupt);
 }
+// A synchronous read's place in the drive's queue, while its caller waits (wait_for_drive): no
+// DVDFileInfo is at 0. When the drive reaches it, it holds the next read until the caller has
+// its answer, as the console's thread is woken by that read's own interrupt, before the next.
+constexpr uint32_t kSyncRead = 0;
+bool g_drive_held = false;
 void queue_completion(uint32_t block, uint64_t id, uint32_t prio) {
-    if (!g_drive_running) {
-        g_drive_order.push_back({block, id});
-        return start_drive();
-    }
-    const auto at = std::find_if(g_drive_order.begin() + 1, g_drive_order.end(), [&](const std::pair<uint32_t, uint64_t>& o) {
+    // Behind the running read, if any, and every one waiting of the same or a better priority.
+    const auto from = g_drive_order.begin() + (g_drive_running ? 1 : 0);
+    const auto at = std::find_if(from, g_drive_order.end(), [&](const std::pair<uint32_t, uint64_t>& o) {
         return live(o) && g_pending_reads.at(o.first).prio > prio;
     });
     if (at != g_drive_order.end() && g_dvd_trace)
         rt::log("DVD: a read of priority %u goes ahead of %lld waiting%s", prio, static_cast<long long>(g_drive_order.end() - at),
                 g_by_priority ? "" : " (it would have)");
     g_drive_order.insert(g_by_priority ? at : g_drive_order.end(), {block, id});
+    if (!g_drive_running && !g_drive_held) start_drive();
 }
 // The running read's end: its block ended and its callback told, then the next read waiting is
 // started (a read its callback asks for waits its turn behind those already waiting, by priority).
 void drive_interrupt(Cpu& cc) {
     if (g_drive_order.empty()) return void(g_drive_running = false);
     const auto running = g_drive_order.front();
+    bool sync_done = false;
     if (const auto it = g_pending_reads.find(running.first); it != g_pending_reads.end() && it->second.id == running.second) {
         const uint32_t fi = running.first, completed = it->second.callback;
         const int32_t n = it->second.result;
         g_pending_reads.erase(it);
-        finish(cc, fi, n);
-        if (completed) guest_callback(cc, completed, static_cast<uint32_t>(n), fi);
+        if (fi == kSyncRead) {
+            sync_done = true;
+        } else {
+            finish(cc, fi, n);
+            if (completed) guest_callback(cc, completed, static_cast<uint32_t>(n), fi);
+        }
     }
     g_drive_order.pop_front();
+    if (sync_done) {
+        g_drive_held = true, g_drive_running = false;
+        return;
+    }
     start_drive();
+}
+// A synchronous read (DVDReadPrio) waits its turn, as the SDK's is an asynchronous read and a
+// sleep: the reads ahead of it in the drive (the running one, and those waiting of the same or a
+// better priority) end first, their callbacks told, and one a callback asks for of a better
+// priority goes ahead of it too. It returned at once, the reads queued before it still busy and
+// their callbacks yet to run, which on a console have run before it returns. From an interrupt's
+// work (a callback reading) it can't wait, and reads at once, as before.
+void wait_for_drive(Cpu& c, uint32_t prio) {
+    if (!g_drive_running || in_interrupt()) return;  // (the drive idle: nothing is ahead of it)
+    const uint64_t id = ++g_next_read_id;
+    g_pending_reads[kSyncRead] = {id, 0, 0, prio};
+    queue_completion(kSyncRead, id, prio);
+    // Each delivery runs every interrupt posted, those posted meanwhile with them, so one pass
+    // normally reaches it; a pass that runs nothing means the drive isn't moving (never expected),
+    // and the read goes ahead rather than wait for good.
+    while (live({kSyncRead, id}))
+        if (!deliver_interrupts_idle(c)) break;
+    if (const auto it = g_pending_reads.find(kSyncRead); it != g_pending_reads.end() && it->second.id == id) g_pending_reads.erase(it);
+    if (g_drive_held) {
+        g_drive_held = false;
+        start_drive();  // the next waiting one's interrupt, once the caller goes on
+    }
+    if (interrupts_enabled()) preempt(c);  // a thread a callback woke, of a better priority, runs first
 }
 
 // ---- the API
@@ -555,13 +591,14 @@ void DVDOpen(Cpu& c) {  // (path, fileInfo) -> TRUE, or FALSE if there's no such
 }
 
 void DVDReadPrio(Cpu& c) {  // (fileInfo, addr, length, offset, prio) -> bytes read
-    const uint32_t fi = c.r[3];
+    const uint32_t fi = c.r[3], addr = c.r[4], length = c.r[5], offset = c.r[6], prio = std::min(c.r[7], 3u);
+    wait_for_drive(c, prio);  // (the reads ahead of it in the drive end first)
     // A read of a block whose asynchronous read hasn't been told it ended: that one ends first (its
     // callback was dropped, and a game waiting on it waited for good).
     if (g_pending_reads.contains(fi)) deliver_interrupts(c);
     g_pending_reads.erase(fi);
-    g_read_prio = std::min(c.r[7], 3u), g_read_async = false;
-    const int32_t n = read_file(c, rt::peek32(fi + 0x30), c.r[4], c.r[5], c.r[6]);
+    g_read_prio = prio, g_read_async = false;
+    const int32_t n = read_file(c, rt::peek32(fi + 0x30), addr, length, offset);
     finish(c, fi, n);
     c.r[3] = static_cast<uint32_t>(n);
 }

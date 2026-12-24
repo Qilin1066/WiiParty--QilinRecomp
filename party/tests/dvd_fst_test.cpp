@@ -24,9 +24,34 @@ void add_timer_source(std::function<void()>, std::function<uint64_t()>, bool) {}
 uint32_t frame_count() { return 0; }
 void deliver_interrupts(rt::Cpu&) {}
 bool enabled = true, called_enabled = true;  // the interrupts, and as the last callback found them
+bool interrupting = false;
 bool interrupts_enabled() { return enabled; }
 void set_interrupts_enabled(bool on) { enabled = on; }
-void guest_callback(rt::Cpu&, uint32_t fn, uint32_t a0, uint32_t) { called.emplace_back(fn, static_cast<int32_t>(a0)); called_enabled = enabled; }
+bool in_interrupt() { return interrupting; }
+void preempt(rt::Cpu&) {}
+// As the OS's: every interrupt posted runs, those posted meanwhile too, interrupts off.
+bool deliver_interrupts_idle(rt::Cpu& c) {
+    bool ran = false;
+    while (!posted.empty()) {
+        auto work = std::move(posted.front());
+        posted.erase(posted.begin());
+        const bool was = enabled;
+        enabled = false, interrupting = true;
+        work(c);
+        enabled = was, interrupting = false;
+        ran = true;
+    }
+    return ran;
+}
+std::function<void(rt::Cpu&, uint32_t)> on_callback;  // a callback's own work (the test's guest code)
+void guest_callback(rt::Cpu& c, uint32_t fn, uint32_t a0, uint32_t) {
+    called.emplace_back(fn, static_cast<int32_t>(a0));
+    called_enabled = enabled;
+    if (!on_callback) return;
+    const rt::Cpu saved = c;  // (as the OS's: the interrupted code's registers kept)
+    on_callback(c, fn);
+    c = saved;
+}
 }
 int main(int argc, char** argv) {
     if (argc != 2) return 2;
@@ -228,6 +253,45 @@ int main(int argc, char** argv) {
             ++failures;
         }
         party::called.clear();
+        // A synchronous read waits its turn in the drive: the running read (priority 2) and the one
+        // waiting of a better priority (1) end, their callbacks told, before it returns; the one
+        // of priority 3 waits behind it, and ends at the drive's next interrupt, after it returns.
+        // The priority-1 read's callback asks for another of priority 0, which goes ahead of the
+        // synchronous read too, and one of priority 2, which waits behind it (FIFO in its priority);
+        // the priority-0 one's callback reads synchronously from its interrupt, which can't wait:
+        // it reads at once rather than wait for good.
+        const auto sync_read = [&](uint32_t block, uint32_t prio) {
+            qilin::rt::poke32(block + 0x30, 0x12);
+            cpu.r[3] = block, cpu.r[4] = buffer, cpu.r[5] = 8, cpu.r[6] = 0, cpu.r[7] = prio;
+            party::DVDReadPrio(cpu);
+            return cpu.r[3];
+        };
+        uint32_t inner = 0;
+        party::on_callback = [&](qilin::rt::Cpu&, uint32_t fn) {
+            if (fn == 0xC3) queue(0x500, 0xC5, 0), queue(0x540, 0xC6, 2);
+            if (fn == 0xC5) inner = sync_read(0x580, 2);
+        };
+        queue(0x400, 0xC1, 2), queue(0x440, 0xC2, 3), queue(0x480, 0xC3, 1);
+        const uint32_t got = sync_read(0x4C0, 2);
+        party::on_callback = nullptr;
+        const std::vector<std::pair<uint32_t, int32_t>> before{{0xC1, 8}, {0xC3, 8}, {0xC5, 8}};
+        const bool waited = party::called == before && got == 8 && inner == 8 && qilin::rt::peek32(0x4C0 + 0x0C) == 0 &&
+                            qilin::rt::peek32(0x440 + 0x0C) == 1 && party::posted.size() == 1;
+        for (size_t i = 0; i < party::posted.size(); ++i) party::posted[i](cpu);
+        party::posted.clear();
+        const std::vector<std::pair<uint32_t, int32_t>> after{{0xC1, 8}, {0xC3, 8}, {0xC5, 8}, {0xC6, 8}, {0xC2, 8}};
+        if (!waited || party::called != after || party::g_drive_running || !party::g_pending_reads.empty()) {
+            std::fprintf(stderr, "FAIL a synchronous read not ended in the drive's order (%s):", waited ? "after it" : "before it returned");
+            for (const auto& [fn, result] : party::called) std::fprintf(stderr, " %X(%d)", fn, result);
+            std::fprintf(stderr, "\n");
+            ++failures;
+        }
+        party::called.clear();
+        // With the drive idle it reads at once, nothing posted.
+        if (sync_read(0x4C0, 2) != 8 || !party::posted.empty() || !party::called.empty()) {
+            std::fprintf(stderr, "FAIL a synchronous read with the drive idle: not read at once\n");
+            ++failures;
+        }
     }
     party::g_open_files.close_all();  // (the files the reads keep open, before they change)
     fs::rename(folder / "files", folder / "root");
