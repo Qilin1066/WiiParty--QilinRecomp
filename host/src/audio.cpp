@@ -182,7 +182,7 @@ void AudioOut::adopt_shared_stream(SDL_AudioStream* stream) {
     device_period_ms_ = 0;
     if (SDL_GetAudioDeviceFormat(SDL_GetAudioStreamDevice(stream_), &device, &piece) && device.freq > 0 && piece > 0)
         device_period_ms_ = double(piece) * 1000.0 / double(device.freq);
-    const AudioLimits limits = audio_limits(held_ms(), device_period_ms_);
+    const AudioLimits limits = limits_for(device_period_ms_);
     target_ms_ = limits.target_ms, cap_ms_ = limits.cap_ms;
     smoothed_ms_ = target_ms_;
     ratio_ = 1;
@@ -580,11 +580,16 @@ void AudioOut::fade_out() {
     if (pause_faded_.load(std::memory_order_relaxed)) SDL_DelayNS(static_cast<uint64_t>(std::clamp(device_period_ms_, 1.0, 20.0) * 1e6));
 }
 
+AudioLimits AudioOut::limits_for(double period_ms) const {
+    const AudioLimits asked = audio_limits(double(latency_ms_), period_ms);
+    return cushion_ms_ ? audio_limits(asked.target_ms + double(cushion_ms_), period_ms) : asked;
+}
+
 // The queue's target and cap for a device period, without emptying it (device_mutex_ and the
 // stream's lock held, or no stream).
 void AudioOut::set_device_period(double period_ms) {
     device_period_ms_ = period_ms;
-    const AudioLimits limits = audio_limits(held_ms(), period_ms);
+    const AudioLimits limits = limits_for(period_ms);
     target_ms_ = limits.target_ms, cap_ms_ = limits.cap_ms;
     const size_t before = queue_.size();
     queue_.set_limits(frames_of(target_ms_, rate_), frames_of(cap_ms_, rate_));

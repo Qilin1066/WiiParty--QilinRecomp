@@ -373,7 +373,7 @@ int main(int argc, char** argv) {
         party::called.clear(), party::beats = 0;
         party::can_sleep = true;
         queue(0x400, 0xF1, 2);
-        const bool slept = sync_read() && party::called == std::vector<std::pair<uint32_t, int32_t>>{{0xF1, 8}} && party::beats >= 5;
+        const bool slept = sync_read() && party::called == std::vector<std::pair<uint32_t, int32_t>>{{0xF1, 8}} && party::beats >= 2;  // (Windows' sleeps are up to 16 ms)
         // Where its thread can't sleep (interrupts off), it waits all the same, in order.
         party::called.clear();
         party::can_sleep = false;

@@ -366,6 +366,8 @@ private:
 // The nth (from 1) playback device of one name, as it is listed and chosen: "Name", "Name (2)", ...
 inline std::string numbered_name(const std::string& name, unsigned nth) { return nth < 2 ? name : name + " (" + std::to_string(nth) + ")"; }
 
+struct AudioLimits;  // (below)
+
 class AudioOut {
 public:
     // The sound queued ahead of the device, the latency it adds (settings: sound_latency): 40 ms
@@ -439,7 +441,9 @@ private:
     void unavailable(const char* reason, const std::string& error);
     void mark_failed(const char* reason);
     void set_device_period(double period_ms);
-    double held_ms() const { return double(latency_ms_) + double(cushion_ms_); }  // asked for, and what crackling added
+    // What is asked for with this period, and what crackling added on top of it (added to the latency
+    // alone, it was lost where the period already asks for more).
+    AudioLimits limits_for(double period_ms) const;
     void hold_for_dry_moments(std::chrono::steady_clock::time_point now, double waited_ms);
     void fade_out();
     mutable std::mutex device_mutex_;  // pointer/lifecycle, then SDL stream lock

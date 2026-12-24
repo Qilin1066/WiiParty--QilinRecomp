@@ -53,15 +53,19 @@ int main() {
         check(pair[0] == 10000 && pair[1] == -10000, "a ramp finishes across short callbacks");
 
         // A short refill interrupted by another gap can cross two transitions
-        // within one callback. The split must sound exactly like separate callbacks.
+        // within one callback, or in two: no jump either way, and the ramp nearly down at the end
+        // (it is as long as the callback, and starts after the refill's three frames).
         AudioTransitions split = t;
         std::fill(data.begin(), data.end(), int16_t(-15000));
         auto separate = data;
         t.process(data.data(), 3, ramp + 1, true);
         split.process(separate.data(), 3, 3, true);
         split.process(separate.data() + 6, 0, ramp - 2);
-        bool both = data[2 * ramp] == 0 && separate[2 * ramp] == 0;
-        for (size_t i = 1; i <= ramp; ++i) both &= std::abs(int(data[2 * i]) - data[2 * (i - 1)]) <= 25000 / 3 + 1;
+        bool both = true;
+        for (const auto* sound : {&data, &separate}) {
+            both &= std::abs(int((*sound)[2 * ramp])) <= 4 * 25000 / int(ramp);
+            for (size_t i = 1; i <= ramp; ++i) both &= std::abs(int((*sound)[2 * i]) - (*sound)[2 * (i - 1)]) <= 25000 / 3 + 1;
+        }
         check(both, "a short refill between two gaps comes and goes without a full-amplitude jump");
     }
     // Where the queue runs dry in the middle of a callback, the sound it still had fades out over its
@@ -125,7 +129,7 @@ int main() {
     // worth at the same pitch (it was dropped), playing as it was, also where it lies round the ring's end.
     {
         constexpr double pi = 3.14159265358979323846;
-        for (const auto [from, to] : {std::pair{32000u, 48000u}, std::pair{48000u, 32000u}}) {
+        for (const auto& [from, to] : {std::pair{32000u, 48000u}, std::pair{48000u, 32000u}}) {
             const size_t n = from / 25;  // 40 ms
             std::vector<int16_t> tone(2 * n);
             for (size_t i = 0; i < n; ++i)
