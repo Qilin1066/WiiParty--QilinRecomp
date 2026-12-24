@@ -31,10 +31,10 @@ struct InputCheck {
     int code = -1;                   // identify's exit code (0, 3 or 2), -1 when it didn't answer
 };
 
-// Whether `path` has one of game.txt's extensions (any, if it names none).
 // What a file browser leaves in a folder it opened (Finder's .DS_Store and ._ files, Explorer's
 // desktop.ini and Thumbs.db): not the disc's, so not part of what an unpacked disc is.
 bool browser_clutter(const std::filesystem::path& file);
+// Whether `path` has one of game.txt's extensions (any, if it names none).
 bool input_name_ok(const Kit& kit, const std::filesystem::path& path);
 
 // game.txt's input_inside: the game folder that `chosen` is inside of, when it is one of the
@@ -69,7 +69,8 @@ Routed identify_input(const std::vector<Kit>& kits, const std::filesystem::path&
 // readable but not its own (exit 3) is refused at once with what it is.
 // Nothing when any game takes it, or when its header can't be read (a
 // compressed image, or a recompiler that reads only folders): then it is
-// unpacked and the folder identified as before.
+// unpacked and the folder identified as before. With identify_images, any file:
+// what identify can't read as a disc image (exit 2) is refused with its words too.
 std::optional<InputCheck> refused_image(const std::vector<Kit>& kits, const std::filesystem::path& image, int preferred = -1,
                                         const std::atomic<bool>* cancel = nullptr);
 

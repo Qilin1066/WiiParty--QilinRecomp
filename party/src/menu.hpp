@@ -89,7 +89,11 @@ public:
     void finish_pending_capture();
 
 private:
+    void screenshot();                       // F12
+    void open_data_folder();
+    bool key_bound(const char* name) const;  // a key the player has as a control (then not the program's)
     qilin::MenuShortcut menu_shortcut_;
+    std::string report_note_;  // what a button for reports came to (open_data_folder, "Copy details for a report")
     qilin::MenuPreviewInput preview_input_;
     bool handle(const void* sdl_event);
     void toggle();

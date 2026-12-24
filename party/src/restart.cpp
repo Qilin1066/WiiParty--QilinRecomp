@@ -75,6 +75,7 @@ void restart_program() {
                                          "to start it again."
                                        : "The game asked to start again. It closes now: tap Play to start it again.",
                              nullptr);
+    qilin::rt::flush_log();
     std::fflush(nullptr);
     std::_Exit(0);
 #elif defined(_WIN32)
@@ -128,6 +129,7 @@ void restart_program() {
     // The data folder's lock goes first: the new process starts before this one ends, and
     // waits for the lock (main.cpp).
     if (g_before_restart) g_before_restart();
+    qilin::rt::flush_log();
     std::fflush(nullptr);
     const bool started = with_handles
         ? CreateProcessW(self.empty() ? nullptr : self.c_str(), line.data(), nullptr, nullptr, TRUE, EXTENDED_STARTUPINFO_PRESENT, nullptr, nullptr,
@@ -141,6 +143,7 @@ void restart_program() {
     std::_Exit(0);
 #else
     if (g_args.empty()) qilin::rt::fatal(nullptr, "reset: the command line wasn't recorded");
+    qilin::rt::flush_log();
     std::vector<char*> argv;
     for (std::string& a : g_args) argv.push_back(a.data());
     argv.push_back(nullptr);

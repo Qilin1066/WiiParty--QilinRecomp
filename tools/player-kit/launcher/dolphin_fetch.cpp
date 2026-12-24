@@ -25,6 +25,7 @@
 #include "kit.hpp"
 #include "kit_text.hpp"
 #include "platform.hpp"
+#include "tidy.hpp"
 #include "process.hpp"
 
 #if defined(_WIN32)
@@ -61,7 +62,7 @@ constexpr Release kRelease{"https://dl.dolphin-emu.org/releases/2609/dolphin-260
 
 void remove_quietly(const fs::path& p) {
     std::error_code ec;
-    fs::remove_all(long_path(p), ec);
+    remove_tree(p, ec);
 }
 
 // A folder of this launcher's own beside the final one: two launchers
@@ -72,6 +73,7 @@ fs::path private_stage(const fs::path& folder) {
     return folder.parent_path() / (show(folder.filename()) + ".part-" + std::to_string(now) + "-" + std::to_string(salt));
 }
 
+#if defined(__APPLE__)
 // Stages of fetches that never finished (the launcher killed, the computer switched off: the
 // cleanup below never ran), each a copy of the archive and what was unpacked of it, piled up in
 // the shared tools folder for good. Removed once a day old: one that young may be another
@@ -85,17 +87,16 @@ void sweep_stale_stages(const fs::path& tools) {
         std::error_code age;
         const auto written = it->last_write_time(age);
         if (age || now - written < std::chrono::hours(24)) continue;
-#if defined(__APPLE__)
         // One whose disk image may still be mounted in it is left (removing it would reach into the volume).
         bool mount = false;
         std::error_code inner;
         for (fs::directory_iterator in(it->path(), inner), stop; !inner && in != stop; in.increment(inner))
             mount = mount || show(in->path().filename()).starts_with("mount-");
         if (mount) continue;
-#endif
         remove_quietly(it->path());
     }
 }
+#endif
 #endif
 
 #if defined(_WIN32)
@@ -242,7 +243,13 @@ std::expected<DolphinTool, std::string> fetch_dolphin_tool(const std::atomic<boo
     std::error_code ec;
     fs::create_directories(long_path(folder.parent_path()), ec);
     if (ec) return std::unexpected("can't make " + show(folder.parent_path()) + ": " + ec.message());
+#if defined(_WIN32)
+    // Stages an earlier launcher left (closed during the download): gone once nothing has written to
+    // them for six hours.
+    (void)sweep_stale(folder.parent_path(), show(folder.filename()) + ".part-", std::chrono::hours(6), false);
+#else
     sweep_stale_stages(folder.parent_path());
+#endif
     const fs::path stage = private_stage(folder);
     remove_quietly(stage);
     fs::create_directories(long_path(stage), ec);

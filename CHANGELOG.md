@@ -13,6 +13,25 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 
 ## [Unreleased]
 
+- Saves are written on a thread of their own, so the game doesn't stop while the disk takes one. `PARTY_SAVE_THREAD=0` writes them on the game's thread as before.
+- The disc is read on a thread of its own, so a slow disk no longer holds up the picture. `PARTY_DVD_THREAD=0` reads as before.
+- Closing the window, Ctrl+C or signing out lets the game's save in progress finish before the program ends.
+- A save file that can't be written (a read-only file, a full disk) is said on screen and in the log.
+- Sound comes back by itself when its device stops answering, stops and starts without a click, and never waits for the device on the game's thread.
+- A crash from a C++ error, or from running out of memory or threads, is written to the log with its reason and shown in a message.
+- A graphics card that runs short of memory, or a driver that fails to start, is answered with a smaller load, another card or a message that says why, where the game just ended. The menu says which card was chosen and why another wasn't.
+- AMD FSR 1 no longer darkens the picture's border, and very large pictures are averaged when shown smaller.
+- Back + Start opens the menu without either button reaching the game.
+- Controllers: a pad's extra buttons (paddles, touchpad, misc) can be bound, and on Linux a controller this account may not read is named in the menu and the log.
+- F12 (or "Save a screenshot" in the menu) saves the picture as a PNG in `screenshots`; the menu also opens the data folder and copies the details a report needs.
+- Settings: the window's size and place are kept, `wiiparty.ini` edited while the game runs is kept beside the new one as `wiiparty.ini.edited`, and the log lists the computer and the settings that differ from the defaults. New settings: pause while another window has the focus, and pause when the computer has slept (both off).
+- The recompiler bounds a jump table by the check that really guards it, and recognises more of the game's waiting loops.
+- Building the project: a refused download is tried again three times, its SHA-256 checked as before.
+- Android: several files are compiled at once, as many as the phone's memory allows; a build that was interrupted carries on where it stopped; a copy or build goes on with the screen off or another app open.
+- Android: "Export saves" and "Import saves" put the saves, Miis and settings in one zip and back.
+- Android: an `.rvz` or `.wia` disc image can be chosen directly, and too little free space is said before a copy or build starts.
+- The launcher is new (40): the big files can go to another folder or drive, split disc images are joined, the window speaks German, French, Spanish and Italian, and a stopped download goes on where it was. The first start after this update compiles the game once in full.
+- LICENSE says it plainly: nobody may use, copy, change or distribute this project without its owner's written permission.
 - Pictures between frames: a model stretched at an angle to its own axes keeps its size as it turns. Its matrix was blended number by number, which shrinks what turns between two of the game's frames (by 1% at 16 degrees, by half at 120); it is now split into a rotation and a stretch, as in Mario Kart: Double Dash, where players saw it on the karts' wheels. Not seen in this game here.
 - The mouse cursor hides after three seconds without the mouse over the game's window, and comes back when it moves, clicks or scrolls, or leaves the window.
 - The floating-point estimates (`fres`, `frsqrte`, `ps_res`, `ps_rsqrte`), `stfs` and `psq_st`'s conversions, `lfs` of a NaN, the 25-bit rounding and the single multiply-add's one rounding are now the author's own code, from AV-Flipper QilinRecomp, in place of code adapted from Dolphin (GPL-2.0-or-later); the `frsqrte` test values from Dolphin's unit tests are replaced by Andrew Church's, on which no copyright is claimed (`docs/prior-art.md`). Compared bit for bit with the old code, everything gives the same results but one case, where the old one was wrong: a single multiply-add with a double operand whose terms nearly cancel and leave a result exactly half way between two singles was sometimes rounded to the wrong neighbour. Releases before this one contain the old code.

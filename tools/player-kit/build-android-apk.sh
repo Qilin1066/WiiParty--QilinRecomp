@@ -86,9 +86,15 @@ kit() {
 apk() {
     abi=$1; g=$2; shift 2
     game_properties "$g"
-    (cd "$stage/project-$abi" && ./gradlew --no-daemon --max-workers 2 -PqilinDeviceBuilder=device-builder \
-        ${properties[@]+"${properties[@]}"} -PqilinVersion="$version" -PqilinVersionCode="$code" \
-        -PqilinNdk="$ANDROID_NDK" -PqilinAbi="$abi" "$@")
+    # (Again, a minute apart, only when a download was refused, Maven Central's 429 say: a compile error ends it at once.)
+    for attempt in 1 2 3; do
+        if (cd "$stage/project-$abi" && ./gradlew --no-daemon --max-workers 2 -PqilinDeviceBuilder=device-builder \
+            ${properties[@]+"${properties[@]}"} -PqilinVersion="$version" -PqilinVersionCode="$code" \
+            -PqilinNdk="$ANDROID_NDK" -PqilinAbi="$abi" "$@") 2>&1 | tee "$stage/gradle.log"; then return 0; fi
+        [ "$attempt" -lt 3 ] && grep -qiE "status code (429|5[0-9][0-9])|response code: (429|5[0-9][0-9])|timed out|Connection reset|Could not (GET|HEAD)" "$stage/gradle.log" || return 1
+        echo "a download was refused: trying again in a minute" >&2
+        sleep 60
+    done
 }
 
 kit arm64-v8a "$DEVICE_ZIG"

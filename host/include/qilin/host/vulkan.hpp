@@ -23,6 +23,11 @@ const char* result_name(VkResult r);       // "VK_ERROR_DEVICE_LOST", or "an unk
 // Where die's message goes instead of only stderr: the program's own fatal
 // path (its log), which doesn't return. Unset, die writes to stderr and exits.
 void set_fatal_handler(void (*handler)(const char* message));
+// Waits for a fence the program submitted, as vkWaitForFences with no time limit would, but a GPU that never finishes
+// is said: in the log after 5 s, and after 30 s the program stops with a message naming the wait (`what`) and what to
+// do (a hung driver, or a Vulkan layer of another program's that holds the queue), instead of a window that never
+// changes again. A device lost stops it at once, as check does.
+void wait_fence(VkDevice device, VkFence fence, const char* what);
 
 namespace detail {
 // A driver's list can grow between counting and filling it. Discard partial
@@ -79,8 +84,15 @@ struct Gpu {
     bool storage_without_format = false;
     // Anisotropic texture filtering: the most the device allows, or 1 without it.
     float max_anisotropy = 1.0f;
-    // Every device here that could draw (the settings menu offers them).
+    // Every device here that could draw (the settings menu offers them; two of one name: "X", "X (2)").
     std::vector<std::string> usable;
+    // Why the device asked for (prefer) isn't the one in use; empty: it is, or none was asked for.
+    std::string not_preferred;
+    // For the start-up log: the driver ("NVIDIA 566.36, Vulkan 1.3.289, loader 1.4.304") and every Vulkan layer the
+    // loader offers, "<name> (<what it says it is>)". Another program's implicit layer (an overlay, a recorder, a
+    // shader cache: Steam's, OBS's, RivaTuner's...) is loaded into the game without being asked for.
+    std::string driver;
+    std::vector<std::string> layers;
 
     // `instance_extensions`: what the window system needs (none when headless).
     // `surface`: if given, the queue must be able to present to it.
@@ -92,6 +104,13 @@ struct Gpu {
     // The device to use when it's there (by its name; empty: the best one).
     // Set before create.
     static void prefer(const std::string& name);
+    // Other programs' overlay and capture layers (Steam's overlay and Fossilize, OBS, RivaTuner, Overwolf, Bandicam,
+    // ReShade, Epic's overlay, MangoHud) left out of the game, through the loader's own switches, for when one stops
+    // the game starting. Set before create (it sets the loader's environment variables for this process).
+    static void leave_out_overlays();
+    static bool overlays_left_out();
+    // Whether a layer's name is one of those (any case).
+    static bool overlay_layer(const std::string& name);
 
     uint32_t memory_type(uint32_t bits, VkMemoryPropertyFlags want) const;
     // Whether saved pipeline cache data (vkGetPipelineCacheData's) is this device's and driver's, by its
@@ -101,6 +120,9 @@ struct Gpu {
 private:
     uint32_t device_local_types_ = 0;
     uint32_t coherent_host_types_ = 0;
+    // create's: the best device but for those refused, or why its driver couldn't start it.
+    static VkResult open_device(Gpu& g, std::span<const VkPhysicalDevice> refused, const std::string& not_started, bool want_swapchain,
+                                VkSurfaceKHR surface, bool surface_maintenance);
 };
 
 // Saving the pipeline cache and its keys: a save that fails is tried again later, but once
@@ -117,7 +139,7 @@ struct SaveFailures {
     }
 };
 
-// A buffer or image with its own memory (the renderer will pool these).
+// A buffer with its own memory; an image with its own or a range of a shared block.
 struct Buffer {
     VkBuffer buffer = VK_NULL_HANDLE;
     VkDeviceMemory memory = VK_NULL_HANDLE;
@@ -135,12 +157,33 @@ struct Image {
     VkImageView view = VK_NULL_HANDLE;
     VkFormat format = VK_FORMAT_UNDEFINED;
     uint32_t width = 0, height = 0, levels = 1;
+    // Where its memory is part of a shared block (vulkan.cpp's image pool): the block, and the range in
+    // it; `memory` is then the block's, not to be freed with the image.
+    void* pool_block = nullptr;
+    VkDeviceSize pool_offset = 0, pool_size = 0;
     // Depth formats get a depth view; others a colour view of every level. `samples`: a
     // multisampled image's, for drawing into (one level).
+    // `shared`: its memory may be a range of a block shared with other images (a texture, an EFB
+    // copy's); otherwise, and for an image the driver wants alone, memory of its own.
     static Image create(const Gpu& gpu, uint32_t width, uint32_t height, VkFormat format, VkImageUsageFlags usage,
-                        uint32_t levels = 1, VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT);
+                        uint32_t levels = 1, VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT, bool shared = false);
+    // The same, but an empty image (no `image`) where the graphics card has no memory left for it: for
+    // what the game can do without (a higher resolution, smoothing, a texture pack's picture).
+    static Image try_create(const Gpu& gpu, uint32_t width, uint32_t height, VkFormat format, VkImageUsageFlags usage,
+                            uint32_t levels = 1, VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT, bool shared = false);
     void destroy(const Gpu& gpu);
+
+private:
+    static Image make(const Gpu& gpu, uint32_t width, uint32_t height, VkFormat format, VkImageUsageFlags usage, uint32_t levels,
+                      VkSampleCountFlagBits samples, bool shared, bool may_fail);
 };
+// Tests (and QILIN_REFUSE_IMAGES=AFTER[,COUNT]): after `after` more try_create calls, the next `count` find no memory.
+void refuse_images_for_test(int after, int count);
+// Since the program began: images with memory of their own, those in shared blocks, and the blocks made.
+struct ImageMemoryCounts {
+    uint64_t own = 0, pooled = 0, blocks = 0;
+};
+ImageMemoryCounts image_memory_counts();
 
 // One layout transition with synchronization2, for everything the image needs
 // (and an execution and memory dependency on all earlier work on the queue).

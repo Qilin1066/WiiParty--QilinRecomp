@@ -65,6 +65,19 @@ int main() {
     check(first_ok && second_ok && (result == first || result == second), "concurrent replacements use separate temporaries");
     for (const auto& entry : fs::directory_iterator(root))
         check(entry.path().filename().native().find(fs::path(".tmp.").native()) == fs::path::string_type::npos, "no temporary files remain");
+    // Sealed: what was written comes back; a changed or cut file doesn't; an earlier version's, unsealed, as it is.
+    check(cache::write_sealed(path, first) && read(path).size() > first.size() && cache::unsealed(read(path)).has_value(), "a sealed cache is written");
+    {
+        std::string whole = read(path);
+        check(cache::unsealed(whole).value_or("") == first, "a sealed cache is read as written");
+        whole[whole.size() / 2] ^= 1;
+        check(!cache::unsealed(whole), "one changed bit is seen");
+        whole[whole.size() / 2] ^= 1;
+        check(!cache::unsealed(std::string_view(whole).substr(0, whole.size() - 1)), "a cut file is seen");
+        check(!cache::unsealed(std::string_view(whole).substr(0, 12)), "a file cut within its seal is seen");
+        check(cache::unsealed("an older cache").value_or("") == "an older cache", "a file without the seal is given as it is");
+        check(cache::write_sealed(path, "") && cache::unsealed(read(path)) == std::string_view{}, "an empty cache can be sealed");
+    }
     fs::remove(path, ec);
     fs::remove(blocked, ec);
     fs::remove(root, ec);

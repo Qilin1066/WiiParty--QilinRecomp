@@ -87,7 +87,7 @@ Start-up logs which it is. A build's library plan (and so its modules' lifts) is
 ## Booting (`party/src/boot.cpp`)
 
 1. **Load and check.** The game's `main.dol` must be the build the program was lifted from (SHA-256; above, "Builds"), and `sys/boot.bin` its disc's ID and revision; the image is copied into MEM1.
-2. **Boot information.** Low memory gets what the boot program, IOS and the apploader leave on a retail console: the disc header, MEM1 and MEM2 sizes and arenas, the IPC buffer, the clocks, the console type, and NTSC video (EuRGB60 for a European disc).
+2. **Boot information.** Low memory gets what the boot program, IOS and the apploader leave on a retail console: the disc header, MEM1 and MEM2 sizes and arenas, the clocks, the console type, and NTSC video (EuRGB60 for a European disc).
 3. **`__start`, natively**, from the description's `BootAddresses`, in the same order:
    - set `r1`, `r2` and `r13`;
    - write the outermost frame (back chain and LR of −1);

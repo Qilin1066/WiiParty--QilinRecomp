@@ -1,10 +1,13 @@
 // Real NAND replacements over synthetic guest memory and a temporary save tree.
 #include "boot.hpp"
 #include "os.hpp"
+#include "priority.hpp"
+#include "threads.hpp"
 #include "save_history.hpp"
 #include "mii_db.hpp"
 #include "sdk.hpp"
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <functional>
@@ -13,6 +16,8 @@
 #include <string>
 #include <vector>
 #include <chrono>
+#include <thread>
+#include "qilin/rt/file.hpp"
 #if !defined(_WIN32)
 #include <sys/resource.h>
 #include <csignal>
@@ -26,6 +31,13 @@ std::vector<std::function<void(rt::Cpu&)>> pending;
 unsigned callbacks = 0;
 uint32_t last_callback_result = 0;
 uint64_t waited = 0;  // the ticks io_wait was asked for
+// NAND_TEST_THREAD=1: the closes on the save thread, as in the game (CTest runs both ways).
+bool threaded() {
+    static const bool on = std::getenv("NAND_TEST_THREAD") != nullptr;
+    return on;
+}
+std::function<void()> poll_saves;  // nand.cpp's timer source: posts what the save thread finished
+unsigned slept = 0;                // how many times a caller slept until the save thread answered
 }
 namespace qilin::host {
 fs::path user_folder() { return folder; }
@@ -34,6 +46,22 @@ namespace party {
 void post_interrupt(std::function<void(rt::Cpu&)> fn) { pending.push_back(std::move(fn)); }
 void guest_callback(rt::Cpu&, uint32_t, uint32_t result, uint32_t) { ++callbacks; last_callback_result = result; }
 void io_wait(rt::Cpu&, uint64_t ticks) { waited += ticks; }
+bool replay() { return !threaded(); }
+void add_timer_source(std::function<void()> poll, std::function<uint64_t()>, bool) { poll_saves = std::move(poll); }
+void wake_idle() {}
+bool guest_can_wait() { return threaded(); }
+void wait_on(rt::Cpu& c, uint32_t) {  // the scheduler with every thread asleep: what is due, delivered
+    ++slept;
+    const size_t before = pending.size();
+    while (pending.size() == before) {
+        std::this_thread::sleep_for(std::chrono::microseconds(200));
+        poll_saves();
+    }
+    for (size_t i = before; i < pending.size(); ++i) pending[i](c);
+    pending.resize(before);
+}
+void wake_all(rt::Cpu&, uint32_t) {}
+bool set_this_thread_priority(Priority) { return true; }
 }
 int main() {
     // A data folder named outside the system's code page (Japanese, accents),
@@ -57,11 +85,28 @@ int main() {
         std::printf("%s %s\n", ok ? "ok" : "FAIL", what);
         if (!ok) ++failures;
     };
+    // With the save thread: an asynchronous call returns before its work is done, which the checks
+    // then wait for (any call that reads the disk waits for it: NANDGetType), and its answer is posted.
+    const auto settle = [&] {
+        if (!threaded() || !poll_saves) return;
+        constexpr uint32_t root = 0x80700000;
+        std::strcpy(reinterpret_cast<char*>(rt::guest_ptr(root)), "/");
+        rt::Cpu other = cpu;
+        other.r[3] = root, other.r[4] = root + 0x10;
+        for (const auto& replacement : party::nand_replacements())
+            if (std::strcmp("NANDGetType", replacement.name) == 0) replacement.fn(other);
+        poll_saves();
+    };
     const auto call = [&](const char* name, uint32_t a = 0, uint32_t b = 0, uint32_t c = 0, uint32_t d = 0,
                           uint32_t e = 0, uint32_t f = 0, uint32_t g = 0) {
         cpu.r[3] = a; cpu.r[4] = b; cpu.r[5] = c; cpu.r[6] = d; cpu.r[7] = e; cpu.r[8] = f; cpu.r[9] = g;
         for (const auto& replacement : party::nand_replacements())
-            if (std::strcmp(name, replacement.name) == 0) { replacement.fn(cpu); return int32_t(cpu.r[3]); }
+            if (std::strcmp(name, replacement.name) == 0) {
+                replacement.fn(cpu);
+                const auto answer = int32_t(cpu.r[3]);
+                settle();
+                return answer;
+            }
         std::fprintf(stderr, "unknown test replacement: %s\n", name);
         ++failures;
         return int32_t(-999);
@@ -386,6 +431,35 @@ int main() {
         check(call("NANDMove", path, buffer) == 0 && read(home / "folder/inside.dat") == "inside" && !fs::exists(folder / "nand/tmp/folder"),
               "a folder is moved with what it holds");
     }
-    fs::remove_all(folder);
+    {  // A read-only save (copied from a disc or an archive) is replaced, not refused for good.
+        const fs::path home = folder / "nand/title/00010000/53555045/data", save = home / "locked.dat";
+        { std::ofstream(save, std::ios::binary) << "old-save"; }
+        fs::permissions(save, fs::perms::owner_write | fs::perms::group_write | fs::perms::others_write, fs::perm_options::remove);
+        std::strcpy(reinterpret_cast<char*>(rt::guest_ptr(path)), "locked.dat");
+        std::memcpy(rt::guest_ptr(buffer), "new-save", 8);
+        rt::poke32(info, 0xFFFFFFFFu);
+        const unsigned before = callbacks;
+        check(call("NANDPrivateSafeOpenAsync", path, info, 3, buffer, 32, 123, block) == 0 && call("NANDWrite", info, buffer, 8) == 8 &&
+                  call("NANDSafeCloseAsync", info, 123, block) == 0,
+              "a safe write over a read-only save is taken");
+        for (auto& fn : pending) fn(cpu);
+        pending.clear();
+        std::ifstream in(save, std::ios::binary);
+        check(callbacks == before + 2 && last_callback_result == 0 && std::string(std::istreambuf_iterator<char>(in), {}) == "new-save",
+              "and replaces it");
+        in.close();
+        const fs::path settings = home / "settings.ini";
+        { std::ofstream(settings, std::ios::binary) << "old"; }
+        fs::permissions(settings, fs::perms::owner_write | fs::perms::group_write | fs::perms::others_write, fs::perm_options::remove);
+        const bool written = rt::write_file_atomically(settings, "new");
+        std::ifstream now(settings, std::ios::binary);
+        check(written && std::string(std::istreambuf_iterator<char>(now), {}) == "new", "a read-only settings file is written over too");
+    }
+    if (threaded()) check(slept > 0, "a close on the save thread puts the caller to sleep, not the game");
+    check(party::finish_saves(), "nothing is left to write at the end");
+    std::error_code ec;
+    for (fs::recursive_directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec))
+        fs::permissions(it->path(), fs::perms::owner_write, fs::perm_options::add, ec);
+    fs::remove_all(folder, ec);
     return failures ? 1 : 0;
 }

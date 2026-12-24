@@ -2335,6 +2335,43 @@ void test_cfg_switches() {
                            {0x80003280, 0x80003288}};
         CHECK(proven_two(run_switch(c), 0x80003280, 0x80003288));
     }
+    // The same with bgt going to the bctr's own line: it leaves nothing, so nothing is proven; and a
+    // call between the mtctr and the bctr: CTR is the callee's.
+    {
+        SwitchCase c{{{0x80003260, 0x28030001},                            // cmplwi r3,1
+                      {0x80003264, P::bc(0x80003264, 12, 1, 0x8000326C)},  // bgt +8
+                      {0x80003268, 0x60000000},                            // nop
+                      {0x8000326C, 0x3C808000},                            // lis r4,0x8000
+                      {0x80003270, 0x5460103A},                            // slwi r0,r3,2
+                      {0x80003274, 0x38845040},                            // addi r4,r4,0x5040
+                      {0x80003278, 0x7C04002E},                            // lwzx r0,r4,r0
+                      {0x8000327C, mtctr_r0},
+                      {0x80003280, bctr},
+                      {0x80003284, P::li(3, 0)},
+                      {0x80003288, blr},
+                      {0x8000328C, P::li(3, 1)},
+                      {0x80003290, blr}},
+                     {0x80003284, 0x8000328C}};
+        const auto f = run_switch(c);
+        CHECK(f && (f->jtabs.empty() || !f->jtabs[0].proven));
+        c.code[1].second = P::bc(0x80003264, 12, 1, 0x80003288);  // bgt out: proven
+        CHECK(proven_two(run_switch(c), 0x80003284, 0x8000328C));
+    }
+    // A switch on a masked byte, no compare: rlwinm r0,r3,2,29,29 leaves 0 or 4.
+    {
+        const SwitchCase c{{{0x80003260, 0x3C808000},   // lis r4,0x8000
+                            {0x80003264, 0x5460177A},   // rlwinm r0,r3,2,29,29
+                            {0x80003268, 0x38845040},   // addi r4,r4,0x5040
+                            {0x8000326C, 0x7C04002E},   // lwzx r0,r4,r0
+                            {0x80003270, mtctr_r0},
+                            {0x80003274, bctr},
+                            {0x80003278, P::li(3, 0)},
+                            {0x8000327C, blr},
+                            {0x80003280, P::li(3, 1)},
+                            {0x80003284, blr}},
+                           {0x80003278, 0x80003280}};
+        CHECK(proven_two(run_switch(c), 0x80003278, 0x80003280));
+    }
     // The bound check after the shift, and the index register reused for the
     // table's address after the check.
     {
@@ -2530,6 +2567,54 @@ void test_cfg_switches() {
 }  // namespace
 
 
+// The bound check's proof (cfg.cpp, resolve_table): the exit must leave the straight line, and
+// the CR field it tests must still hold the bound's compare.
+void test_cfg_switch_bounds() {
+    using P = Program;
+    const uint32_t blr = 0x4E800020, mtctr_r0 = 0x7C0903A6, bctr = 0x4E800420;
+    auto switch_with = [&](uint32_t between, uint32_t exit_to) {
+        return SwitchCase{{{0x80003260, 0x28030001},                           // cmplwi r3,1
+                           {0x80003264, between},
+                           {0x80003268, P::bc(0x80003268, 12, 1, exit_to)},   // bgt
+                           {0x8000326C, 0x3C808000},                           // lis r4,0x8000
+                           {0x80003270, 0x5460103A},                           // slwi r0,r3,2
+                           {0x80003274, 0x38845040},                           // addi r4,r4,0x5040
+                           {0x80003278, 0x7C04002E},                           // lwzx r0,r4,r0
+                           {0x8000327C, mtctr_r0},
+                           {0x80003280, bctr},
+                           {0x80003284, P::li(3, 0)},
+                           {0x80003288, blr},
+                           {0x8000328C, P::li(3, 1)},
+                           {0x80003290, blr}},
+                          {0x80003284, 0x8000328C}};
+    };
+    const auto unproven = [](const std::optional<Function>& f) { return f && (f->jtabs.empty() || !f->jtabs[0].proven); };
+    CHECK(proven_two(run_switch(switch_with(0x60000000, 0x80003288)), 0x80003284, 0x8000328C));  // nop between: proven
+    CHECK(unproven(run_switch(switch_with(0x2C050000, 0x80003288))));  // cmpwi r5,0 rewrites cr0 between the check and the bgt
+    CHECK(unproven(run_switch(switch_with(0x7CA50379, 0x80003288))));  // or. r5,r5,r0 likewise (a record form)
+    CHECK(proven_two(run_switch(switch_with(0x2C850000, 0x80003288)), 0x80003284, 0x8000328C));  // cmpwi cr1,r5,0: another field
+    // cmplwi r3,1; lis r4,0x8000; bgt over the li r5,0 below it; ...: an index past the bound
+    // reaches the bctr all the same.
+    auto skip_to = [&](uint32_t exit_to) {
+        return SwitchCase{{{0x80003260, 0x28030001},
+                           {0x80003264, 0x3C808000},
+                           {0x80003268, P::bc(0x80003268, 12, 1, exit_to)},
+                           {0x8000326C, P::li(5, 0)},
+                           {0x80003270, 0x5460103A},
+                           {0x80003274, 0x38845040},
+                           {0x80003278, 0x7C04002E},
+                           {0x8000327C, mtctr_r0},
+                           {0x80003280, bctr},
+                           {0x80003284, P::li(3, 0)},
+                           {0x80003288, blr},
+                           {0x8000328C, P::li(3, 1)},
+                           {0x80003290, blr}},
+                          {0x80003284, 0x8000328C}};
+    };
+    CHECK(proven_two(run_switch(skip_to(0x80003288)), 0x80003284, 0x8000328C));
+    CHECK(unproven(run_switch(skip_to(0x80003270))));
+}
+
 // Poll loops (idle.hpp): waiting on memory, not scanning it.
 void test_poll_loops() {
     using namespace qilin;
@@ -2556,8 +2641,64 @@ void test_poll_loops() {
     CHECK(!loop({0x2C1F0000, 0x4082000C, 0x38600001, 0x48000014, 0x80630000, 0x2C030000, 0x4082FFE8}));
     // bdnz counts down CTR: a delay loop, not a poll.
     CHECK(!loop({0x800DC7B8, 0x4200FFF8}));
+    // A callee that sets r6 on one side of a branch only reads the caller's r6 on the other:
+    // cmpwi r3,0; beq +8; li r6,1; mr r3,r6; blr. Its reads must have r6 (they lost it, taking the
+    // write as made on every path), and a frameless callee's stack slot makes it impure.
+    {
+        const auto callee = [](std::initializer_list<uint32_t> words) {
+            return [words](uint32_t) {
+                std::vector<std::pair<uint32_t, ppc::Insn>> v;
+                uint32_t a = 0x80002000;
+                for (uint32_t w : words) v.emplace_back(a, ppc::decode(w)), a += 4;
+                return v;
+            };
+        };
+        RegEffects e;
+        CHECK(pure_function(0x80002000, callee({0x2C030000, 0x41820008, 0x38C00001, 0x7CC33378, 0x4E800020}), e));
+        CHECK((e.reads & (1u << 6)) != 0 && (e.reads & (1u << 3)) != 0 && (e.writes & (1u << 6)) != 0);
+        RegEffects f;
+        CHECK(!pure_function(0x80002000, callee({0x80610008, 0x4E800020}), f));  // lwz r3,8(r1); blr
+    }
+    // lbz r4,0(r5); rlwimi r3,r4,8,16,23; cmplwi r3,0x1234; bne back: r3 carries its other bits from
+    // the pass before (rlwimi reads rA), so a pass depends on the last: not a poll.
+    CHECK(!loop({0x88850000, 0x5083442E, 0x28031234, 0x4082FFF4}));
+    // bne cr1,+8; cmpwi cr1,r3,0 (after lwz r3); lwz r5,0(r6); cmpwi r5,0; beq back: cr1 is read
+    // before this pass sets it, a value from the pass before.
+    CHECK(!loop({0x4086000C, 0x80640000, 0x2C830000, 0x80A60000, 0x2C050000, 0x4182FFEC}));
+    // stw r3,8(r1) at the foot, lhz r4,10(r1) at the head: the halfword is the stored word's.
+    CHECK(!loop({0xA081000A, 0x800DC7B8, 0x7C030378, 0x90610008, 0x2C000000, 0x4082FFEC}));
     // mftb r3; subf r0,r4,r3; cmplwi r0,100; blt back: a wait on the clock, which changes by itself.
     CHECK(!loop({0x7C6C42E6, 0x7C041850, 0x28000064, 0x4180FFF4}));
+    // A CR field carried between passes: lwz r0,-14408(r13); beq cr1,+8; cmpwi cr1,r0,0; cmpwi r0,0;
+    // beq back. The first beq tests what the last pass's compare left in cr1.
+    CHECK(!loop({0x800DC7B8, 0x41860008, 0x2C800000, 0x2C000000, 0x4182FFF0}));
+    // ... where a compare into cr1 in the same pass, before its test, is a poll as before.
+    CHECK(loop({0x800DC7B8, 0x2C800000, 0x4186FFF8}));
+    // addo. carries XER's sticky SO into the record form's CR0: lwz; addo. r3,r0,r0; beq back.
+    CHECK(!loop({0x800DC7B8, 0x7C600615, 0x4182FFF8}));
+
+    // A call in a poll loop is to a pure function, which may not touch its caller's frame: with no
+    // frame of its own (simple_effects refuses stwu), r1 is the caller's.
+    const auto program = [](uint32_t start) {
+        std::vector<std::pair<uint32_t, ppc::Insn>> v;
+        const auto put = [&](std::initializer_list<uint32_t> words) {
+            uint32_t a = start;
+            for (uint32_t w : words) v.emplace_back(a, ppc::decode(w)), a += 4;
+        };
+        if (start == 0x80002000) put({0x80630000, 0x4E800020});  // lwz r3,0(r3); blr
+        if (start == 0x80002100) put({0x90610008, 0x4E800020});  // stw r3,8(r1); blr
+        if (start == 0x80002200) put({0x80610008, 0x4E800020});  // lwz r3,8(r1); blr
+        if (start == 0x80002300) put({0x2C030000, 0x4D820020, 0x38600001, 0x4E800020});  // cmpwi r3,0; beqlr; li r3,1; blr
+        if (start == 0x80002400) put({0x4D820020, 0x38600001, 0x4E800020});  // beqlr; li r3,1; blr: tests its caller's cr0
+        return v;
+    };
+    RegEffects e;
+    CHECK(pure_function(0x80002000, program, e) && e.reads == 8u && e.writes == 8u);
+    RegEffects store, load;
+    CHECK(!pure_function(0x80002100, program, store) && !pure_function(0x80002200, program, load));
+    RegEffects own, callers;
+    CHECK(pure_function(0x80002300, program, own) && own.cr_reads == 0 && own.cr_writes == 1u);
+    CHECK(pure_function(0x80002400, program, callers) && callers.cr_reads == 1u);
 }
 
 // Single mode's psq_l and psq_st (rt::psq_load_s, psq_store_s) at a GQR other than GQR0, inline
@@ -2804,6 +2945,7 @@ int main(int argc, char** argv) {
     test_lift();
     test_fp();
     test_fp_single_mode();
+    test_cfg_switch_bounds();
     test_poll_loops();
     if (failures) {
         std::println(stderr, "{} check(s) failed", failures);

@@ -3,11 +3,21 @@
 #include <cstring>
 #include <fstream>
 #include <stdexcept>
+
+namespace party {
+namespace {
+// A read checked and made at once, as the game's thread makes one in place.
+int32_t read_file(Cpu& c, uint32_t start, uint32_t addr, uint32_t length, uint32_t offset) {
+    return read_in_place(c, check_read(c, start, addr, length, offset, 2, false));
+}
+}  // namespace
+}  // namespace party
 namespace fs = std::filesystem;
 namespace { fs::path folder; unsigned failures = 0; }
 namespace qilin::rt {
 [[noreturn]] void fatal(Cpu*, const char*, ...) { throw std::runtime_error("invalid disc table"); }
 void log(const char*, ...) {}
+void set_thread_role(const char*) {}
 uint8_t* guest_base() { static uint8_t memory[4096]; return memory; }
 }
 namespace party {
@@ -21,6 +31,14 @@ std::vector<std::function<void(rt::Cpu&)>> posted;  // the interrupts, run when 
 std::vector<std::pair<uint32_t, int32_t>> called;    // guest callbacks: (function, result)
 void post_interrupt(std::function<void(rt::Cpu&)> work) { posted.push_back(std::move(work)); }
 void add_timer_source(std::function<void()>, std::function<uint64_t()>, bool) {}
+bool on_reader = false;  // the reads on the reader's thread, as in the game; else in place, as in PARTY_REPLAY
+bool replay() { return !on_reader; }
+uint64_t time_base() { return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count()) * 243 / 4; }
+void wake_idle() {}
+bool set_this_thread_priority(Priority) { return true; }
+bool can_sleep = false;
+bool guest_can_wait() { return can_sleep; }
+unsigned beats = 0;  // how often the game's other threads could run while one waited for the drive
 uint32_t frame_count() { return 0; }
 void deliver_interrupts(rt::Cpu&) {}
 bool enabled = true, called_enabled = true;  // the interrupts, and as the last callback found them
@@ -43,6 +61,12 @@ bool deliver_interrupts_idle(rt::Cpu& c) {
     }
     return ran;
 }
+// The scheduler with this thread asleep: the others run, the drive's interrupts come.
+void wait_on(rt::Cpu& c, uint32_t) {
+    poll_drive();
+    if (!deliver_interrupts_idle(c)) ++beats, std::this_thread::sleep_for(std::chrono::milliseconds(1));
+}
+void wake_all(rt::Cpu&, uint32_t) {}
 std::function<void(rt::Cpu&, uint32_t)> on_callback;  // a callback's own work (the test's guest code)
 void guest_callback(rt::Cpu& c, uint32_t fn, uint32_t a0, uint32_t) {
     called.emplace_back(fn, static_cast<int32_t>(a0));
@@ -292,6 +316,80 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "FAIL a synchronous read with the drive idle: not read at once\n");
             ++failures;
         }
+    }
+    // The reads on the reader's thread, from a drive that takes 30 ms a read: the game's thread goes on
+    // meanwhile, and they end in the same order.
+    {
+        party::on_reader = true;
+        party::g_slow_reads_ms = 30;
+        party::called.clear();
+        const auto queue = [&](uint32_t block, uint32_t callback, uint32_t prio) {
+            qilin::rt::poke32(block + 0x30, 0x12);
+            cpu.r[3] = block, cpu.r[4] = buffer + block, cpu.r[5] = 8, cpu.r[6] = 0, cpu.r[7] = callback, cpu.r[8] = prio;
+            party::DVDReadAsyncPrio(cpu);
+        };
+        const auto run_until = [&](size_t count) {  // the game's thread, at its safe points
+            const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+            while (party::called.size() < count && std::chrono::steady_clock::now() < end) {
+                party::poll_drive();
+                if (!party::deliver_interrupts_idle(cpu)) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+        };
+        for (uint32_t block : {0x400u, 0x440u, 0x480u, 0x4C0u}) std::memset(qilin::rt::guest_ptr(buffer + block), 0xEE, 8);
+        const auto asked = std::chrono::steady_clock::now();
+        queue(0x400, 0xD1, 2), queue(0x440, 0xD2, 3), queue(0x480, 0xD3, 1), queue(0x4C0, 0xD4, 1);
+        const bool at_once = std::chrono::steady_clock::now() - asked < std::chrono::milliseconds(25);
+        const bool untouched = *qilin::rt::guest_ptr(buffer + 0x400) == 0xEE && party::called.empty() && qilin::rt::peek32(0x400 + 0x0C) == 1;
+        run_until(4);
+        bool bytes = true;
+        for (uint32_t block : {0x400u, 0x440u, 0x480u, 0x4C0u})
+            bytes = bytes && std::memcmp(qilin::rt::guest_ptr(buffer + block), "BBBBBBBB", 8) == 0;
+        const std::vector<std::pair<uint32_t, int32_t>> order{{0xD1, 8}, {0xD3, 8}, {0xD4, 8}, {0xD2, 8}};
+        if (!at_once || !untouched || !bytes || party::called != order || party::g_drive_running || !party::g_pending_reads.empty()) {
+            std::fprintf(stderr, "FAIL reads beside the game: asked %s, before their end %s, bytes %s, order", at_once ? "at once" : "slowly",
+                         untouched ? "untouched" : "touched", bytes ? "right" : "wrong");
+            for (const auto& [fn, result] : party::called) std::fprintf(stderr, " %X(%d)", fn, result);
+            std::fprintf(stderr, "\n");
+            ++failures;
+        }
+        // One cancelled while the reader has it: its memory isn't touched, its callback hears -3 alone, and the next ends.
+        party::called.clear();
+        std::memset(qilin::rt::guest_ptr(buffer + 0x400), 0xEE, 8);
+        queue(0x400, 0xE1, 2), queue(0x440, 0xE2, 2);
+        cpu.r[3] = 0x400; party::DVDCancel(cpu);
+        run_until(2);
+        if (party::called != std::vector<std::pair<uint32_t, int32_t>>{{0xE1, -3}, {0xE2, 8}} || *qilin::rt::guest_ptr(buffer + 0x400) != 0xEE) {
+            std::fprintf(stderr, "FAIL a read cancelled while the reader has it\n");
+            ++failures;
+        }
+        // A synchronous read: its thread sleeps (the others run), behind the read ahead of it.
+        const auto sync_read = [&] {
+            qilin::rt::poke32(0x500 + 0x30, 0x12);
+            std::memset(qilin::rt::guest_ptr(buffer), 0xEE, 8);
+            cpu.r[3] = 0x500, cpu.r[4] = buffer, cpu.r[5] = 8, cpu.r[6] = 0, cpu.r[7] = 2;
+            party::DVDReadPrio(cpu);
+            return cpu.r[3] == 8 && std::memcmp(qilin::rt::guest_ptr(buffer), "BBBBBBBB", 8) == 0 && qilin::rt::peek32(0x500 + 0x0C) == 0;
+        };
+        party::called.clear(), party::beats = 0;
+        party::can_sleep = true;
+        queue(0x400, 0xF1, 2);
+        const bool slept = sync_read() && party::called == std::vector<std::pair<uint32_t, int32_t>>{{0xF1, 8}} && party::beats >= 5;
+        // Where its thread can't sleep (interrupts off), it waits all the same, in order.
+        party::called.clear();
+        party::can_sleep = false;
+        queue(0x400, 0xF2, 2);
+        const bool in_order = sync_read() && party::called == std::vector<std::pair<uint32_t, int32_t>>{{0xF2, 8}};
+        party::called.clear();
+        queue(0x400, 0xF3, 2);
+        party::poll_drive();
+        run_until(1);
+        if (!slept || !in_order || party::called.size() != 1 || party::g_drive_running || party::g_drive_held || !party::g_pending_reads.empty()) {
+            std::fprintf(stderr, "FAIL a synchronous read beside the game: %s, %s\n", slept ? "slept" : "didn't sleep in its turn", in_order ? "in order" : "out of order");
+            ++failures;
+        }
+        party::called.clear(), party::posted.clear();
+        party::g_slow_reads_ms = 0;
+        party::on_reader = false;
     }
     party::g_open_files.close_all();  // (the files the reads keep open, before they change)
     fs::rename(folder / "files", folder / "root");

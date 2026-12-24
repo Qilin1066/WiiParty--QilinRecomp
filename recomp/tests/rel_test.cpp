@@ -231,6 +231,14 @@ void layout_and_link() {
     place.size = uint32_t(endless.size());
     auto cut = qilin::link_module(endless, place, *layout);
     check(!cut && error_says(cut.error(), "no end"), "link: relocations without an end");
+    // Forty imports of one stream (a damaged table; two hundred thousand took hours).
+    Bytes shared = one;
+    const uint32_t table = uint32_t(shared.size()), own = get32(one, kImports + 4);
+    for (uint32_t i = 0; i < 40; ++i) put32(shared, table + 8 * i, 1), put32(shared, table + 8 * i + 4, own);
+    put32(shared, 0x28, table), put32(shared, 0x2C, 8 * 40);
+    place.size = uint32_t(shared.size());
+    auto overlapping = qilin::link_module(shared, place, *layout);
+    check(!overlapping && error_says(overlapping.error(), "overlap"), "link: imports that share a stream");
 }
 
 }  // namespace

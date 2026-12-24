@@ -223,6 +223,9 @@ std::expected<LinkedModule, std::string> link_module(std::span<const uint8_t> fi
             return std::unexpected(say("REL %llu's entry point %llu is outside its section", h.id, i));
         out.entries[i] = place.sections[entry_section[i]] + entry_offset[i];
     }
+    // The streams lie apart, so they come to no more than the file: a table with more to walk (damaged,
+    // many imports naming one stream) took minutes.
+    size_t left = file.size() / 8;
     for (uint32_t imp = h.imp_offset; imp < h.imp_offset + h.imp_size; imp += 8) {
         const uint32_t module = read_be32(image + imp), start = read_be32(image + imp + 4);
         const ModulePlace* target_module = module == 0 ? nullptr : module == h.id ? &place : layout.find(module);
@@ -238,6 +241,7 @@ std::expected<LinkedModule, std::string> link_module(std::span<const uint8_t> fi
                 ended = true;
                 break;
             }
+            if (!left--) return std::unexpected(say("REL %llu: its relocation streams overlap (module %llu's)", h.id, module));
             if (type == R_DOLPHIN_SECTION) {
                 if (index >= h.section_count || !offset[index])
                     return std::unexpected(say("REL %llu: a relocation selects section %llu, which has no bytes", h.id, index));

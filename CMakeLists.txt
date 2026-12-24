@@ -211,10 +211,9 @@ set_target_properties(qilin_compressed PROPERTIES POSITION_INDEPENDENT_CODE ON)
 # downloads' LICENSES folder (libchdr's LICENSE.txt, the LZMA SDK's LICENSE and
 # miniz's notice at the top of miniz.c are in ${libchdr_SOURCE_DIR}).
 set(QILIN_ZSTD_LICENSE "${CMAKE_BINARY_DIR}/_deps/zstd-LICENSE.txt")
-if(NOT EXISTS "${QILIN_ZSTD_LICENSE}")
-    file(DOWNLOAD https://raw.githubusercontent.com/facebook/zstd/v1.5.7/LICENSE "${QILIN_ZSTD_LICENSE}"
-         EXPECTED_HASH SHA256=7055266497633c9025b777c78eb7235af13922117480ed5c674677adc381c9d8)
-endif()
+include(cmake/fetch_file.cmake)
+qilin_fetch_file(https://raw.githubusercontent.com/facebook/zstd/v1.5.7/LICENSE "${QILIN_ZSTD_LICENSE}"
+                 7055266497633c9025b777c78eb7235af13922117480ed5c674677adc381c9d8)
 
 # ---- Recompiler core ----
 add_library(qilin_core STATIC
@@ -366,7 +365,7 @@ if(QILIN_HOST)
         list(GET pin 0 pin_hash)
         list(GET pin 1 pin_path)
         list(GET pin 2 pin_url)
-        file(DOWNLOAD ${pin_url} ${QILIN_POST_SOURCES}/${pin_path} EXPECTED_HASH SHA256=${pin_hash} TLS_VERIFY ON)
+        qilin_fetch_file(${pin_url} "${QILIN_POST_SOURCES}/${pin_path}" ${pin_hash})
     endforeach()
     add_library(qilin_host STATIC host/src/vulkan.cpp host/src/display.cpp host/src/post.cpp host/src/fsr_constants.cpp
                 host/src/audio.cpp host/src/paths.cpp host/src/image.cpp host/src/capture.cpp host/src/cache_file.cpp
@@ -393,6 +392,16 @@ if(QILIN_HOST)
     target_link_libraries(qilin_vktest PRIVATE qilin_host SDL3::SDL3-static qilin_warnings)
     add_test(NAME qilin_vktest COMMAND qilin_vktest)
     set_tests_properties(qilin_vktest PROPERTIES SKIP_RETURN_CODE 77)
+
+    # The rules that need no device, window or controller.
+    add_executable(qilin_host_rules_test host/tests/host_rules_test.cpp)
+    target_link_libraries(qilin_host_rules_test PRIVATE qilin_host qilin_warnings)
+    add_test(NAME qilin_host_rules_test COMMAND qilin_host_rules_test)
+    # The menu's Back+Start shortcut: neither reaches the game on the way to the menu.
+    add_executable(qilin_menu_shortcut_test host/tests/menu_shortcut_test.cpp)
+    target_include_directories(qilin_menu_shortcut_test PRIVATE host/include)
+    target_link_libraries(qilin_menu_shortcut_test PRIVATE qilin_warnings)
+    add_test(NAME qilin_menu_shortcut_test COMMAND qilin_menu_shortcut_test)
 
     # The data folder from PARTY_SAVE_DIR named in Japanese and with accents:
     # created where it says, and a file written and read back there.
@@ -507,6 +516,14 @@ add_executable(qilin_tests recomp/tests/tests.cpp)
 target_link_libraries(qilin_tests PRIVATE qilin_core qilin_bzip2 qilin_rt qilin_warnings)
 qilin_tool(qilin_tests)
 add_test(NAME qilin_tests COMMAND qilin_tests)
+# Damaged and made-up disc images, from a fixed seed (runtime/tests/fuzz.hpp); the time limit is for a
+# reader that never ends.
+add_executable(qilin_disc_fuzz_test recomp/tests/disc_fuzz_test.cpp)
+target_include_directories(qilin_disc_fuzz_test PRIVATE runtime/tests recomp/src)
+target_link_libraries(qilin_disc_fuzz_test PRIVATE qilin_core qilin_bzip2 qilin_warnings)
+qilin_tool(qilin_disc_fuzz_test)
+add_test(NAME qilin_disc_fuzz_test COMMAND qilin_disc_fuzz_test)
+set_tests_properties(qilin_disc_fuzz_test PROPERTIES TIMEOUT 300)
 # The SDK matcher (recomp/src/sdk_match.hpp): its shapes against the table the runtime has
 # (party/src/sdk_symbols.inc), and matching on a made-up program. No game files.
 add_executable(qilin_sdk_match_test recomp/tests/sdk_match_test.cpp)
@@ -554,6 +571,17 @@ if(NOT QILIN_SANITIZE)
     add_test(NAME qilin_crash_report_test_fiber_overflow COMMAND qilin_crash_report_test fiber-overflow)
     set_tests_properties(qilin_crash_report_test_fiber_overflow PROPERTIES TIMEOUT 30
         PASS_REGULAR_EXPRESSION "crashed: a stack overflow \\(a fiber's stack[^\n]*\n  .not on a guest thread: on the test's thread")
+    # A library's std::abort and an exception nothing caught are reported too; two threads crashing at
+    # once give one report.
+    add_test(NAME qilin_crash_report_test_abort COMMAND qilin_crash_report_test abort)
+    add_test(NAME qilin_crash_report_test_exception COMMAND qilin_crash_report_test exception)
+    add_test(NAME qilin_crash_report_test_two COMMAND qilin_crash_report_test two)
+    set_tests_properties(qilin_crash_report_test_abort PROPERTIES TIMEOUT 30
+        PASS_REGULAR_EXPRESSION "crashed: an abort[^\n]*\n")
+    set_tests_properties(qilin_crash_report_test_exception PROPERTIES TIMEOUT 30
+        PASS_REGULAR_EXPRESSION "crashed: an exception nothing caught[^\n]*the test's exception")
+    set_tests_properties(qilin_crash_report_test_two PROPERTIES TIMEOUT 30
+        PASS_REGULAR_EXPRESSION "crashed: " FAIL_REGULAR_EXPRESSION "crashed: .*crashed: ")
     # The log file stops at 64 MiB, but for a crash report after it.
     add_test(NAME qilin_crash_report_test_log COMMAND qilin_crash_report_test log)
     set_tests_properties(qilin_crash_report_test_log PROPERTIES TIMEOUT 120)
@@ -998,6 +1026,8 @@ target_include_directories(party_nand_test PRIVATE party/src host/include)
 target_link_libraries(party_nand_test PRIVATE party_test_game qilin_rt qilin_warnings)
 qilin_tool(party_nand_test)
 add_test(NAME party_nand_test COMMAND party_nand_test)
+add_test(NAME party_nand_thread_test COMMAND party_nand_test)  # the same with the closes on the save thread, as in the game
+set_tests_properties(party_nand_thread_test PROPERTIES ENVIRONMENT "NAND_TEST_THREAD=1" TIMEOUT 60)
 
 # Which description a lifted build gets (party/games/all.cpp, game.hpp's choose_game), and the regions.
 add_executable(party_game_choice_test party/tests/game_choice_test.cpp)
@@ -1096,6 +1126,8 @@ if(Python3_FOUND)
     add_test(NAME party_android_builder_test COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tools/tests/android_builder_test.py)
     # The Android app's launcher and game processes: Tap the game's own, touch passed along, the game's ending waited for, Back.
     add_test(NAME party_android_app_test COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tools/tests/android_app_test.py)
+    # cmake/fetch_file.cmake against a server of the test's own: refused twice, then right; wrong; gone.
+    add_test(NAME party_fetch_file_test COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tools/tests/fetch_file_test.py --cmake ${CMAKE_COMMAND})
     # The Android overlay's own pointer handling and layout, on a desktop Java where there is one.
     find_package(Java QUIET COMPONENTS Runtime Development)
     if(Java_FOUND)

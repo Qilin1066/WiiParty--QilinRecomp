@@ -98,7 +98,8 @@ and what worked or failed. Test launching, the menus and the board by
 touch, minigames' motion, multi-finger button presses, controller input, the settings menu, background/resume,
 saving, and reopening the app. The copied disc is in the app's external
 files folder; saves, settings and logs are private app files. Uninstalling
-clears them. Back them up first.
+clears them: tap Export saves first, which writes them to a zip where you
+choose, and Import saves after installing again.
 
 Source: https://github.com/Qilin1066/WiiParty--QilinRecomp
 The release's matching source archive/tag includes the runtime and build

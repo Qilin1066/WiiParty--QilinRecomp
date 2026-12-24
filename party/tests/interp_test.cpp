@@ -8,6 +8,7 @@
 #include <cstring>
 #include <initializer_list>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "hud.hpp"
@@ -422,6 +423,27 @@ void spinning_wheel() {
 }
 }  // namespace
 
+// Nothing moved since the frame before (a paused scene): no pictures between, the frame is shown
+// again; one thing moving, or the camera, and they are drawn.
+void still_frames() {
+    const auto pair_of = [](float x0, float x1, float eye0, float eye1) {
+        gx::Frame prev, cur;
+        add_view(prev), add_view(cur);
+        prev.views[0].m[3] = -eye0, cur.views[0].m[3] = -eye1;
+        add_model(prev, 0, 0), add_model(cur, 0, 0);
+        add_model(prev, 0, x0), add_model(cur, 0, x1);
+        interp::Blender b;
+        const bool paired = b.pair(prev, cur);
+        return std::pair<bool, bool>(paired, b.counts().still);
+    };
+    const auto still = pair_of(1, 1, 0, 0);
+    check(!still.first && still.second, "still: a frame where nothing moved has no pictures between");
+    const auto one = pair_of(1, 1.2f, 0, 0);
+    check(one.first && !one.second, "still: one thing moving is blended");
+    const auto camera = pair_of(1, 1, 0, 0.5f);
+    check(camera.first && !camera.second, "still: the camera moving is blended");
+}
+
 int main() {
     widened_interpolation();
     independent_views();
@@ -434,6 +456,7 @@ int main() {
     items_by_order();
     callback_handoff();
     spinning_wheel();
+    still_frames();
     std::printf("interp_test: %d failures\n", failures);
     return failures ? 1 : 0;
 }

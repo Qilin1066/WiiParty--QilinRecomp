@@ -28,10 +28,11 @@ namespace party {
 #if defined(_WIN32)
 namespace {
 // Looked up when first needed, so the program needs neither avrt.dll nor
-// dwmapi.dll to start (both are always there on Windows 10 and 11).
+// dwmapi.dll to start (both are always there on Windows 10 and 11). From the
+// system's folder alone: a file of that name beside the game isn't taken.
 template <class F>
 F from_dll(const wchar_t* dll, const char* name) {
-    HMODULE m = LoadLibraryW(dll);
+    HMODULE m = LoadLibraryExW(dll, nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
     return m ? reinterpret_cast<F>(reinterpret_cast<void*>(GetProcAddress(m, name))) : nullptr;
 }
 }  // namespace

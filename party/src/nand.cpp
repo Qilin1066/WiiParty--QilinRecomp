@@ -25,24 +25,34 @@
 #include <array>
 #include <atomic>
 #include <cerrno>
+#include <chrono>
+#include <condition_variable>
+#include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <filesystem>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <system_error>
 #include <vector>
 #include <limits>
 #include <mutex>
+#include <thread>
 #include <utility>
 
 #include "boot.hpp"
 #include "save_history.hpp"
 #include "qilin/path.hpp"
 #include "qilin/rt/file.hpp"
+#include "qilin/rt/report.hpp"
+#include "qilin/rt/thread.hpp"
 #include "os.hpp"
 #include "mii_db.hpp"
 #include "modules.hpp"
+#include "priority.hpp"
 #include "qilin/host/paths.hpp"
 #include "sdk.hpp"
 #include "threads.hpp"
@@ -67,14 +77,15 @@ std::string home_dir() {
 
 fs::path g_root;
 std::string g_current;
-std::vector<bool> g_write_failed, g_dirty;
+std::vector<char> g_write_failed, g_dirty;  // (bytes, not vector<bool>: the save thread sets one while the game reads another)
 std::vector<FILE*> g_files;  // by descriptor
 std::array<uint32_t, 15> g_owners{};  // by descriptor: the guest NANDFileInfo it was opened with (0: free)
 std::vector<fs::path> g_paths;
 std::vector<uint32_t> g_modes;  // by descriptor: NANDOpen's access, 1 read, 2 write, 3 both
 std::vector<fs::path> g_safe_targets;  // by descriptor: for a safe open's copy, the file it replaces on close
 std::vector<bool> g_leaked;  // by descriptor: left open when its NANDFileInfo was opened again (leak_descriptor)
-std::vector<bool> g_warned;  // by descriptor: its failed write was said already (save_failed), so its close isn't again
+std::vector<char> g_warned;  // by descriptor: its failed write was said already (save_failed), so its close isn't again
+std::vector<char> g_write_pending;  // by descriptor: its first write is the save thread's (settle)
 constexpr const char* kSafeSuffix = ".safe";
 
 // A save that couldn't be written: in the log, and kept for the window to say on screen
@@ -221,8 +232,64 @@ FILE* file_of(uint32_t info, uint32_t& fd) {
     return fd < g_files.size() ? g_files[fd] : nullptr;
 }
 
+// Held by every operation that changes the disk (a create, write, close, move or delete, and a
+// safe open's copy), and taken for good by finish_saves when the program ends: the window closed or
+// Quit in the menu ended the program at once, so a save being written by the game's thread at that
+// moment (an in-place write, a safe close's swap) was cut short. Recursive: a move removes.
+std::recursive_mutex g_disk;
+
+// ---- closes finished by a thread of their own (the save thread)
+// A close puts the file on the disk: flushed (fsync), the save it replaces copied to the history
+// (flushed too), and a safe write's copy renamed over it (flushed again). Each flush waits for the
+// disk, from a few milliseconds to over a hundred on a busy one, and the game's whole save stood
+// still meanwhile: every guest thread, the retraces and the sound (the game saves with
+// NANDSafeCloseAsync while its "saving" screen moves). Now the guest's thread does the close's
+// bookkeeping and the save thread its disk work, in the order asked; an asynchronous close's
+// callback comes when it is done, and NANDClose waits on its own thread only. Every other
+// operation that touches the disk (take_disk) first waits for the closes asked before it, so the
+// game never sees a file before its close has finished. PARTY_SAVE_THREAD=0, and PARTY_REPLAY,
+// close on the guest's thread as before.
+const bool g_save_threaded = [] {
+    const char* e = std::getenv("PARTY_SAVE_THREAD");
+    return !(e && *e == '0') && !replay();
+}();
+struct Commit {
+    // What the save thread does: a close's disk work; the first write over a save kept in place
+    // (its history copy first, with a flush of its own, then the write: do_write); or a descriptor
+    // left open by an open over its NANDFileInfo let go (flushed, closed: leak_descriptor).
+    enum class Kind : uint8_t { close, write, leak } kind = Kind::close;
+    size_t fd = 0;               // Kind::write: the descriptor
+    std::vector<uint8_t> bytes;  // and what the game wrote, copied as it asked
+    FILE* f = nullptr;
+    fs::path target;  // a safe write's: the save its copy replaces (empty: written in place)
+    fs::path copy;    // and the copy
+    fs::path path;    // what the descriptor had open
+    bool write_failed = false, dirty = false, warned = false;
+    int32_t result = kOk;
+    bool mii = false;  // the Mii database was written: told on the guest's thread (mii::game_wrote)
+    // Asynchronous: the callback and its block. Synchronous: whether the answer has come (guest's thread).
+    uint32_t cb = 0, block = 0;
+    bool async = false, answered = false;
+};
+// Never destroyed: the thread is detached (gpu.cpp).
+std::mutex& g_save_lock = *new std::mutex;
+std::condition_variable& g_save_cv = *new std::condition_variable;
+std::deque<std::shared_ptr<Commit>>& g_save_queue = *new std::deque<std::shared_ptr<Commit>>;  // the first is being done
+std::vector<std::shared_ptr<Commit>>& g_save_done = *new std::vector<std::shared_ptr<Commit>>;
+std::atomic<bool> g_save_has_done{false};
+constexpr uint32_t kCloseQueue = 0x00000300u;  // threads in NANDClose or NANDWrite waiting for the save thread (a key of our own)
+// The disk, once the closes asked before have finished (the guest's operations).
+std::unique_lock<std::recursive_mutex> take_disk() {
+    if (g_save_threaded) {
+        std::unique_lock l(g_save_lock);
+        g_save_cv.wait(l, [] { return g_save_queue.empty(); });
+    }
+    return std::unique_lock<std::recursive_mutex>(g_disk);
+}
+
 // ---- the operations, each giving a NAND result
 int32_t do_create(const std::string& path) {
+    const auto disk = take_disk();
     if (odd_path(path)) return kInvalid;
     const fs::path p = host_path(path);
     std::error_code ec;
@@ -237,6 +304,7 @@ int32_t do_create(const std::string& path) {
     return std::fclose(f) == 0 ? kOk : kAccess;
 }
 int32_t do_create_dir(const std::string& path) {
+    const auto disk = take_disk();
     if (odd_path(path)) return kInvalid;
     const fs::path p = host_path(path);
     std::error_code ec;
@@ -247,6 +315,7 @@ int32_t do_create_dir(const std::string& path) {
     return kAccess;
 }
 int32_t do_delete(const std::string& path) {
+    const auto disk = take_disk();
     if (odd_path(path) || absolute(path) == "/") return kInvalid;
     const fs::path p = host_path(path);
     std::error_code ec;
@@ -281,20 +350,23 @@ int32_t do_delete(const std::string& path) {
 // would make a later safe close's rename onto that save fail, which IOS's rename doesn't. What a
 // plain open wrote stays written; a safe open's copy is dropped, never swapped in, as its close
 // never comes. Said in the log, as it's the game's leak.
+void queue_commit(const std::shared_ptr<Commit>& k);
+void run_job(Commit& k);
 void leak_descriptor(size_t fd, uint32_t info) {
     const bool safe = !g_safe_targets[fd].empty();
     rt::log("saves: NANDFileInfo %08X opened again without a close: its descriptor %u on %s is left open, as the Wii "
             "leaves it%s", info, static_cast<unsigned>(fd), qilin::utf8_path(g_paths[fd]).c_str(),
             safe ? " (its safe write is never swapped in)" : "");
-    FILE* f = g_files[fd];
-    const bool dirty = g_dirty[fd] && !safe && !g_write_failed[fd];
-    bool ok = !dirty || rt::sync_file(f);
-    ok = std::fclose(f) == 0 && ok;
-    std::error_code ec;
-    if (safe) fs::remove(safe_copy(g_safe_targets[fd], fd), ec);
-    else if (!ok) rt::log("saves: %s: what the open left behind wrote may not be on the disk", qilin::utf8_path(g_paths[fd]).c_str());
-    if (ok && dirty && g_paths[fd].lexically_normal() == (g_root / mii::kDatabasePath).lexically_normal())
-        mii::game_wrote([](const std::string& line) { rt::log("%s", line.c_str()); });
+    // Its flush (and the Mii database's sharing, if it was that) is the save thread's, as a close's
+    // is: it was the guest's, every thread held while the disk answered.
+    auto k = std::make_shared<Commit>();
+    k->kind = Commit::Kind::leak;
+    k->f = g_files[fd];
+    k->path = g_paths[fd];
+    k->dirty = g_dirty[fd] && !safe && !g_write_failed[fd];
+    if (safe) k->copy = safe_copy(g_safe_targets[fd], fd);
+    if (g_save_threaded) queue_commit(k);
+    else run_job(*k);
     g_safe_targets[fd].clear();
     g_files[fd] = nullptr;
     g_owners[fd] = 0;
@@ -302,6 +374,7 @@ void leak_descriptor(size_t fd, uint32_t info) {
 }
 // mode: 1 read, 2 write, 3 both. `safe` (and writing): through a copy, swapped in on close.
 int32_t do_open(const std::string& path, uint32_t info, uint32_t mode, bool safe = false) {
+    const auto disk = take_disk();  // (a safe open copies the save)
     if (!info || mode < 1 || mode > 3 || odd_path(path)) return kInvalid;
     const fs::path p = host_path(path);
     std::error_code ec;
@@ -309,8 +382,9 @@ int32_t do_open(const std::string& path, uint32_t info, uint32_t mode, bool safe
     size_t fd = 0;
     while (fd < g_files.size() && (g_files[fd] || g_leaked[fd])) ++fd;
     if (fd >= g_owners.size()) return kMaxFd;  // the Wii's limit on open files
-    if (fd == g_files.size()) { g_files.push_back(nullptr); g_safe_targets.emplace_back(); g_paths.emplace_back(); g_modes.push_back(0); g_write_failed.push_back(false); g_dirty.push_back(false); g_leaked.push_back(false); g_warned.push_back(false); }
+    if (fd == g_files.size()) { g_files.push_back(nullptr); g_safe_targets.emplace_back(); g_paths.emplace_back(); g_modes.push_back(0); g_write_failed.push_back(false); g_dirty.push_back(false); g_leaked.push_back(false); g_warned.push_back(false); g_write_pending.push_back(false); }
     g_write_failed[fd] = g_dirty[fd] = g_warned[fd] = false;
+    g_write_pending[fd] = false;  // (take_disk above waited for the save thread)
     safe = safe && mode != 1;
     fs::path open_path = p;
     if (safe) {
@@ -345,58 +419,233 @@ int32_t do_open(const std::string& path, uint32_t info, uint32_t mode, bool safe
     rt::poke32(info, static_cast<uint32_t>(fd));
     return kOk;
 }
-int32_t do_close(uint32_t info) {
-    uint32_t fd;
-    FILE* f = file_of(info, fd);
-    if (!f) return kInvalid;
-    const fs::path target = std::move(g_safe_targets[fd]);
-    g_safe_targets[fd].clear();
-    g_files[fd] = nullptr;
-    g_owners[fd] = 0;
-    rt::poke32(info, 0xFFFFFFFFu);
-    if (target.empty()) {
+bool is_mii_database(const fs::path& p) { return p.lexically_normal() == (g_root / mii::kDatabasePath).lexically_normal(); }
+int32_t write_bytes(size_t fd, FILE* f, const uint8_t* from, uint32_t len);
+// A first write in place (Kind::write): the save's history copy, then the write; refused, as
+// before, when the copy can't be kept.
+void write_in_place(Commit& k) {
+    std::string error;
+    if (!backup_save(g_root, k.path, error)) {
+        if (!g_warned[k.fd]) save_failed(k.path, "a copy of it couldn't be kept before writing over it: " + error);
+        g_warned[k.fd] = true;
+        k.result = kAccess;
+        return;
+    }
+    k.result = write_bytes(k.fd, k.f, k.bytes.data(), static_cast<uint32_t>(k.bytes.size()));
+}
+// A descriptor left open (Kind::leak): what a plain open wrote stays written and flushed; a safe
+// open's copy is dropped.
+void let_go(Commit& k) {
+    bool ok = !k.dirty || rt::sync_file(k.f);
+    ok = std::fclose(k.f) == 0 && ok;
+    std::error_code ec;
+    if (!k.copy.empty()) fs::remove(k.copy, ec);
+    else if (!ok) rt::log("saves: %s: what the open left behind wrote may not be on the disk", qilin::utf8_path(k.path).c_str());
+    k.mii = ok && k.dirty && is_mii_database(k.path);
+    k.result = ok ? kOk : kAccess;
+}
+// The close's disk work (the save thread's, or the guest's without it), under g_disk.
+void commit(Commit& k) {
+    if (k.kind == Commit::Kind::write) return write_in_place(k);
+    if (k.kind == Commit::Kind::leak) return let_go(k);
+    if (k.target.empty()) {
         // Written in place: on the disk before the game is told it's closed, as the console's
-        // flash is (and as a safe write, the Mii database and the settings are), so a power cut
+        // flash is (and as a safe write, the card files and the settings are), so a power cut
         // just after a save doesn't take it.
         errno = 0;
-        bool ok = !g_write_failed[fd] && (!g_dirty[fd] || rt::sync_file(f));
-        ok = std::fclose(f) == 0 && ok;
+        bool ok = !k.write_failed && (!k.dirty || rt::sync_file(k.f));
+        ok = std::fclose(k.f) == 0 && ok;
         // (A failed write was said as it failed; one that only the flush or close finds is said here.)
-        if (!ok && !g_warned[fd]) save_failed(g_paths[fd], "flushing it to the disk failed: " + errno_text(errno));
+        if (!ok && !k.warned) save_failed(k.path, "flushing it to the disk failed: " + errno_text(errno));
         // The Mii database written (its hidden part): shared with the other games (mii_db.hpp).
-        if (ok && g_dirty[fd] && g_paths[fd].lexically_normal() == (g_root / mii::kDatabasePath).lexically_normal())
-            mii::game_wrote([](const std::string& line) { rt::log("%s", line.c_str()); });
-        return ok ? kOk : kAccess;
+        k.mii = ok && k.dirty && is_mii_database(k.path);
+        k.result = ok ? kOk : kAccess;
+        return;
     }
     // A safe write: on the disk first, then one rename makes it the save.
-    const fs::path copy = safe_copy(target, fd);
-    bool synced = rt::sync_file(f) && !g_write_failed[fd];
-    synced = std::fclose(f) == 0 && synced;
+    bool synced = rt::sync_file(k.f) && !k.write_failed;
+    synced = std::fclose(k.f) == 0 && synced;
     std::error_code ec;
     // Nothing written: the save is as it was, whether or not its unused copy can go now (a scanner
     // holding it): told a failure, the game reported a save error for a close with nothing to save.
     // One left behind is taken away at the next start (init_root).
-    if (!g_dirty[fd] && synced) {
-        fs::remove(copy, ec);
-        if (ec) rt::log("saves: the unused copy %s couldn't be removed (%s): it goes at the next start", qilin::utf8_path(copy).c_str(),
+    if (!k.dirty && synced) {
+        fs::remove(k.copy, ec);
+        if (ec) rt::log("saves: the unused copy %s couldn't be removed (%s): it goes at the next start", qilin::utf8_path(k.copy).c_str(),
                         ec.message().c_str());
-        return kOk;
+        k.result = kOk;
+        return;
     }
-    if (synced && !in_tmp(target)) {
+    if (synced && !in_tmp(k.target)) {
         std::string error;
-        if (!backup_save(g_root, target, error)) { rt::log("saves: %s", error.c_str()); synced = false; }
+        if (!backup_save(g_root, k.target, error)) { rt::log("saves: %s", error.c_str()); synced = false; }
     }
-    if (synced) rt::rename_file(copy, target, ec);
+    if (synced) rt::rename_file(k.copy, k.target, ec);
     if (!synced || ec) {
-        if (!g_warned[fd])
-            save_failed(target, (synced ? "replacing it failed: " + ec.message() : std::string("writing, flushing or backing it up failed")) +
-                                    "; the one before it is kept");
-        fs::remove(copy, ec);
-        return kAccess;
+        if (!k.warned)
+            save_failed(k.target, (synced ? "replacing it failed: " + ec.message() : std::string("writing, flushing or backing it up failed")) +
+                                      "; the one before it is kept");
+        fs::remove(k.copy, ec);
+        k.result = kAccess;
+        return;
     }
-    if (target.lexically_normal() == (g_root / mii::kDatabasePath).lexically_normal())
-        mii::game_wrote([](const std::string& line) { rt::log("%s", line.c_str()); });
-    return kOk;
+    k.mii = is_mii_database(k.target);
+    k.result = kOk;
+}
+// A job start to end, under g_disk: its disk work, then the Mii database's sharing when the job
+// put it on the disk (mii::game_wrote: the game's database read, the shared one locked, merged and
+// written with a flush). That was the guest's, at the job's interrupt, with every thread held
+// meanwhile; here it is the save thread's too, and still before anything the game does next on
+// the disk (take_disk waits for the job), so it reads what the job wrote.
+void run_job(Commit& k) {
+    commit(k);
+    if (k.mii) mii::game_wrote([](const std::string& line) { rt::log("%s", line.c_str()); });
+}
+
+void save_loop() {
+    rt::set_thread_role("the save thread");
+    set_this_thread_priority(Priority::high);  // it mostly waits for the disk; the game's save waits on it
+    for (;;) {
+        std::shared_ptr<Commit> k;
+        {
+            std::unique_lock l(g_save_lock);
+            g_save_cv.wait(l, [] { return !g_save_queue.empty(); });
+            k = g_save_queue.front();
+        }
+        const auto t0 = std::chrono::steady_clock::now();
+        {
+            const std::lock_guard disk(g_disk);
+            run_job(*k);
+        }
+        // A slow close is said (the first 20), as the game ran on meanwhile.
+        static unsigned slow_said = 0;
+        if (const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(); ms >= 100.0 && slow_said < 20) {
+            ++slow_said;
+            rt::log("saves: %s %s took %.0f ms on the disk (the game ran on meanwhile)",
+                    k->kind == Commit::Kind::write ? "the first write over" : k->kind == Commit::Kind::leak ? "letting go of" : "closing",
+                    qilin::utf8_path((k->target.empty() ? k->path : k->target).filename()).c_str(), ms);
+        }
+        {
+            std::lock_guard l(g_save_lock);
+            g_save_queue.pop_front();
+            g_save_done.push_back(k);
+            g_save_has_done.store(true, std::memory_order_release);
+        }
+        g_save_cv.notify_all();  // take_disk, finish_saves
+        wake_idle();             // every guest thread may be waiting for it
+    }
+}
+
+void queue_commit(const std::shared_ptr<Commit>& k) {
+    static const bool started = [] {
+        // (No thread to be had is asked for again for two seconds: a save already begun must end.)
+        rt::needed_thread("the save thread", save_loop).detach();
+        // Each safe point: the closes the save thread finished, as interrupts.
+        add_timer_source(
+            [] {
+                if (!g_save_has_done.load(std::memory_order_acquire)) return;
+                std::vector<std::shared_ptr<Commit>> done;
+                {
+                    std::lock_guard l(g_save_lock);
+                    done.swap(g_save_done);
+                    g_save_has_done.store(false, std::memory_order_relaxed);
+                }
+                for (auto& d : done)
+                    post_interrupt([d](Cpu& cc) {
+                        if (d->async) {
+                            if (d->cb) guest_callback(cc, d->cb, static_cast<uint32_t>(d->result), d->block);
+                            return;
+                        }
+                        d->answered = true;  // NANDClose's thread goes on
+                        wake_all(cc, kCloseQueue);
+                    });
+            },
+            [] { return UINT64_MAX; });
+        return true;
+    }();
+    (void)started;
+    {
+        std::lock_guard l(g_save_lock);
+        g_save_queue.push_back(k);
+    }
+    g_save_cv.notify_all();
+}
+
+// A descriptor whose first write the save thread has (Kind::write): whatever the game does with it
+// next waits for that write, as its file and its flags are the save thread's meanwhile. (The other
+// descriptors don't wait: a read of another file goes on as the write is made.)
+void settle(uint32_t info) {
+    if (!info) return;
+    const uint32_t fd = rt::peek32(info);
+    if (fd >= g_write_pending.size() || !g_write_pending[fd]) return;
+    {
+        std::unique_lock l(g_save_lock);
+        g_save_cv.wait(l, [] { return g_save_queue.empty(); });
+    }
+    g_write_pending[fd] = false;
+}
+
+// A close: the descriptor let go on the guest's thread, then the disk work (commit). Null with the
+// result in `result` when there is nothing to put on the disk (a bad descriptor).
+std::shared_ptr<Commit> begin_close(uint32_t info, int32_t& result) {
+    settle(info);
+    uint32_t fd;
+    FILE* f = file_of(info, fd);
+    if (!f) {
+        result = kInvalid;
+        return nullptr;
+    }
+    auto k = std::make_shared<Commit>();
+    k->f = f;
+    k->target = std::move(g_safe_targets[fd]);
+    g_safe_targets[fd].clear();
+    if (!k->target.empty()) k->copy = safe_copy(k->target, fd);
+    k->path = g_paths[fd];
+    k->write_failed = g_write_failed[fd], k->dirty = g_dirty[fd], k->warned = g_warned[fd];
+    g_files[fd] = nullptr;
+    g_owners[fd] = 0;
+    rt::poke32(info, 0xFFFFFFFFu);
+    result = kOk;
+    return k;
+}
+
+// Whether a guest thread is running that can sleep until the save thread answers (not a callback).
+bool can_wait() { return g_save_threaded && guest_can_wait(); }
+// NANDClose: the calling thread waits for the disk work; the others run meanwhile.
+int32_t do_close(Cpu& c, uint32_t info) {
+    int32_t result = kOk;
+    const std::shared_ptr<Commit> k = begin_close(info, result);
+    if (!k) return result;
+    if (!can_wait()) {
+        {
+            const auto disk = take_disk();
+            run_job(*k);
+        }
+        return k->result;
+    }
+    queue_commit(k);
+    while (!k->answered) wait_on(c, kCloseQueue);
+    return k->result;
+}
+// NANDCloseAsync, NANDSafeCloseAsync: the callback once the disk work is done.
+void close_async(Cpu& c, uint32_t info, uint32_t cb, uint32_t block) {
+    int32_t result = kOk;
+    const std::shared_ptr<Commit> k = begin_close(info, result);
+    if (k && g_save_threaded) {
+        rt::poke32(block + 4, cb);
+        k->async = true, k->cb = cb, k->block = block;
+        queue_commit(k);
+        c.r[3] = static_cast<uint32_t>(kOk);
+        return;
+    }
+    if (k) {
+        {
+            const auto disk = take_disk();
+            run_job(*k);
+        }
+        result = k->result;
+    }
+    reply_async(c, result, cb, block);
 }
 // A read of a file opened only for writing, or a write of one opened only for reading, is refused
 // with ACCESS and changes nothing (IOS's file system checks the descriptor's mode first; the
@@ -415,6 +664,7 @@ uint32_t guest_buffer(uint32_t buf, uint32_t len) {
 }
 
 int32_t do_read(uint32_t info, uint32_t buf, uint32_t len) {
+    settle(info);
     uint32_t fd;
     FILE* f = file_of(info, fd);
     if (!f) return kInvalid;
@@ -426,23 +676,8 @@ int32_t do_read(uint32_t info, uint32_t buf, uint32_t len) {
     const size_t n = rt::read_file_to_guest(f, rt::guest_ptr(buf), len);  // (through a host buffer: see file.hpp)
     return std::ferror(f) ? kAccess : static_cast<int32_t>(n);
 }
-int32_t do_write(uint32_t info, uint32_t buf, uint32_t len) {
-    uint32_t fd;
-    FILE* f = file_of(info, fd);
-    if (!f) return kInvalid;
-    if (!(g_modes[fd] & 2)) return kAccess;
-    if (!len) return 0;
-    buf = guest_buffer(buf, len);
-    if (!buf) return kInvalid;
-    if (!g_dirty[fd] && g_safe_targets[fd].empty() && !in_tmp(g_paths[fd])) {
-        std::string error;
-        if (!backup_save(g_root, g_paths[fd], error)) {
-            // (Refused, as the save would be written over without its copy: said as a failed write.)
-            if (!g_warned[fd]) save_failed(g_paths[fd], "a copy of it couldn't be kept before writing over it: " + error);
-            g_warned[fd] = true;
-            return kAccess;
-        }
-    }
+// The write itself (the guest's thread, or the save thread's for a first write in place).
+int32_t write_bytes(size_t fd, FILE* f, const uint8_t* from, uint32_t len) {
     // A write that fails is said once per open (save_failed), with what the system says of it.
     const auto failed = [&](const char* what) {
         g_write_failed[fd] = true;
@@ -457,13 +692,51 @@ int32_t do_write(uint32_t info, uint32_t buf, uint32_t len) {
         failed("positioning it failed: ");
         return kAccess;
     }
-    const size_t n = std::fwrite(rt::guest_ptr(buf), 1, len, f);
+    errno = 0;
+    const size_t n = std::fwrite(from, 1, len, f);
     const bool flushed = std::fflush(f) == 0;
     g_dirty[fd] = true;
     if (!flushed || n != len) failed("writing it failed: ");
-    return flushed && n == len ? static_cast<int32_t>(n) : kAccess;
+    if (flushed && n == len) return static_cast<int32_t>(n);
+    return kAccess;
+}
+// `later`, when given: a first write over a save kept in place (the Mii database, opened with
+// NANDPrivateOpen and written where it is) needs the save's history copy first, a copy of the
+// whole file and a flush, which held every guest thread while the disk answered. That write is then
+// handed back to be the save thread's (Kind::write), its bytes copied now, and the call answered
+// when it is done; the writes after it on the same descriptor (no copy) stay the guest's.
+int32_t do_write(uint32_t info, uint32_t buf, uint32_t len, std::shared_ptr<Commit>* later = nullptr) {
+    const auto disk = take_disk();
+    uint32_t fd;
+    FILE* f = file_of(info, fd);
+    if (!f) return kInvalid;
+    if (!(g_modes[fd] & 2)) return kAccess;
+    if (!len) return 0;
+    buf = guest_buffer(buf, len);
+    if (!buf) return kInvalid;
+    const uint8_t* from = rt::guest_ptr(buf);
+    if (!g_dirty[fd] && g_safe_targets[fd].empty() && !in_tmp(g_paths[fd])) {
+        if (later) {
+            auto k = std::make_shared<Commit>();
+            k->kind = Commit::Kind::write;
+            k->fd = fd, k->f = f, k->path = g_paths[fd];
+            k->bytes.assign(from, from + len);
+            g_write_pending[fd] = true;
+            *later = std::move(k);
+            return kOk;
+        }
+        std::string error;
+        if (!backup_save(g_root, g_paths[fd], error)) {
+            // (Refused, as the save would be written over without its copy: said as a failed write.)
+            if (!g_warned[fd]) save_failed(g_paths[fd], "a copy of it couldn't be kept before writing over it: " + error);
+            g_warned[fd] = true;
+            return kAccess;
+        }
+    }
+    return write_bytes(fd, f, from, len);
 }
 int32_t do_seek(uint32_t info, int32_t offset, uint32_t whence) {  // 0 start, 1 current, 2 end
+    settle(info);
     uint32_t fd;
     FILE* f = file_of(info, fd);
     if (!f) return kInvalid;
@@ -486,6 +759,7 @@ int32_t do_seek(uint32_t info, int32_t offset, uint32_t whence) {  // 0 start, 1
     return kInvalid;
 }
 int32_t do_length(uint32_t info, uint32_t out) {
+    settle(info);
     uint32_t fd;
     FILE* f = file_of(info, fd);
     if (!f) return kInvalid;
@@ -497,6 +771,7 @@ int32_t do_length(uint32_t info, uint32_t out) {
     return kOk;
 }
 int32_t do_move(const std::string& path, const std::string& dir) {
+    const auto disk = take_disk();
     if (odd_path(path) || odd_path(dir)) return kInvalid;
     const fs::path from = host_path(path), destination = host_path(dir);
     const fs::path to = destination / from.filename();
@@ -558,11 +833,27 @@ uint64_t write_ticks(int32_t written) {
     return written <= 0 ? 0 : kTimerHz / 1000 + uint64_t(uint32_t(written)) * kTimerHz / (2u << 20);
 }
 void NANDWrite(Cpu& c) {
-    const int32_t result = do_write(c.r[3], c.r[4], c.r[5]);
+    // A first write in place is the save thread's (do_write): this thread waits for it, the others run.
+    std::shared_ptr<Commit> k;
+    int32_t result = do_write(c.r[3], c.r[4], c.r[5], can_wait() ? &k : nullptr);
+    if (k) {
+        queue_commit(k);
+        while (!k->answered) wait_on(c, kCloseQueue);
+        result = k->result;
+    }
     io_wait(c, write_ticks(result));
     reply(c, result);
 }
-void NANDWriteAsync(Cpu& c) { reply_async(c, do_write(c.r[3], c.r[4], c.r[5]), c.r[6], c.r[7]); }
+void NANDWriteAsync(Cpu& c) {  // (info, buf, len, cb, block): the callback once the write is made
+    const uint32_t cb = c.r[6], block = c.r[7];
+    std::shared_ptr<Commit> k;
+    const int32_t result = do_write(c.r[3], c.r[4], c.r[5], g_save_threaded ? &k : nullptr);
+    if (!k) return reply_async(c, result, cb, block);
+    rt::poke32(block + 4, cb);
+    k->async = true, k->cb = cb, k->block = block;
+    queue_commit(k);
+    c.r[3] = static_cast<uint32_t>(kOk);
+}
 void NANDSeek(Cpu& c) { reply(c, do_seek(c.r[3], static_cast<int32_t>(c.r[4]), c.r[5])); }       // (info, offset, whence)
 void NANDSeekAsync(Cpu& c) { reply_async(c, do_seek(c.r[3], static_cast<int32_t>(c.r[4]), c.r[5]), c.r[6], c.r[7]); }
 void NANDMove(Cpu& c) { reply(c, do_move(guest_string(c.r[3]), guest_string(c.r[4]))); }           // (path, destDir)
@@ -572,11 +863,11 @@ void NANDSetUserData(Cpu& c) { rt::poke32(c.r[3], c.r[4]); }
 void NANDGetUserData(Cpu& c) { c.r[3] = rt::peek32(c.r[3]); }
 void NANDOpen(Cpu& c) { reply(c, do_open(guest_string(c.r[3]), c.r[4], c.r[5])); }                 // (path, info, mode)
 void NANDOpenAsync(Cpu& c) { reply_async(c, do_open(guest_string(c.r[3]), c.r[4], c.r[5]), c.r[6], c.r[7]); }
-void NANDClose(Cpu& c) { reply(c, do_close(c.r[3])); }
-void NANDCloseAsync(Cpu& c) { reply_async(c, do_close(c.r[3]), c.r[4], c.r[5]); }               // (info, cb, block)
+void NANDClose(Cpu& c) { reply(c, do_close(c, c.r[3])); }
+void NANDCloseAsync(Cpu& c) { close_async(c, c.r[3], c.r[4], c.r[5]); }               // (info, cb, block)
 // (path, info, mode, buf, len, cb, block): see the note at the top on "safe".
 void NANDPrivateSafeOpenAsync(Cpu& c) { reply_async(c, do_open(guest_string(c.r[3]), c.r[4], c.r[5], true), c.r[8], c.r[9]); }
-void NANDSafeCloseAsync(Cpu& c) { reply_async(c, do_close(c.r[3]), c.r[4], c.r[5]); }
+void NANDSafeCloseAsync(Cpu& c) { close_async(c, c.r[3], c.r[4], c.r[5]); }
 void NANDGetHomeDir(Cpu& c) {
     std::strcpy(reinterpret_cast<char*>(rt::guest_ptr(c.r[3])), home_dir().c_str());
     reply(c, kOk);
@@ -588,6 +879,7 @@ void NANDGetCurrentDir(Cpu& c) {
 void NANDChangeDir(Cpu& c) { reply(c, do_change_dir(guest_string(c.r[3]))); }
 void NANDChangeDirAsync(Cpu& c) { reply_async(c, do_change_dir(guest_string(c.r[3])), c.r[4], c.r[5]); }  // (path, cb, block)
 int32_t do_get_type(const std::string& path, uint32_t type) {  // 1 file, 2 directory
+    const auto disk = take_disk();
     if (odd_path(path)) return kInvalid;
     const fs::path p = host_path(path);
     std::error_code ec;
@@ -708,7 +1000,31 @@ const Hle kReplacements[] = {
 
 }  // namespace
 
-void nand_init() { init_root(); }
+void nand_init() {
+    init_root();
+    g_finish_saves = finish_saves;  // (before the program ends: os.hpp)
+}
+
+bool finish_saves() {
+    // (Never let go: the program ends after this, and no save may begin in the meantime.)
+    static std::unique_lock<std::recursive_mutex> held(g_disk, std::defer_lock);
+    if (held.owns_lock()) return true;
+    for (int waited = 0; waited < 300; ++waited) {
+        // (The save thread's closes count as being written: a queued one would take the lock after.)
+        bool closing = false;
+        {
+            std::lock_guard l(g_save_lock);
+            closing = !g_save_queue.empty();
+        }
+        if (!closing && held.try_lock()) {
+            if (waited) rt::log("saves: waited %d ms for the game's save to finish before ending", waited * 10);
+            return true;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    rt::log("saves: the game's save didn't finish within 3 s; ending anyway (the copy kept before it is in the save history)");
+    return false;
+}
 
 std::string take_save_warning() {
     if (!g_warning_pending.load(std::memory_order_acquire)) return {};

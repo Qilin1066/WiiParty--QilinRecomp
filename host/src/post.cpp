@@ -9,6 +9,7 @@
 #include <span>
 #include <vector>
 
+#include "qilin/program_name.hpp"
 #include "fsr_constants.hpp"
 #include "post_shaders.inc"
 
@@ -245,6 +246,29 @@ Post::Result Post::prepare(VkImageView source, uint32_t w, uint32_t h, bool smaa
     if (!source || !w || !h) return r;
     const Gpu& gpu = *gpu_;
     fsr = fsr && fsr_upscales(w, h, out_w, out_h);
+    // A pass the graphics card had no memory for stays off at that size (the picture is shown without it: it
+    // ended the game); another size, or the setting off and on again, tries again.
+    if (!smaa) smaa_refused_w_ = smaa_refused_h_ = 0;
+    if (!fsr) fsr_refused_w_ = fsr_refused_h_ = 0;
+    if (smaa && smaa_refused_w_ == w && smaa_refused_h_ == h) smaa = false;
+    if (fsr && fsr_refused_w_ == out_w && fsr_refused_h_ == out_h) fsr = false;
+    const auto make_images = [&](Image* images, size_t count, uint32_t iw, uint32_t ih, VkImageUsageFlags usage, const char* pass) {
+        for (size_t i = 0; i < count; ++i) images[i].destroy(gpu);
+        for (size_t i = 0; i < count; ++i) {
+            images[i] = Image::try_create(gpu, iw, ih, kFormat, usage);
+            if (images[i].image) continue;
+            for (size_t k = 0; k < i; ++k) images[k].destroy(gpu);
+            say_line("Vulkan: the graphics card has no memory left for %s: shown without it", pass);
+            return false;
+        }
+        return true;
+    };
+    const bool smaa_resize = smaa && (smaa_images_[0].width != w || smaa_images_[0].height != h);
+    if (smaa_resize && !make_images(smaa_images_, 3, w, h, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, "SMAA"))
+        smaa = false, smaa_refused_w_ = w, smaa_refused_h_ = h;
+    const bool fsr_resize = fsr && (fsr_images_[0].width != out_w || fsr_images_[0].height != out_h);
+    if (fsr_resize && !make_images(fsr_images_, 2, out_w, out_h, VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, "FSR 1"))
+        fsr = false, fsr_refused_w_ = out_w, fsr_refused_h_ = out_h;
     smaa_ = smaa, fsr_ = fsr;
     if (!smaa && !fsr) return r;
     make_shared();
@@ -253,13 +277,10 @@ Post::Result Post::prepare(VkImageView source, uint32_t w, uint32_t h, bool smaa
     ImageWrites descriptors;
     if (smaa) {
         make_smaa();
-        if (smaa_images_[0].width != w || smaa_images_[0].height != h) {
+        if (smaa_resize) {
             smaa_metrics_[2] = float(w), smaa_metrics_[3] = float(h);
             smaa_metrics_[0] = 1.0f / smaa_metrics_[2], smaa_metrics_[1] = 1.0f / smaa_metrics_[3];
-            for (Image& im : smaa_images_) {
-                im.destroy(gpu);
-                im = Image::create(gpu, w, h, kFormat, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
-            }
+
             // Edge detection and blending read the current picture. All other
             // bindings survive until the intermediate images are recreated.
             descriptors.add(smaa_sets_[1], 0, sampled, linear_, smaa_images_[0].view, read);
@@ -274,12 +295,8 @@ Post::Result Post::prepare(VkImageView source, uint32_t w, uint32_t h, bool smaa
     }
     if (fsr) {
         make_fsr();
-        const bool resize = fsr_images_[0].width != out_w || fsr_images_[0].height != out_h;
+        const bool resize = fsr_resize;
         if (resize) {
-            for (Image& im : fsr_images_) {
-                im.destroy(gpu);
-                im = Image::create(gpu, out_w, out_h, kFormat, VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
-            }
             descriptors.add(fsr_sets_[1], 0, sampled, linear_, fsr_images_[0].view, read);
             for (unsigned pass = 0; pass < 2; ++pass)
                 descriptors.add(fsr_sets_[pass], 1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_NULL_HANDLE, fsr_images_[pass].view,

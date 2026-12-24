@@ -27,6 +27,13 @@ public final class MessagesTest {
         check(Messages.stageFailure("Native compilation", 137, "").contains("lack of memory"), "a compiler killed for memory");
         check(Messages.stageFailure("Native compilation", 134, "").startsWith("Native compilation stopped on signal 6."), "another signal");
         check(Messages.stageFailure("Game recompiler", 2, "").startsWith("Game recompiler failed (exit code 2).\n\nSave"), "nothing said");
+        // A build or an image import short of room, and why an image couldn't be unpacked.
+        check(Messages.buildShortfall(1L << 30, 2L << 30) == null && Messages.buildShortfall(1L << 30, 1L << 30).contains("1280 MB"), "a build's room");
+        check(Messages.imageShortfall(-1, 5) == null && Messages.imageShortfall(1L << 30, 0).contains("choose the image again"), "an image's room");
+        check(Messages.unpackFailure(4, "qilin extract: this image is encrypted\n").contains(".rvz"), "an encrypted image");
+        check(Messages.unpackFailure(4, "a newer format\n").startsWith("a newer format On a PC"), "an image not read here");
+        check(Messages.unpackFailure(2, "\nthe image is cut short\n").equals("the image is cut short"), "another reason, in its own words");
+        check(Messages.unpackFailure(137, "").contains("lack of memory"), "an unpacker killed for memory");
         // Errors are never an empty dialog nor a class name in front; a full phone says so.
         check(Messages.errorText(new NullPointerException()).equals("NullPointerException"), "an error without a message");
         check(Messages.errorText(new java.io.IOException("Cannot open sys.")).equals("Cannot open sys."), "an error's own words");

@@ -34,6 +34,8 @@ bool same(const party::Settings& a, const party::Settings& b) {
         a.trigger_threshold != b.trigger_threshold || a.pointer_deadzone != b.pointer_deadzone || a.rumble_strength != b.rumble_strength ||
         a.volume != b.volume || a.mute_unfocused != b.mute_unfocused || a.language != b.language || a.widescreen != b.widescreen || a.sound != b.sound ||
         a.aspect_w != b.aspect_w || a.aspect_h != b.aspect_h || a.aspect_auto != b.aspect_auto || a.hud != b.hud || a.sound_device != b.sound_device || a.sound_latency_ms != b.sound_latency_ms || a.hud_placement != b.hud_placement || a.hud_inset_x != b.hud_inset_x || a.hud_inset_y != b.hud_inset_y || a.frame_rate != b.frame_rate ||
+        a.window_width != b.window_width || a.window_height != b.window_height || a.window_x != b.window_x || a.window_y != b.window_y ||
+        a.window_maximized != b.window_maximized || a.pause_unfocused != b.pause_unfocused || a.pause_on_disconnect != b.pause_on_disconnect || a.pause_asleep != b.pause_asleep ||
         a.texture_dump != b.texture_dump || a.texture_load != b.texture_load)
         return false;
     for (unsigned c = 0; c < party::kControlCount; ++c) {
@@ -281,6 +283,8 @@ int main() {
         s.controller1 = "guid:n:70616431:0", s.controller2 = "guid:n:70616432:0";
         s.stick_threshold = 20, s.trigger_threshold = 30, s.pointer_deadzone = 10, s.rumble_strength = 45;
         s.volume = 65, s.mute_unfocused = true;
+        s.window_width = 1920, s.window_height = 1080, s.window_x = -1820, s.window_y = 40, s.window_maximized = true;
+        s.pause_unfocused = true, s.pause_on_disconnect = true, s.pause_asleep = true;
         s.smaa = true, s.fsr = true, s.sharpness = 35;
         s.sound_device = "Speakers (High Definition Audio Device)", s.sound_latency_ms = 15;
         s.hud_placement = party::HudPlacement::custom, s.hud_inset_x = 5, s.hud_inset_y = 25;
@@ -406,6 +410,36 @@ int main() {
         changed.look = qilin::host::Look::crt;
         check(party::save_settings(dir, changed) && party::load_settings(dir).look == qilin::host::Look::crt,
               "saving, then loading, keeps a change");
+        {
+            // Nothing changed: the file isn't written again. Edited meanwhile: the edit is kept beside it.
+            const auto file = dir / "wiiparty.ini", aside = dir / "wiiparty.ini.edited";
+            const auto long_ago = std::filesystem::last_write_time(file) - std::chrono::hours(24);
+            std::filesystem::last_write_time(file, long_ago);
+            const auto then = std::filesystem::last_write_time(file);
+            check(party::save_settings(dir, changed) && std::filesystem::last_write_time(file) == then, "settings that didn't change aren't written again");
+            {
+                std::ofstream edit(file, std::ios::app | std::ios::binary);
+                edit << "# my own line\n";
+            }
+            party::Settings next = changed;
+            next.volume = 61;
+            check(party::save_settings(dir, next) && std::filesystem::exists(aside), "an edit made while the game ran is kept as wiiparty.ini.edited");
+            std::ifstream in(aside, std::ios::binary);
+            const std::string kept((std::istreambuf_iterator<char>(in)), {});
+            check(kept.find("# my own line") != std::string::npos && party::load_settings(dir).volume == 61, "with the edit in it, and the new settings in the file");
+            in.close();
+            std::filesystem::remove(aside);
+            next.volume = 62;
+            check(party::save_settings(dir, next) && !std::filesystem::exists(aside), "the game's own changes aren't taken for an edit");
+        }
+        {
+            party::Settings s2 = party::default_settings();
+            check(party::changed_settings(s2).empty(), "the defaults have nothing changed");
+            s2.volume = 40, s2.sound_device = "Alex's headphones";
+            const auto lines = party::changed_settings(s2);
+            check(lines.size() == 2 && lines[0] == "controls.sound_device = (set)" && lines[1] == "controls.volume = 40",
+                  "a report has the changed settings, and no device's own name");
+        }
         std::filesystem::remove_all(dir);
     }
     {
@@ -416,6 +450,7 @@ int main() {
         std::filesystem::remove_all(dir);
         std::filesystem::create_directories(dir);
         party::Settings changed = party::load_settings(dir);
+        check(changed.first_start && !party::load_settings(dir).first_start, "the first start is known, once");
         check(std::filesystem::exists(dir / "wiiparty.ini"), "the defaults are written in a Unicode-named folder");
         changed.look = qilin::host::Look::crt;
         check(party::save_settings(dir, changed) && party::load_settings(dir).look == qilin::host::Look::crt &&

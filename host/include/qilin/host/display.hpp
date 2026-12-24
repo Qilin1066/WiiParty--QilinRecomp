@@ -31,6 +31,11 @@ public:
     struct Options {
         const char* title = "Wii Play";
         uint32_t width = 1280, height = 720;  // the window's, or the headless target's, size
+        // The window's place on the desktop (its top left corner), as last left; kCentered: centred
+        // on its display. A place no display shows any more (a monitor unplugged) is centred too.
+        static constexpr int kCentered = -32768;
+        int x = kCentered, y = kCentered;
+        bool maximized = false;
         bool headless = false;
         bool fullscreen = false;              // borderless, at the desktop's mode
         std::string monitor;                  // the display's name; empty or missing: the main one
@@ -42,8 +47,10 @@ public:
     Display(const Display&) = delete;
     Display& operator=(const Display&) = delete;
 
-    // Handle the window's events. False once the player has closed it.
+    // Handle the window's events. False when the player has closed it (again at each further close).
     bool poll();
+    // How many times closing it was asked for so far (the close button, Alt+F4, the system).
+    int close_requests() const;
     // Every controller SDL lists is opened (the first listed can be a virtual
     // pad or a wheel's base, with the player's real one after it).
     // The buttons held on all of them together and the mouse's left button
@@ -150,6 +157,9 @@ public:
     void set_picture(const Picture& p);
     const Picture& picture() const;
     bool fullscreen() const;
+    // The window as it is now, for the next start: false (nothing set) without a window, in full
+    // screen or minimized (then its size isn't the one to keep).
+    bool window_geometry(int& x, int& y, uint32_t& width, uint32_t& height, bool& maximized) const;
     void set_fullscreen(bool on);
     // True once after the window entered or left full screen, however it did
     // (F11, Alt+Enter, the menu, the window manager): for saving the setting.
@@ -166,6 +176,16 @@ public:
     // Called with every SDL event (an SDL_Event*) before the display's own
     // handling; true: taken, the display ignores it.
     void set_event_hook(std::function<bool(const void* sdl_event)> hook);
+    // What the game gets of a controller's buttons (its SDL id, its buttons as held): the settings menu
+    // keeps back the Back and Start that open it (menu_shortcut.hpp). The menu itself sees them all.
+    void set_pad_filter(std::function<uint32_t(uint32_t id, uint32_t buttons)> filter);
+    // Linux: controllers that are connected but that this account may not read, by name (looked for
+    // again at most every three seconds). None elsewhere.
+    const std::vector<std::string>& refused_pads();
+    // Called while the window is being moved or resized where the system holds the message pump
+    // meanwhile (Windows: poll doesn't return until the mouse is let go), about every 10 ms, to
+    // keep drawing and presenting then. Never re-entered.
+    void set_live_resize(std::function<void()> step);
     // Called inside each present's drawing (dynamic rendering into the window
     // image, after the picture), to draw over it.
     void set_overlay(std::function<void(VkCommandBuffer)> overlay);
@@ -187,7 +207,23 @@ bool use_controller_db(const char* folder);
 // are (UNORM: the picture is gamma-encoded already, and an _SRGB format would encode it again) in
 // sRGB's colour space; 8 bits a channel where offered, else 10 or 16 (a display offering only those);
 // failing those, the first in sRGB's colour space, else the first. UNDEFINED if none is offered.
+// A single UNDEFINED (the surface leaving it to the program) is taken as 8-bit UNORM.
 VkSurfaceFormatKHR choose_surface_format(const std::vector<VkSurfaceFormatKHR>& formats);
+
+// The present mode, of those the surface offers: with vsync FIFO; without, on a variable-refresh
+// display immediate (so the display keeps following the pictures), else mailbox (no tearing), else
+// immediate, else FIFO after all.
+VkPresentModeKHR present_mode(const std::vector<VkPresentModeKHR>& modes, bool vsync, bool variable_refresh);
+
+// The size of the window's images where the picture is drawn unturned into a surface the system
+// shows turned (`current`): Android can give such a surface's size the screen's own way round, and
+// the images are then the window's (`w` by `h`). As it is otherwise, or past what the surface takes.
+VkExtent2D unturned_extent(VkExtent2D extent, VkSurfaceTransformFlagBitsKHR pre, VkSurfaceTransformFlagBitsKHR current, int w, int h,
+                           VkExtent2D most);
+
+// A window's size, smaller where the display's free area (`free_w` by `free_h`, less the taskbar) can't
+// hold it: nine tenths of it at most, the shape kept.
+void fit_window(uint32_t& w, uint32_t& h, int free_w, int free_h);
 
 // A controller's key (controllers() and the settings' choice), from `family` (its kind and serial,
 // or its name where it has none) and a number telling identical ones apart: the number it had when

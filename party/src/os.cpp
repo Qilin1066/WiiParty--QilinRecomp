@@ -37,6 +37,7 @@
 #include "rom_font.hpp"
 #include "sdk.hpp"
 #include "qilin/rt/report.hpp"
+#include "qilin/rt/thread.hpp"
 
 namespace party {
 namespace rt = qilin::rt;
@@ -106,17 +107,25 @@ void OSPanic(Cpu& c) {  // OSPanic(file, line, format, ...): the format isn't ex
               reinterpret_cast<const char*>(rt::guest_ptr(c.r[5])));
 }
 
-// ---- the reset and power buttons: the window's close button will be POWER.
-uint32_t g_reset_cb = 0, g_power_cb = 0;
-void OSSetResetCallback(Cpu& c) {
-    const uint32_t was = g_reset_cb;
-    g_reset_cb = c.r[3];
-    c.r[3] = was;
+// ---- the reset and power buttons (press_power_button, os.hpp): the window's close is POWER.
+// Atomic: the host's thread reads whether there is a callback to press for.
+std::atomic<uint32_t> g_reset_cb{0}, g_power_cb{0};
+std::atomic<bool> g_reset_pressed{false}, g_power_pressed{false};
+void OSSetResetCallback(Cpu& c) { c.r[3] = g_reset_cb.exchange(c.r[3]); }
+void OSSetPowerCallback(Cpu& c) { c.r[3] = g_power_cb.exchange(c.r[3]); }
+// At a safe point: a press since the last one becomes the button's interrupt, which calls the
+// callback set then (none, if the game has taken it away meanwhile).
+void post_button(std::atomic<bool>& pressed, std::atomic<uint32_t>& callback) {
+    if (!pressed.load(std::memory_order_relaxed) || !pressed.exchange(false, std::memory_order_acq_rel)) return;
+    post_interrupt([&callback](Cpu& c) {
+        if (const uint32_t fn = callback.load(std::memory_order_relaxed)) guest_callback(c, fn, 0, 0);
+    });
 }
-void OSSetPowerCallback(Cpu& c) {
-    const uint32_t was = g_power_cb;
-    g_power_cb = c.r[3];
-    c.r[3] = was;
+bool press_button(std::atomic<bool>& pressed, const std::atomic<uint32_t>& callback) {
+    if (!callback.load(std::memory_order_relaxed)) return false;
+    pressed.store(true, std::memory_order_release);
+    wake_idle();  // (every thread may be waiting: the idle loop takes it at once; a busy loop at its next back edge)
+    return true;
 }
 
 // ---- memory sizes, as IOS left them in low memory
@@ -544,6 +553,9 @@ std::span<const rt::Provided> os_replacements() {
 
 uint32_t os_error_handler(uint32_t error) { return error < 17 ? g_error_handlers[error] : 0; }
 
+bool press_power_button() { return press_button(g_power_pressed, g_power_cb); }
+bool press_reset_button() { return press_button(g_reset_pressed, g_reset_cb); }
+
 void post_interrupt(std::function<void(Cpu&)> work) { g_pending.push_back(std::move(work)); }
 
 bool call_interrupt_handler(Cpu& c, uint32_t n) {
@@ -628,7 +640,7 @@ std::atomic<bool> g_pause_asked{false};
 std::mutex& g_pause_lock = *new std::mutex;
 std::condition_variable& g_pause_cv = *new std::condition_variable;
 bool g_parked = false;  // under g_pause_lock
-bool g_menu_pause = false, g_background_pause = false;  // who asks; under g_pause_lock
+bool g_menu_pause = false, g_background_pause = false, g_focus_pause = false;  // who asks; under g_pause_lock
 }  // namespace
 
 namespace {
@@ -660,7 +672,7 @@ void ask_pause(bool& reason, bool on) {
     {
         std::lock_guard l(g_pause_lock);
         reason = on;
-        asked = g_menu_pause || g_background_pause;
+        asked = g_menu_pause || g_background_pause || g_focus_pause;
         g_pause_asked.store(asked, std::memory_order_relaxed);
     }
     g_pause_cv.notify_all();
@@ -670,6 +682,7 @@ void ask_pause(bool& reason, bool on) {
 
 void request_pause(bool on) { ask_pause(g_menu_pause, on); }
 void request_background_pause(bool on) { ask_pause(g_background_pause, on); }
+void request_focus_pause(bool on) { ask_pause(g_focus_pause, on); }
 
 bool game_parked() {
     std::lock_guard l(g_pause_lock);
@@ -910,6 +923,8 @@ bool in_interrupt() { return g_in_interrupt; }
 
 namespace {
 void poll_timers() {
+    post_button(g_power_pressed, g_power_cb);
+    post_button(g_reset_pressed, g_reset_cb);
     for (const auto& timer : g_timers) timer.poll();
 }
 
@@ -1063,7 +1078,7 @@ void start_poll_clock() {
     const char* mode = std::getenv("PARTY_POLL");
     if ((mode && *mode == '0') || replay()) return;  // (PARTY_REPLAY: the clock's readings set the flag, replay_due)
     if (mode && std::strcmp(mode, "ms") == 0) {
-        std::thread([] {
+        rt::needed_thread("the poll clock", [] {
             rt::set_thread_role("the poll clock");
             for (;;) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -1074,7 +1089,7 @@ void start_poll_clock() {
         return;
     }
     g_clock_running.store(true, std::memory_order_relaxed);
-    std::thread(clock_main).detach();
+    rt::needed_thread("the poll clock", clock_main).detach();
 }
 
 bool deliver_interrupts_idle(Cpu& c) {

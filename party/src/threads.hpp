@@ -18,6 +18,10 @@ std::span<const qilin::rt::Provided> thread_replacements();
 void wait_on(qilin::rt::Cpu& c, uint32_t queue);
 void wake_all(qilin::rt::Cpu& c, uint32_t queue);
 
+// Whether the running guest thread can sleep here with the others going on: not in an interrupt's
+// work, with interrupts or the scheduler off, nor before the threads are set up.
+bool guest_can_wait();
+
 // A synchronous call into IOS (a NAND write) that the runtime has already done: the running
 // thread sleeps `ticks` of the time base, as the console's thread waits that long for IOS's
 // reply, so the game's other threads run meanwhile. Wii Party's save thread sets a busy flag,

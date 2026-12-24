@@ -254,8 +254,10 @@ bool wake_waiters(uint32_t queue) {
     if (it == g_waiters.end() || it->second.empty()) return false;
     auto woken = std::move(it->second);
     g_waiters.erase(it);
+    // (Only those still asleep on this queue: one woken another way that sleeps on another queue
+    // by now was readied from there, and listed there still.)
     for (Thread* t : woken)
-        if (t->state == kWaiting) make_ready(t);
+        if (t->state == kWaiting && t->waiting_on == queue) make_ready(t);
     if (g_owned.contains(queue)) recompute_priorities();
     return true;
 }
@@ -643,6 +645,9 @@ void OSWakeupThread(Cpu& c) { wake_all(c, c.r[3]); }
 void OSInitThreadQueue(Cpu& c) {
     rt::poke32(c.r[3], 0);
     rt::poke32(c.r[3] + 4, 0);
+    // A queue made again where an old one was (a stack object): its sleepers aren't this one's,
+    // as OSInitMutex and OSInitMessageQueue already forget theirs.
+    g_waiters.erase(c.r[3]);
 }
 
 // (OSTime ticks): r3:r4. As the OS's (Wii Play 8004F180): an alarm set for the time, whose
@@ -788,13 +793,16 @@ void OSInitMessageQueue(Cpu& c) {  // (mq, msgArray, msgCount)
 }
 void OSSendMessage(Cpu& c) {  // (mq, msg, flags) -> BOOL; flags & 1: block
     const uint32_t mq = c.r[3], msg = c.r[4], flags = c.r[5];
-    const uint32_t count = rt::peek32(mq + 0x14);
-    while (rt::peek32(mq + 0x1C) >= count) {
+    // (The queue's size read again after each sleep: one made again meanwhile, with another size,
+    // was written through the old one, past its array, or divided by a size of 0.)
+    uint32_t count = rt::peek32(mq + 0x14);
+    while (count == 0 || rt::peek32(mq + 0x1C) >= count) {
         if (!(flags & 1)) {
             c.r[3] = 0;
             return;
         }
         sleep_on(c, mq);
+        count = rt::peek32(mq + 0x14);
     }
     const uint32_t used = rt::peek32(mq + 0x1C);
     rt::poke32(rt::peek32(mq + 0x10) + 4 * ((rt::peek32(mq + 0x18) + used) % count), msg);
@@ -804,13 +812,16 @@ void OSSendMessage(Cpu& c) {  // (mq, msg, flags) -> BOOL; flags & 1: block
 }
 void OSJamMessage(Cpu& c) {  // (mq, msg, flags): to the front
     const uint32_t mq = c.r[3], msg = c.r[4], flags = c.r[5];
-    const uint32_t count = rt::peek32(mq + 0x14);
-    while (rt::peek32(mq + 0x1C) >= count) {
+    // (The queue's size read again after each sleep: one made again meanwhile, with another size,
+    // was written through the old one, past its array, or divided by a size of 0.)
+    uint32_t count = rt::peek32(mq + 0x14);
+    while (count == 0 || rt::peek32(mq + 0x1C) >= count) {
         if (!(flags & 1)) {
             c.r[3] = 0;
             return;
         }
         sleep_on(c, mq);
+        count = rt::peek32(mq + 0x14);
     }
     const uint32_t first = (rt::peek32(mq + 0x18) + count - 1) % count;
     rt::poke32(mq + 0x18, first);
@@ -943,10 +954,12 @@ void wake_all(Cpu& c, uint32_t queue) {
     if (wake_waiters(queue)) reschedule(c);
 }
 
+bool guest_can_wait() { return g_current && !in_interrupt() && interrupts_enabled() && g_scheduler_off <= 0; }
+
 void io_wait(Cpu& c, uint64_t ticks) {
     // Not from an interrupt's work, with interrupts off or the scheduler off (no switch is taken
     // there), nor before the threads are set up: those run on, as the call has finished anyway.
-    if (ticks == 0 || !g_current || in_interrupt() || !interrupts_enabled() || g_scheduler_off > 0) return;
+    if (ticks == 0 || !guest_can_wait()) return;
     const uint32_t r3 = c.r[3], r4 = c.r[4];
     c.r[3] = static_cast<uint32_t>(ticks >> 32);
     c.r[4] = static_cast<uint32_t>(ticks);

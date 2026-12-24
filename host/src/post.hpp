@@ -57,6 +57,8 @@ private:
     VkPipeline fsr_pipelines_[2] = {};
     VkDescriptorSet fsr_sets_[2] = {};
     Image fsr_images_[2];
+    // The sizes the graphics card had no memory for (prepare).
+    uint32_t smaa_refused_w_ = 0, smaa_refused_h_ = 0, fsr_refused_w_ = 0, fsr_refused_h_ = 0;
     // The next record().
     bool smaa_ = false, fsr_ = false;
     float smaa_metrics_[4] = {};

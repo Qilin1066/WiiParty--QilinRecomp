@@ -3,11 +3,13 @@
 // a stack overflow, which needs the handler's own stack (prepare_crash_stack).
 // And the log file's size: it stops taking lines at 64 MiB, but a crash's report is still written.
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <random>
+#include <stdexcept>
 #include <string>
 #include <thread>
 
@@ -39,7 +41,7 @@ int deeper(int n) {
 int main(int argc, char** argv) {
     namespace rt = qilin::rt;
     if (argc != 2) {
-        std::fprintf(stderr, "usage: qilin_crash_report_test overflow|fault|fiber-overflow|fiber-fault|log\n");
+        std::fprintf(stderr, "usage: qilin_crash_report_test overflow|fault|fiber-overflow|fiber-fault|abort|exception|two|log\n");
         return 2;
     }
     if (std::strcmp(argv[1], "log") == 0) {
@@ -82,6 +84,18 @@ int main(int argc, char** argv) {
     rt::install_crash_handler();
     rt::set_build("the test's build 1.2.3");  // (named in the report, the platform after it)
     const bool overflow = std::strcmp(argv[1], "overflow") == 0 || std::strcmp(argv[1], "fiber-overflow") == 0;
+    // What ended the program with no report: a library's std::abort, and an exception nothing caught.
+    if (std::strcmp(argv[1], "abort") == 0) std::abort();
+    if (std::strcmp(argv[1], "exception") == 0) throw std::runtime_error("the test's exception");
+    // Two threads crashing at once: one report, whole.
+    if (std::strcmp(argv[1], "two") == 0) {
+        std::thread other([] {
+            rt::set_thread_role("the test's thread");
+            *g_nowhere = 1;
+        });
+        *g_nowhere = 2;
+        other.join();
+    }
     // On a fiber, as each guest thread's code runs: out of reach of the thread's outermost frame.
     const bool on_fiber = std::strncmp(argv[1], "fiber-", 6) == 0;
     std::thread([overflow, on_fiber] {

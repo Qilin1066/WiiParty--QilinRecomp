@@ -87,6 +87,34 @@ final class Messages {
             + (free >> 20) + " MB free. Free some space, then choose the folder again.";
     }
 
+    // The same for a build on the phone, which needs `size` bytes at its peak.
+    static String buildShortfall(long size, long free) {
+        if (size < 0 || free < 0 || size + SPARE <= free) return null;
+        return "Building the game needs about " + megabytesUp(size + SPARE) + " MB of free storage; this phone has "
+            + (free >> 20) + " MB free. Free some space, then build again.";
+    }
+
+    // The same for a disc image's copy and the disc unpacked from it, `size` bytes together.
+    static String imageShortfall(long size, long free) {
+        if (size < 0 || free < 0 || size + SPARE <= free) return null;
+        return "The disc image's copy and its unpacked disc need about " + megabytesUp(size + SPARE) + " MB of free storage; this phone has "
+            + (free >> 20) + " MB free. Free some space, then choose the image again.";
+    }
+
+    // Why `qilin extract` stopped, for the player: its last line said why; exit 4 is an image it
+    // can't unpack here (an encrypted one most often, which this project never decrypts).
+    static String unpackFailure(int code, String output) {
+        String reason = lastLine(output);
+        if (code == 4 && reason.contains("encrypted"))
+            return "This disc image keeps the game encrypted (an .iso, .wbfs or .ciso of a retail disc), which this phone "
+                + "can't read. Convert it to .rvz in Dolphin on a PC (right-click the game, Convert File, RVZ) and choose that.";
+        if (code == 4)
+            return (reason.isEmpty() ? "This disc image can't be unpacked on the phone." : reason)
+                + " On a PC, extract the disc with Dolphin (or convert it to .rvz) and choose that instead.";
+        if (code == 137 || code == 9) return stageFailure("Unpacking the disc image", code, output);
+        return reason.isEmpty() ? "The disc image couldn't be unpacked (" + code + "). See the troubleshooting log." : reason;
+    }
+
     // The copy's progress line: with the whole size when it is known.
     static String copyProgress(long copied, long size) {
         long mb = copied >> 20;

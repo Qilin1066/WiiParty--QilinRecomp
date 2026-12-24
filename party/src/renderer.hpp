@@ -15,7 +15,8 @@ inline constexpr VkImageLayout kXfbLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPT
 
 class Renderer {
 public:
-    // `scale`: the EFB's resolution as a multiple of the console's 640x528. `msaa`: set_msaa's.
+    // `scale`: the EFB's resolution as a multiple of the console's 640x528 (scale(): lower where the
+    // graphics card has no memory for it). `msaa`: set_msaa's.
     Renderer(qilin::host::Gpu& gpu, unsigned scale, unsigned anisotropy = 1, unsigned msaa = 1);
     ~Renderer();
     Renderer(const Renderer&) = delete;
@@ -40,6 +41,8 @@ public:
     void discard_held();
     const interp::Blender::Counts& pairing() const;
     double between_gpu_ms() const;
+    // The EFB's resolution drawn at: the constructor's, or less where the graphics card hadn't the memory for it.
+    unsigned scale() const;
     // The latest external frame buffer copied to `address` (in
     // kXfbLayout, with sampled usage), or null if there's none.
     const qilin::host::Image* xfb(uint32_t address) const;

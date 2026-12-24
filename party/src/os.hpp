@@ -13,8 +13,10 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <mutex>
 
 #include "qilin/rt/file_worker.hpp"
+#include "qilin/rt/report.hpp"
 #include "qilin/rt/system.hpp"
 
 namespace party {
@@ -22,10 +24,26 @@ namespace party {
 // Run just before the program ends without destructors (the game leaving,
 // a reset, the window closing): main.cpp saves the pipeline cache there.
 inline void (*g_before_exit)() = nullptr;
+// The save the game is writing finishes first (nand.cpp sets it: finish_saves).
+inline bool (*g_finish_saves)() = nullptr;
 inline void before_exit() {
+    // One thread ends the program: the game leaving by itself while the main thread closes it (or the
+    // other way round) waits here for the end the first one makes. Never let go.
+    static std::recursive_mutex& ending = *new std::recursive_mutex;
+    ending.lock();
+    if (g_finish_saves) (void)g_finish_saves();
     if (g_before_exit) g_before_exit();
     qilin::rt::wait_for_files();  // the settings, an F9 capture (file_worker.hpp)
+    qilin::rt::flush_log();       // (the log's lines are written by threads of its own)
 }
+
+// The console's POWER and RESET buttons, pressed from the host (main.cpp: the window closing, the
+// settings menu's Quit, Ctrl+C). The game's callback (OSSetPowerCallback's, OSSetResetCallback's)
+// runs as the console's button interrupt runs it, at the guest's next safe point, with interrupts
+// off; the game then ends what it has in hand (a save among it) and calls OSShutdownSystem. False
+// when the game has set no callback (nothing will come of the press): from any thread.
+bool press_power_button();
+bool press_reset_button();
 
 // The refresh of the display the window is on, in Hz (0 when unknown or
 // without vsync), and whether the retraces are locked to it: for the F3 overlay.
@@ -93,6 +111,8 @@ void request_pause(bool on);
 // The same for the app in the background (iPadOS: main.cpp), a reason of its
 // own: the game stays parked until neither asks.
 void request_background_pause(bool on);
+// And for the window without the focus ([display] pause_unfocused), a reason of its own too.
+void request_focus_pause(bool on);
 bool game_parked();
 void park_if_requested();  // the guest's thread, at each retrace  // ticks since 1 January 2000, 00:00 local time, as on the console
 // Days since 1970-01-01 of a Gregorian date, and back.

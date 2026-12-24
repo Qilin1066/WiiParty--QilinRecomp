@@ -52,7 +52,7 @@ constexpr uint32_t kDetachThread = 0x80208D00u, kIsThreadTerminated = 0x80208D10
                    kSetSwitchThreadCallback = 0x80208D30u, kCalendarTimeToTicks = 0x80209600u, kNetGetCalendar = 0x80209604u;
 // Thread queues, and the scheduler switch Wii Sports Resort's OS has replaced.
 constexpr uint32_t kSleepThread = 0x80208D40u, kWakeupThread = 0x80208D50u, kDisableScheduler = 0x80208D60u,
-                   kEnableScheduler = 0x80208D70u;
+                   kEnableScheduler = 0x80208D70u, kSetPowerCallback = 0x80208D80u;
 
 uint32_t symbol(std::string_view name) {
     static const struct {
@@ -76,7 +76,7 @@ uint32_t symbol(std::string_view name) {
         {"OSCancelAlarm", kCancelAlarm}, {"__OSSetInterruptHandler", kSetInterruptHandler},
         {"__OSMaskInterrupts", kMaskInterrupts}, {"__OSUnmaskInterrupts", kUnmaskInterrupts},
         {"OSSleepThread", kSleepThread}, {"OSWakeupThread", kWakeupThread}, {"OSDisableScheduler", kDisableScheduler},
-        {"OSEnableScheduler", kEnableScheduler},
+        {"OSEnableScheduler", kEnableScheduler}, {"OSSetPowerCallback", kSetPowerCallback},
     };
     for (const auto& s : kTable)
         if (name == s.name) return s.address;
@@ -130,7 +130,7 @@ constexpr uint32_t kFnHigh = 0x80004000u, kFnLowSender = 0x80004010u, kFnMutexTa
 constexpr uint32_t kFnResumeA = 0x800040F0u, kFnLoopingHandler = 0x80004100u, kFnSwitch = 0x80004110u;
 constexpr uint32_t kFnJoiner = 0x80004120u, kFnSelfCancel = 0x80004130u, kFnSleeper = 0x80004140u;
 constexpr uint32_t kFnPeriodic = 0x80004200u, kFnInterrupt = 0x80004210u, kFnWake = 0x80004220u,
-                   kFnWhichAlarm = 0x80004230u;
+                   kFnWhichAlarm = 0x80004230u, kFnQueueSleeper = 0x80004240u, kFnPower = 0x80004250u;
 
 // A lifted loop as qilin lift emits it: each time round its back edge tests
 // the poll flag and, when it's set, calls the poll hook (a safe point).
@@ -271,6 +271,12 @@ void fn_sleeper(Cpu& c) {  // sleeps a second
     os(c, kSleepTicks, 0, static_cast<uint32_t>(party::kTimerHz));
     note("woke");
 }
+void fn_queue_sleeper(Cpu& c) {  // sleeps on the queue
+    note("on the queue");
+    os(c, kSleepThread, kSleepQueue);
+    note("off the queue");
+}
+void fn_power(Cpu& c) { note(std::string("power ") + (party::in_interrupt() ? "in an interrupt" : "FAIL") + (c.r[3] ? " FAIL" : "")); }
 void fn_self_cancel(Cpu& c) {
     os(c, kCancelThread, os(c, kGetCurrentThread));
     note("FAIL a thread went on after cancelling itself");
@@ -305,7 +311,7 @@ const rt::FunctionEntry kFunctions[] = {  // sorted by address
     {kFnResumeA, fn_resume_a}, {kFnLoopingHandler, fn_looping_handler}, {kFnSwitch, fn_switch},
     {kFnJoiner, fn_joiner}, {kFnSelfCancel, fn_self_cancel}, {kFnSleeper, fn_sleeper},
     {kFnPeriodic, fn_periodic}, {kFnInterrupt, fn_interrupt}, {kFnWake, fn_wake},
-    {kFnWhichAlarm, fn_which_alarm},
+    {kFnWhichAlarm, fn_which_alarm}, {kFnQueueSleeper, fn_queue_sleeper}, {kFnPower, fn_power},
     STUB(kCreateAlarm),
     STUB(kSetAlarm),
     STUB(kSetPeriodicAlarm),
@@ -342,6 +348,7 @@ const rt::FunctionEntry kFunctions[] = {  // sorted by address
     STUB(kWakeupThread),
     STUB(kDisableScheduler),
     STUB(kEnableScheduler),
+    STUB(kSetPowerCallback),
     STUB(kSuspendThread),
     STUB(kSleepTicks),
     STUB(kGetTime),
@@ -548,6 +555,36 @@ void test_join(Cpu& c) {
     expect("OSJoinThread: one joiner, state 0 once joined or detached and ended; a self-cancel stores no value",
            {"main join 0", "high 7", "B join 1 42", "A state 0 terminated 1", "again 0", "high 9", "detached state 0 val FFFFFFFF",
             "self-cancel join 1 -1"});
+}
+
+// A thread queue made again over an old one (a stack object): whoever slept on the old one isn't
+// woken from the new. (In the OS too the new queue's head is empty.)
+void test_queue_made_again(Cpu& c) {
+    os(c, kInitCond, kSleepQueue);
+    create(c, kThreadA, kFnQueueSleeper, 0, kStackA, 8);
+    os(c, kResumeThread, kThreadA);
+    os(c, kWakeupThread, kSleepQueue);
+    os(c, kJoinThread, kThreadA, 0);
+    create(c, kThreadA, kFnQueueSleeper, 0, kStackA, 8);
+    os(c, kResumeThread, kThreadA);
+    os(c, kInitCond, kSleepQueue);
+    os(c, kWakeupThread, kSleepQueue);
+    note("still asleep");
+    os(c, kCancelThread, kThreadA);
+    expect("a thread queue made again has none of the old one's sleepers",
+           {"on the queue", "off the queue", "on the queue", "still asleep"});
+}
+
+// The window's close is the console's POWER button (press_power_button): the game's callback, once, as an
+// interrupt; with none set, false and nothing.
+void test_power_button(Cpu& c) {
+    note(party::press_power_button() ? "FAIL pressed with no callback" : "no callback");
+    os(c, kSetPowerCallback, kFnPower);
+    note(party::press_power_button() ? "pressed" : "FAIL not pressed");
+    os(c, kYieldThread);
+    os(c, kYieldThread);
+    note("was " + std::string(os(c, kSetPowerCallback, 0) == kFnPower ? "it" : "FAIL"));
+    expect("the POWER button calls the game's callback as an interrupt, once", {"no callback", "pressed", "power in an interrupt", "was it"});
 }
 
 void test_priority_detach_switch(Cpu& c) {
@@ -1009,6 +1046,8 @@ int main(int argc, char** argv) {
     test_exit(c);
     test_join(c);
     test_priority_detach_switch(c);
+    if (party::game().sdk == party::Sdk::rvl_2009) test_queue_made_again(c);
+    test_power_button(c);
     test_cancellation(c);
     test_donation_withdrawal(c);
     test_alarm_and_sleep(c);
