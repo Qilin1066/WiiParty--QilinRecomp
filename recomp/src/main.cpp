@@ -409,7 +409,7 @@ sdk::Result find_sdk(const Dol& dol, const std::string& sha1, const Disc& disc, 
     return r;
 }
 // "a supported build", "an unchecked build".
-std::string a_build(std::string_view standing) { return std::format("{} {} build", standing.starts_with('u') ? "an" : "a", standing); }
+std::string a_build(std::string_view standing) { return std::format("{} {} build", standing.starts_with('e') ? "an" : "a", standing); }
 // What the game needs and wasn't found, by name; where a known build's table says otherwise.
 std::string sdk_failure(const sdk::Result& r, const Disc& disc) {
     std::string text = std::format("{} revision {} ({}", disc.id, revision_text(disc.revision), a_build(r.standing()));

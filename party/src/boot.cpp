@@ -147,9 +147,9 @@ std::filesystem::path load_game(const std::filesystem::path& given) {
     if (boot[7] != g.revision)
         rt::log("disc: partition revision %u has the same main.dol as this build", unsigned(boot[7]));
     if (g.standing != Standing::supported)
-        rt::log("disc: %s is %s: not tried with this port, its addresses found by their shape when it was built. Anything "
+        rt::log("disc: %s is %s: not officially supported, its addresses found by their shape when it was built. Anything "
                 "that goes wrong may be this build's own.",
-                want().c_str(), g.standing == Standing::described ? "a build described from a decompilation's map" : "a build taken unchecked");
+                want().c_str(), g.standing == Standing::described ? "a build described from a decompilation's map" : "an experimental build");
     // The image covers every section and the BSS; bytes outside the sections are zero.
     std::memcpy(rt::guest_ptr(dol->base()), dol->image().data(), dol->image().size());
     write_boot_info(std::span(boot).first(0x20));

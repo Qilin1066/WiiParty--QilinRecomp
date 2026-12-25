@@ -679,6 +679,12 @@ target_include_directories(party_settings_test PRIVATE party/src host/include)
 target_link_libraries(party_settings_test PRIVATE party_test_game qilin_rt qilin_warnings)
 qilin_tool(party_settings_test)
 add_test(NAME party_settings_test COMMAND party_settings_test)
+# The app sent to the background: a save under way let finish, then the game parked.
+add_executable(party_background_test party/tests/background_test.cpp)
+target_include_directories(party_background_test PRIVATE party/src)
+target_link_libraries(party_background_test PRIVATE qilin_warnings)
+qilin_tool(party_background_test)
+add_test(NAME party_background_test COMMAND party_background_test)
 
 # The other names of a texture pack's files (pack_names.hpp).
 add_executable(party_pack_names_test party/tests/pack_names_test.cpp party/src/pack_names.cpp)
