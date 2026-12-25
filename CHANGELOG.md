@@ -23,6 +23,10 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 - An interrupt nobody handles, a write to the sound chip's read-only bits and the sound clock's own interrupt no longer stop the game.
 - A thread put to sleep or ended from an interrupt's work leaves when that work is over, as on the console; interrupts could stay off for the rest of the run.
 - The game's date goes on after a pause or the computer's sleep of a minute or more (it stayed behind by that time).
+- Signing out of Windows or shutting it down ends the game as closing its window does, its save, settings and compiled shaders kept; Windows ended it on the spot.
+- A crash waits up to two seconds for a save, a settings file or a picture still being written.
+- A window the graphics driver refuses for a moment (the screen changing mode, another program full screen, the driver starting again) is asked for again, for up to ten seconds; the game ended.
+- A graphics card another program has filled is asked again for three seconds before the game ends, and what the picture can do without (FSR 3's images, a second copy of the frame) is left out where there is no room.
 - Saves are written on a thread of their own, so the game doesn't stop while the disk takes one. `PARTY_SAVE_THREAD=0` writes them on the game's thread as before.
 - The disc is read on a thread of its own, so a slow disk no longer holds up the picture. `PARTY_DVD_THREAD=0` reads as before.
 - Closing the window, Ctrl+C or signing out lets the game's save in progress finish before the program ends.

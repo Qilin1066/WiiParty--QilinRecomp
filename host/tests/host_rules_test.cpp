@@ -11,6 +11,7 @@
 #include "qilin/host/card_choice.hpp"
 #include "qilin/host/compute_limits.hpp"
 #include "qilin/host/display.hpp"
+#include "qilin/host/failing_for.hpp"
 #include "qilin/host/linux_pads.hpp"
 #include "qilin/host/show_watch.hpp"
 #include "qilin/host/vulkan.hpp"
@@ -117,6 +118,16 @@ int main() {
         };
         CHECK(width({1080, 2400}, turned, {4096, 4096}) == 2400 && width({2400, 1080}, turned, {4096, 4096}) == 2400);
         CHECK(width({1080, 2400}, plain, {4096, 4096}) == 1080 && width({1080, 2400}, turned, {1080, 2400}) == 1080);
+    }
+    // Something refused again and again: timed while it is tried, anew after a break.
+    {
+        using qilin::host::FailingFor;
+        const auto at = [](int ms) { return FailingFor::Time{} + std::chrono::hours(1) + std::chrono::milliseconds(ms); };
+        FailingFor f;
+        CHECK(f.failed(at(0)) == std::chrono::seconds(0) && f.failed(at(1500)) == std::chrono::milliseconds(1500));
+        CHECK(f.failed(at(3400)) == std::chrono::milliseconds(3400) && f.failed(at(60000)) == std::chrono::seconds(0));
+        f.worked();
+        CHECK(f.failed(at(60100)) == std::chrono::seconds(0));
     }
     // Other programs' overlay layers, by name.
     CHECK(qilin::host::Gpu::overlay_layer("VK_LAYER_VALVE_steam_overlay") && !qilin::host::Gpu::overlay_layer("VK_LAYER_KHRONOS_validation"));

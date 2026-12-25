@@ -368,7 +368,7 @@ if(QILIN_HOST)
         qilin_fetch_file(${pin_url} "${QILIN_POST_SOURCES}/${pin_path}" ${pin_hash})
     endforeach()
     add_library(qilin_host STATIC host/src/vulkan.cpp host/src/display.cpp host/src/post.cpp host/src/fsr_constants.cpp
-                host/src/audio.cpp host/src/paths.cpp host/src/image.cpp host/src/capture.cpp host/src/cache_file.cpp
+                host/src/audio.cpp host/src/paths.cpp host/src/image.cpp host/src/capture.cpp host/src/cache_file.cpp host/src/quit_request.cpp
                 host/src/fsr3/fsr3_upscale.cpp host/src/fsr3/fsr3_fg.cpp host/src/fsr3/fsr3_inputs.cpp)
     # (host/src/fsr3: AMD FSR 3's upscaler, frame generation and inputs, which the renderer runs.)
     target_include_directories(qilin_host PUBLIC host/include host/src/fsr3 PRIVATE runtime/include ${QILIN_POST_SOURCES})  # (qilin/path.hpp)
@@ -397,6 +397,11 @@ if(QILIN_HOST)
     add_executable(qilin_host_rules_test host/tests/host_rules_test.cpp)
     target_link_libraries(qilin_host_rules_test PRIVATE qilin_host qilin_warnings)
     add_test(NAME qilin_host_rules_test COMMAND qilin_host_rules_test)
+    # Signing out of Windows, as the program is told of it.
+    add_executable(qilin_quit_request_test host/tests/quit_request_test.cpp)
+    target_link_libraries(qilin_quit_request_test PRIVATE qilin_host qilin_warnings)
+    add_test(NAME qilin_quit_request_test COMMAND qilin_quit_request_test)
+    set_tests_properties(qilin_quit_request_test PROPERTIES TIMEOUT 60)
     # The menu's Back+Start shortcut: neither reaches the game on the way to the menu.
     add_executable(qilin_menu_shortcut_test host/tests/menu_shortcut_test.cpp)
     target_include_directories(qilin_menu_shortcut_test PRIVATE host/include)

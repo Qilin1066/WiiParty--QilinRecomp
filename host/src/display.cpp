@@ -7,6 +7,7 @@
 // a time (the fence is waited for before the next is recorded), so the one
 // descriptor set is rewritten for each.
 #include "qilin/host/display.hpp"
+#include "qilin/host/failing_for.hpp"
 #include "qilin/host/linux_pads.hpp"
 #include "qilin/host/refresh_rate.hpp"
 #include "qilin/host/show_watch.hpp"
@@ -358,6 +359,7 @@ struct Display::Impl {
     // Surfaces lost without a present between: since when, and when the last one was.
     std::optional<std::chrono::steady_clock::time_point> losing_since;
     std::chrono::steady_clock::time_point lost_at{};
+    FailingFor swapchain_refused;     // (build_swapchain)
     ShowWatch show_watch;             // no frame reaching the window for seconds: said in the log
     const char* not_shown = nullptr;  // why show_now's last picture didn't reach the window (null: nothing to show it on)
     std::function<uint32_t(uint32_t, uint32_t)> pad_filter;
@@ -874,19 +876,26 @@ struct Display::Impl {
         destroy_views();
         if (swapchain) vkDestroySwapchainKHR(gpu.device, swapchain, nullptr);
         swapchain = VK_NULL_HANDLE;
-        vkDestroySurfaceKHR(gpu.instance, surface, nullptr);
+        if (surface) vkDestroySurfaceKHR(gpu.instance, surface, nullptr);
+        surface = VK_NULL_HANDLE;
+        need_rebuild = true;
+        waitable_id = 0;
 #if defined(QILIN_IOS)
         surface = make_metal_surface(gpu.instance, window);
 #else
-        surface = make_sdl_surface(gpu.instance, window);
+        // (None to be had while a driver restarts: asked again at the next picture, build_swapchain, within
+        // the half minute above. It ended the game.)
+        if (!SDL_Vulkan_CreateSurface(window, gpu.instance, nullptr, &surface)) {
+            surface = VK_NULL_HANDLE;
+            if (!again) say_line("the window's surface was lost, and can't be made again yet: %s", SDL_GetError());
+            return;
+        }
 #endif
         VkBool32 can = VK_FALSE;
         check(vkGetPhysicalDeviceSurfaceSupportKHR(gpu.physical, gpu.family, surface, &can),
               "vkGetPhysicalDeviceSurfaceSupportKHR");
         if (!can) die("%s can't show the window any more (it is on a display another graphics adapter drives?)", gpu.name.c_str());
-        need_rebuild = true;
         suboptimal_rebuilds = 0;
-        waitable_id = 0;
         if (!again) say_line("the window's surface was lost: made again");
     }
 
@@ -916,6 +925,10 @@ struct Display::Impl {
 
     bool build_swapchain() {
         need_rebuild = true;
+        if (!surface) {  // (none could be made when the last was lost)
+            recreate_surface();
+            if (!surface) return false;
+        }
         VkSurfaceCapabilitiesKHR caps;
         if (!surface_ready(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(gpu.physical, surface, &caps),
                            "vkGetPhysicalDeviceSurfaceCapabilitiesKHR")) return false;
@@ -1001,7 +1014,17 @@ struct Display::Impl {
         if (swapchain) vkDestroySwapchainKHR(gpu.device, swapchain, nullptr);
         swapchain = VK_NULL_HANDLE;
         waitable_id = 0;
+        // Some drivers refuse one while the screen changes mode, another program holds it full screen or
+        // the graphics memory is full: this picture isn't shown, and the next asks again. For ten
+        // seconds of asking: it ended the game at the first.
+        if (made == VK_ERROR_INITIALIZATION_FAILED || made == VK_ERROR_NATIVE_WINDOW_IN_USE_KHR ||
+            made == VK_ERROR_OUT_OF_DEVICE_MEMORY || made == VK_ERROR_OUT_OF_HOST_MEMORY) {
+            not_shown = "the graphics driver refuses the window's images";
+            if (swapchain_refused.failed(std::chrono::steady_clock::now()) > std::chrono::seconds(10)) check(made, "vkCreateSwapchainKHR");
+            return false;
+        }
         if (!surface_ready(made, "vkCreateSwapchainKHR")) return false;
+        swapchain_refused.worked();
         swapchain = next;
         if (!surface_ready(vkGetSwapchainImagesKHR(gpu.device, swapchain, &n, nullptr), "vkGetSwapchainImagesKHR")) return false;
         if (!n) return false;
@@ -2235,7 +2258,7 @@ bool Display::Impl::show_now(VkImage src, VkImageView view, uint32_t sw, uint32_
         si.signalSemaphoreInfoCount = 1;
         si.pSignalSemaphoreInfos = &signal;
     }
-    check(vkQueueSubmit2(d.gpu.queue, 1, &si, d.done), "vkQueueSubmit2");
+    queue_submit(d.gpu, si, d.done);
     prepared_picture = settings;
     if (!src) frame_needs_upload = false;
     if (!d.window) d.headless_pixels_ready = true;
@@ -2392,7 +2415,7 @@ std::vector<uint8_t> Display::read_back() {
     VkSubmitInfo2 si{VK_STRUCTURE_TYPE_SUBMIT_INFO_2};
     si.commandBufferInfoCount = 1;
     si.pCommandBufferInfos = &cbi;
-    check(vkQueueSubmit2(d.gpu.queue, 1, &si, d.done), "vkQueueSubmit2");
+    queue_submit(d.gpu, si, d.done);
     wait_fence(d.gpu.device, d.done, "the last picture shown");
     const auto* p = static_cast<const uint8_t*>(out.mapped);
     return std::vector<uint8_t>(p, p + out.size);

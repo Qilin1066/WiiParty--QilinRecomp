@@ -8,6 +8,7 @@
 // and call stack on the thread it happened on.
 #pragma once
 
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 
@@ -38,6 +39,11 @@ const char* build();
 const char* platform();
 // Report a crash: `what`, then this thread's guest registers and call stack.
 void report_crash(const char* what);
+// What a crash or a fatal error still waits for once its report is written, two seconds at most (the
+// game's save being put on the disk by another thread): the program ended in the middle of it.
+void set_last_work(void (*finish)(std::chrono::milliseconds limit));
+// Runs it, and waits for the files being written (file_worker.hpp).
+void finish_last_work();
 // What this host thread is, for a crash or fatal error on it ("the GPU
 // thread"): a string that lives as long as the program.
 void set_thread_role(const char* role);

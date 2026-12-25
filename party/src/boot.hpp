@@ -1,6 +1,7 @@
 // Booting the game (boot.cpp).
 #pragma once
 
+#include <chrono>
 #include <filesystem>
 #include <span>
 #include <string>
@@ -36,6 +37,9 @@ std::string take_save_warning();
 // save the game's thread is writing to finish, then keeps any other from starting (nand.cpp).
 // False if it gave up waiting.
 bool finish_saves();
+// The same for a crash or a fatal error, on whichever thread failed: `limit` at most, and no lock
+// waited for that the thread itself may hold.
+bool settle_saves(std::chrono::milliseconds limit);
 std::span<const qilin::rt::Provided> exec_replacements();   // OSExecl: Resort's MotionPlus movie (exec.cpp)
 std::span<const qilin::rt::Provided> nwc24_replacements();  // WiiConnect24, offline (nwc24.cpp)
 

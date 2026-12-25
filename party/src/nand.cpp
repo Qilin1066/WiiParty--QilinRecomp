@@ -1161,6 +1161,19 @@ bool finish_saves() {
     return false;
 }
 
+bool settle_saves(std::chrono::milliseconds limit) {
+    const auto until = std::chrono::steady_clock::now() + limit;
+    for (;;) {
+        bool closing = true;
+        if (std::unique_lock l(g_save_lock, std::try_to_lock); l) closing = !g_save_queue.empty();
+        // (Kept: the program ends after this, and no save may begin in the meantime. The thread that
+        // failed in the middle of a save holds it already, and gets it at once.)
+        if (!closing && g_disk.try_lock()) return true;
+        if (std::chrono::steady_clock::now() >= until) return false;
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+}
+
 std::string take_save_warning() {
     if (!g_warning_pending.load(std::memory_order_acquire)) return {};
     const std::lock_guard lock(g_warning_lock);

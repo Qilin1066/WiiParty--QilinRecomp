@@ -78,6 +78,7 @@
 #include "qilin/host/audio.hpp"
 #include "qilin/host/display.hpp"
 #include "qilin/host/pacing.hpp"
+#include "qilin/host/quit_request.hpp"
 #include "qilin/host/refresh_rate.hpp"
 #include <SDL3/SDL_gamepad.h>
 #include <SDL3/SDL_cpuinfo.h>
@@ -117,9 +118,6 @@
 #endif
 #include <windows.h>
 #include <timeapi.h>
-#elif !defined(QILIN_IOS) && !defined(QILIN_ANDROID)
-#include <signal.h>
-#include <unistd.h>
 #endif
 #include "qilin/host/sleep_watch.hpp"  // (last: Windows' header)
 
@@ -251,39 +249,6 @@ void match_retrace_to_display(qilin::host::Display& display) {
 // FNV-1a hash (as PARTY_PICTURE_HASHES), for a driver's cheap "same screen as before" checks.
 static std::atomic<uint32_t> g_step_snap{0};
 static std::atomic<uint64_t> g_step_hash{0};
-
-// The host asking the program to end other than at the window's close button: Ctrl+C, Ctrl+Break, the
-// console window closed, the session ending (Windows), or SIGINT, SIGTERM or SIGHUP where SDL doesn't
-// turn them into its quit event (elsewhere). They ended the process on the spot: no pipeline cache
-// saved, queued texture dumps lost, a pad left rumbling, and the game's own power-off never run.
-// Counted here, and taken by the main loop as the window's close is (the game's power-off first; a
-// second request: at once). `g_host_quit_soon`: the system ends the process itself in about 5 s.
-static std::atomic<int> g_host_quit{0};
-static std::atomic<bool> g_host_quit_soon{false};
-#if defined(_WIN32)
-static BOOL WINAPI on_console_event(DWORD event) {
-    if (event == CTRL_C_EVENT || event == CTRL_BREAK_EVENT) {
-        g_host_quit.fetch_add(1);
-        return TRUE;  // (handled: the main loop ends the program)
-    }
-    g_host_quit_soon.store(true);
-    g_host_quit.fetch_add(1);
-    // Windows ends the process as soon as this returns: wait for the main loop to end it (it doesn't
-    // return from that), within the 5 s the system gives.
-    Sleep(4800);
-    return TRUE;
-}
-#elif !defined(QILIN_IOS) && !defined(QILIN_ANDROID)
-static void on_quit_signal(int) {
-    if (g_host_quit.fetch_add(1) >= 2) _exit(130);  // a third: the main loop isn't answering
-}
-static void catch_quit_signal(int number) {
-    struct sigaction action {};
-    action.sa_handler = on_quit_signal;
-    sigemptyset(&action.sa_mask);
-    sigaction(number, &action, nullptr);
-}
-#endif
 
 // Passes of the main loop, for the watchdog, and the step of one it's at (a stall said with where it is:
 // one in wave 5's runs was a frame dump's write under a loaded disk, not a lock, and only the log's order told).
@@ -714,6 +679,7 @@ int main(int argc, char** argv) {
     // the run before. On Windows the console closes with the game, so after
     // a crash the file is what's left to read (or send).
     rt::install_crash_handler();
+    rt::set_last_work([](std::chrono::milliseconds limit) { party::settle_saves(limit); });
     rt::set_thread_role("the main thread (the window, drawing, presenting)");
     // The host layer's fatal errors (Vulkan, SDL, the sound device) go through rt::fatal: into the log too.
     qilin::host::set_fatal_handler([](const char* message) { rt::fatal(nullptr, "%s", message); });
@@ -1131,14 +1097,11 @@ int main(int argc, char** argv) {
             }
         };
     if (party::replay()) rt::log("PARTY_REPLAY: guest time, as fast as it runs; the scripted input sampled at each retrace");
-    // The host's other ways of asking the program to end (g_host_quit): from now, the main loop takes them.
-#if defined(_WIN32)
-    SetConsoleCtrlHandler(on_console_event, TRUE);
-#elif !defined(QILIN_IOS) && !defined(QILIN_ANDROID)
-    // With a window SDL makes SIGINT and SIGTERM its quit event, the window's close; without one, here.
-    if (headless || offscreen) catch_quit_signal(SIGINT), catch_quit_signal(SIGTERM);
-    catch_quit_signal(SIGHUP);  // (the terminal it was started from closing)
-#endif
+    // The system's other ways of asking the program to end (quit_request.hpp: Ctrl+C, the console or the
+    // session closing, signing out of Windows): from now, the main loop takes them as the window's close
+    // (the game's power-off first; a second request: at once).
+    qilin::host::take_quit_requests(!headless && !offscreen);
+    if (!headless && !offscreen) qilin::host::watch_session_end();  // (after SDL has set the program's DPI awareness)
     party::run_on_host_thread([](void*) { party::start_game(); }, nullptr);
 
     const auto dump_root = offscreen ? rt::environment_path("PARTY_DUMP") : std::filesystem::path{};
@@ -1253,7 +1216,7 @@ int main(int argc, char** argv) {
                     qilin::rt::log("settings: the window's size and place not kept for the next start");
             });
     };
-    // Leaving at the player's or the host's asking (the window's close, the menu's Quit, g_host_quit) is
+    // Leaving at the player's or the host's asking (the window's close, the menu's Quit, quit_request.hpp) is
     // the console's POWER button: the game's power callback runs (os.hpp), and the game shuts itself
     // down as on the console: it ends what it has in hand (a save being written among it) and calls
     // OSShutdownSystem, which ends the program (os.cpp). The program had ended at once, cutting off
@@ -1327,12 +1290,14 @@ int main(int argc, char** argv) {
         }
         // (A close asked again while the game powers off counts as such: poll says so at each one.)
         if (display && !display->poll()) leave("window closed");
-        if (const int asked = g_host_quit.load(); asked != host_quits_taken) {
+        if (const int asked = qilin::host::quit_requests(); asked != host_quits_taken) {
             host_quits_taken = asked;
-            leave("the system asked the program to end (Ctrl+C, the console closed, a signal)");
+            leave("the system asked the program to end (Ctrl+C, the console closed, signing out, a signal)");
         }
+        bool ends_soon = false;  // (the system ends the process itself in about 5 s)
+        (void)qilin::host::quit_requested(&ends_soon);
         if (power_off_since &&
-            steady::now() - *power_off_since >= (g_host_quit_soon.load() ? std::chrono::seconds(4) : std::chrono::seconds(10)))
+            steady::now() - *power_off_since >= (ends_soon ? std::chrono::seconds(4) : std::chrono::seconds(10)))
             close_now("the game hasn't finished powering off: closing");
 #if defined(QILIN_IOS) || defined(QILIN_ANDROID)
         // The app in the background (the display saw it at its poll): the

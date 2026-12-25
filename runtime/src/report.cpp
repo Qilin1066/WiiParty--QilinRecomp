@@ -154,6 +154,7 @@ DWORD WINAPI stop_box(void* why) {
 // Every crash's end: the report, the box where it is wanted, exit code 70.
 [[noreturn]] void end_crashed(const char* what) {
     report_crash(what);
+    finish_last_work();  // (before the box, which waits for the player)
 #if defined(_WIN32)
     if (g_box_title.load() && !stderr_seen()) {
         static char text[1200];

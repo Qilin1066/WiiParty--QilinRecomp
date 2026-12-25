@@ -529,6 +529,17 @@ namespace {
 std::atomic<void (*)(const char*)> g_show_fatal{nullptr};
 }
 
+namespace {
+std::atomic<void (*)(std::chrono::milliseconds)> g_last_work{nullptr};
+}
+void set_last_work(void (*finish)(std::chrono::milliseconds limit)) { g_last_work.store(finish, std::memory_order_release); }
+void finish_last_work() {
+    // Not for ever, as the disk may be what failed; and a failure of its own mustn't begin it again.
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    if (void (*const finish)(std::chrono::milliseconds) = g_last_work.exchange(nullptr, std::memory_order_acq_rel)) finish(std::chrono::seconds(2));
+    (void)wait_for_files(std::max(std::chrono::milliseconds(0), std::chrono::duration_cast<std::chrono::milliseconds>(until - std::chrono::steady_clock::now())));
+}
+
 void on_fatal(void (*show)(const char* message)) { g_show_fatal.store(show, std::memory_order_release); }
 
 void fatal(Cpu* c, const char* format, ...) {
@@ -549,9 +560,8 @@ void fatal(Cpu* c, const char* format, ...) {
     if (const char* build = g_build.load(std::memory_order_acquire)) emit("  build: %s\n", build);
     if (!g_log_path.empty()) emit("  this is in the log: %s\n", g_log_path.c_str());
     std::fflush(nullptr);
-    // The settings or a capture still being written (file_worker.hpp) end first; not for ever, as the
-    // disk may be what failed.
-    (void)wait_for_files(std::chrono::seconds(2));
+    // The game's save, the settings or a capture still being written end first.
+    finish_last_work();
     if (show) show(text);
     std::_Exit(70);  // EX_SOFTWARE; other guest threads may be parked: no static destructors
 }

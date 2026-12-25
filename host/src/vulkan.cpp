@@ -5,6 +5,7 @@
 #include <atomic>
 #include <bit>
 #include <cctype>
+#include <chrono>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
@@ -13,6 +14,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <thread>
 
 #if defined(QILIN_IOS)
 #include "qilin/host/ios.hpp"
@@ -111,6 +113,26 @@ void wait_fence(VkDevice device, VkFence fence, const char* what) {
                 "QILIN_VULKAN_LAYERS=off, and update the graphics driver",
                 what, kGiveUp);
     }
+}
+
+void queue_submit(const Gpu& gpu, const VkSubmitInfo2& info, VkFence fence, const std::function<void()>& make_room) {
+    constexpr int kTries = 60;  // 50 ms apart
+    const auto no_memory = [](VkResult r) { return r == VK_ERROR_OUT_OF_DEVICE_MEMORY || r == VK_ERROR_OUT_OF_HOST_MEMORY; };
+    VkResult r = vkQueueSubmit2(gpu.queue, 1, &info, fence);
+    for (int k = 0; no_memory(r) && k < kTries; ++k) {
+        if (!k) {
+            static std::atomic<bool> said{false};
+            if (!said.exchange(true))
+                say_line("Vulkan: %s has no memory for a frame's work just now: trying again for %d seconds (said once). "
+                         "Other programs may be using the graphics card's memory", gpu.name.c_str(), kTries / 20);
+            check(vkDeviceWaitIdle(gpu.device), "vkDeviceWaitIdle before a submission is tried again");
+            if (make_room) make_room();
+        } else {
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
+        r = vkQueueSubmit2(gpu.queue, 1, &info, fence);
+    }
+    check(r, "vkQueueSubmit2");
 }
 
 namespace {
@@ -964,7 +986,7 @@ std::vector<uint8_t> read_image(const Gpu& gpu, const Image& image, VkImageLayou
     VkSubmitInfo2 si{VK_STRUCTURE_TYPE_SUBMIT_INFO_2};
     si.commandBufferInfoCount = 1;
     si.pCommandBufferInfos = &cbi;
-    check(vkQueueSubmit2(gpu.queue, 1, &si, fence), "vkQueueSubmit2");
+    queue_submit(gpu, si, fence);
     wait_fence(gpu.device, fence, "a picture's copy");
     const auto* bytes = static_cast<const uint8_t*>(out.mapped);
     std::vector<uint8_t> pixels(bytes, bytes + out.size);

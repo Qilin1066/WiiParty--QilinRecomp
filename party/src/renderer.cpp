@@ -691,15 +691,17 @@ struct Renderer::Impl {
         if (Image made = Image::try_create(gpu, w, h, kColor, usage, levels, VK_SAMPLE_COUNT_1_BIT, shared); made.image) return made;
         // The graphics card is full: the spare images go first (no frame still drawing uses them), then
         // slower memory will do (Image::create). It ended the game.
-        {
-            std::lock_guard lock(image_lock);
-            std::erase_if(spares, [this](Spare& sp) {
-                if (sp.image.image == shown) return false;
-                sp.image.destroy(gpu);
-                return true;
-            });
-        }
+        give_back_spares();
         return Image::create(gpu, w, h, kColor, usage, levels, VK_SAMPLE_COUNT_1_BIT, shared);
+    }
+    // The spare images given back to the driver, but for the one shown.
+    void give_back_spares() {
+        std::lock_guard lock(image_lock);
+        std::erase_if(spares, [this](Spare& sp) {
+            if (sp.image.image == shown) return false;
+            sp.image.destroy(gpu);
+            return true;
+        });
     }
     // spares and made_ahead: the drawing thread and the recorder's (make_ahead). Held only to look
     // up or change them, never while an image is made.
@@ -736,7 +738,7 @@ struct Renderer::Impl {
         }
         return obtain(std::max(1u, t.width >> skipped), std::max(1u, t.height >> skipped), t.levels - skipped, kUploaded, true);
     }
-    bool smaller_said = false;
+    bool smaller_said = false, convert_said = false, scene_said = false;
 
     // The game's new textures' images, made on the recorder's thread when its frame ends
     // (gx::set_texture_images) instead of on the drawing thread as the frame is drawn: a scene's
@@ -1027,7 +1029,7 @@ struct Renderer::Impl {
     }
 
     void submit(const Slot& s) {
-        check(vkQueueSubmit2(gpu.queue, 1, &s.submission, s.fence), "vkQueueSubmit2");
+        host::queue_submit(gpu, s.submission, s.fence, [this] { give_back_spares(); });
     }
 
     VkPipeline make_pipeline(VkShaderModule vs, VkShaderModule fs, VkPipelineLayout layout, bool vertices, VkPrimitiveTopology topology,
@@ -1876,7 +1878,12 @@ struct Renderer::Impl {
         barrier(cmd);
         const bool ms = samples > 1;
         if (!ms && !efb_other.image) {
-            efb_other = Image::create(gpu, efb.width, efb.height, kColor, kEfbUsage);
+            efb_other = Image::try_create(gpu, efb.width, efb.height, kColor, kEfbUsage);
+            if (!efb_other.image) {
+                if (!std::exchange(convert_said, true)) rt::log("render: not enough graphics memory to read the EFB as another pixel format: left as it is");
+                begin_efb(cmd);
+                return;
+            }
             host::transition(cmd, efb_other.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
         }
         VkRenderingAttachmentInfo color{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
@@ -2650,10 +2657,18 @@ struct Renderer::Impl {
                 // (The pipeline cache is safe to share with the threads compiling the game's pipelines.)
                 const bool fg = fsr3_fg_wanted && fg_ready < 0;
                 const uint32_t n_slots = slot_count();
-                fsr3_warm = std::async(std::launch::async, [this, fg, n_slots] {
+                const auto warm = [this, fg, n_slots] {
                     host::fsr3_upscale_prepare();
                     if (fg) fg_warm = host::fsr3_fg_init(gpu.physical, gpu.device, pipeline_cache, n_slots, &fg_warm_why) ? 1 : 0;
-                });
+                };
+                try {
+                    fsr3_warm = std::async(std::launch::async, warm);
+                } catch (const std::system_error&) {  // (no thread to be had: here, then)
+                    warm();
+                    std::promise<void> done;
+                    done.set_value();
+                    fsr3_warm = done.get_future();
+                }
             }
         }
         return fsr3_ready == 1;
@@ -2812,11 +2827,16 @@ struct Renderer::Impl {
         return r.extent.width && r.extent.height;
     }
 
-    // A render-size image in GENERAL, made (again) where it isn't that size; true if it was.
+    // A render-size image in GENERAL, made (again) where it isn't that size; false where the graphics
+    // card has no memory for it (the frame does without FSR 3 then; the next one asks again).
     bool small_image(VkCommandBuffer cmd, Slot& s, Image& im, VkFormat format, VkImageUsageFlags usage) {
-        if (im.image && im.width == scene.w && im.height == scene.h) return false;
+        if (im.image && im.width == scene.w && im.height == scene.h) return true;
         if (im.image) s.garbage.push_back({im, 0, 0});
-        im = Image::create(gpu, scene.w, scene.h, format, usage);
+        im = Image::try_create(gpu, scene.w, scene.h, format, usage);
+        if (!im.image) {
+            if (!std::exchange(scene_said, true)) rt::log("render: not enough graphics memory for FSR 3's images: drawn without it until there is");
+            return false;
+        }
         host::transition(cmd, im.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL,
                          host::is_depth(format) ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT);
         return true;
@@ -2827,8 +2847,13 @@ struct Renderer::Impl {
     void start_scene(VkCommandBuffer cmd, Slot& s) {
         if (scene.w == efb.width && scene.h == efb.height) return;
         vkCmdEndRendering(cmd);
-        small_image(cmd, s, fsr3_color_small, kColor, VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT);
-        small_image(cmd, s, fsr3_depth_small, depth_format, VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
+        if (!small_image(cmd, s, fsr3_color_small, kColor, VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT) ||
+            !small_image(cmd, s, fsr3_depth_small, depth_format, VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT)) {
+            scene.on = false;  // (this frame's scene drawn whole, as any other)
+            fsr3_reset = true;
+            begin_efb(cmd);
+            return;
+        }
         barrier(cmd);
         VkImageBlit b{};
         b.srcSubresource = b.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
@@ -2959,7 +2984,11 @@ struct Renderer::Impl {
             }
             scene.reset = true;
         }
-        small_image(cmd, s, fsr3_depth_small, depth_format, VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
+        if (!small_image(cmd, s, fsr3_depth_small, depth_format, VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT)) {
+            fsr3_reset = true;  // (at the internal resolution: the scene stays as drawn)
+            begin_efb(cmd);
+            return;
+        }
         barrier(cmd);
         VkImageCopy c{};
         c.srcSubresource = c.dstSubresource = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 0, 1};
