@@ -317,6 +317,12 @@ public final class LauncherActivity extends Activity {
         return !DeviceBuild.installed(c) || gameLog.isFile() && DeviceBuild.ready(c)
             ? gameLog : DeviceBuild.log(c);
     }
+    // The game was built here and its disc's copy is on the shared storage, which Android doesn't give now. The app
+    // asked for the disc again, as if it had never been there.
+    private boolean storageAway() {
+        return getExternalFilesDir(null) == null && DeviceBuild.library(this).isFile();
+    }
+    static final String STORAGE_AWAY = "The device's storage isn't available right now, and the game is on it. If this stays so, restart the device.";
     private void update() {
         // The screen stays on while a copy or build runs (minutes): the screen going off sends the
         // app to the background, where Android may stop it part way.
@@ -329,9 +335,10 @@ public final class LauncherActivity extends Activity {
         stop.setEnabled(!stopping);
         if (busy) { play.setEnabled(false); status.setText(busyStatus); return; }
         boolean supported = hasVulkan13(), imported = complete(gameFolder(this));
-        boolean ready = imported && DeviceBuild.ready(this);
+        boolean ready = imported && DeviceBuild.ready(this), away = !imported && storageAway();
+        if (away) { choose.setEnabled(false); if (image != null) image.setEnabled(false); }
         status.setText(!supported ? "This device needs a Vulkan 1.3 driver to play."
-            : ready ? "Ready to play" : imported ? "Ready to build your game" : "Choose your game's folder to get started");
+            : ready ? "Ready to play" : imported ? "Ready to build your game" : away ? STORAGE_AWAY : "Choose your game's folder to get started");
         choose.setText(imported ? "Change game folder" : "Choose game folder");
         play.setText(DeviceBuild.installed(this) && !ready ? "Build game" : "Play");
         play.setEnabled(supported && imported);

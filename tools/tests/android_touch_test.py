@@ -23,6 +23,7 @@ with tempfile.TemporaryDirectory() as tmp:
     # The launcher's words for a failed build, copy or disc check (plain Java, no Android).
     subprocess.run([a.javac,'-encoding','UTF-8','-d',tmp,
                     str(root/'tools/player-kit/android/app/src/main/java/io/github/qilin1066/wiiparty/Messages.java'),
+                    str(root/'tools/player-kit/android/app/src/main/java/io/github/qilin1066/wiiparty/LostSource.java'),
                     str(root/'tools/tests/android/MessagesTest.java')],check=True)
     subprocess.run([a.java,'-cp',tmp,'io.github.qilin1066.wiiparty.MessagesTest'],check=True)
     # What a power cut or a program Android ends would spoil (Durable, WorkNote).

@@ -11,6 +11,7 @@ final class Messages {
     // An error's own words: never an empty dialog (some exceptions have no message), nor a
     // class name in front ("java.io.IOException: ..."); a full phone said as such, not as ENOSPC.
     static String errorText(Throwable error) {
+        if (LostSource.is(error)) return LostSource.TEXT;
         String text = error.getMessage();
         if (text == null || text.trim().isEmpty()) return error.getClass().getSimpleName();
         if (text.contains("ENOSPC") || text.contains("No space left"))
