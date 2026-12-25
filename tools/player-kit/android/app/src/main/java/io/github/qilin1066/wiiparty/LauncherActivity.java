@@ -306,7 +306,7 @@ public final class LauncherActivity extends Activity {
     // The game's data (its flash, the Miis, the save history and the settings), as touch and the desktop keep it.
     private static File dataFolder(Context c) { return new File(c.getFilesDir(), "qilin"); }
     // A chosen disc image's copy while it is unpacked.
-    private static File imageCopy(Context c) { return new File(importDestination(c).getParentFile(), "disc.image"); }
+    private static File imageCopy(Context c) { return new File(importDestination(c).getParentFile(), "disc-image.rvz"); }
     private static File logFile(Context c) {
         String game = c.getString(R.string.qilin_game);
         File gameLog = new File(c.getFilesDir(), "qilin/" + game + "/" + game + ".log");
