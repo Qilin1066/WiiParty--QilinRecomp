@@ -65,9 +65,11 @@ public final class SaveArchiveTest {
         check(!Files.exists(other.resolve("qilin/wiiparty/wiiparty.log")) && !Files.exists(other.resolve("qilin/wiiparty/pipelines.cache"))
               && !Files.exists(other.resolve("qilin/wiiparty/captures")), "logs, the pipeline cache and captures are never exported");
         check(!Files.exists(other.resolve("qilin.restoring")), "no staging folder left behind");
-        check(SaveArchive.canUndo(other) && SaveArchive.undo(other) == 1 && read(other.resolve("qilin/wiiparty/nand/save.bin")).equals("older")
-              && read(other.resolve("qilin/miis/RFL_DB.dat")).equals("miis"), "undone, the replaced save is back and the added ones stay");
-        check(SaveArchive.undo(other) == 1 && read(other.resolve("qilin/wiiparty/nand/save.bin")).equals("career"), "undone twice, the imported save is there again");
+        check(SaveArchive.canUndo(other) && SaveArchive.undo(other) == 3 && read(other.resolve("qilin/wiiparty/nand/save.bin")).equals("older")
+              && !Files.exists(other.resolve("qilin/miis/RFL_DB.dat")) && read(other.resolve("qilin/wiiparty/keep.txt")).equals("kept"),
+              "undone, the replaced save is back and the added files are gone");
+        check(SaveArchive.undo(other) == 3 && read(other.resolve("qilin/wiiparty/nand/save.bin")).equals("career")
+              && read(other.resolve("qilin/miis/RFL_DB.dat")).equals("miis"), "undone twice, the imported files are there again");
 
         // One that fails half way (a folder stands where a file goes) puts back what it had replaced.
         Path broken = Files.createTempDirectory("saves-broken");
@@ -77,6 +79,16 @@ public final class SaveArchiveTest {
               && read(broken.resolve("qilin/wiiparty/a.bin")).equals("older") && !Files.exists(broken.resolve("qilin/wiiparty/b.bin")),
               "an import that fails half way changes nothing");
         check(!SaveArchive.canUndo(broken) && SaveArchive.undo(broken) == 0, "and leaves nothing to undo");
+
+        // A file that can't be put in its place: a folder has its name, or a file stands where its folder goes.
+        Path stuck = Files.createTempDirectory("saves-stuck");
+        put(stuck.resolve("qilin/a.bin"), "mine");
+        put(stuck.resolve("qilin/folder/inside"), "x");
+        put(stuck.resolve("qilin/file"), "y");
+        for (String last : new String[] {"qilin/folder", "qilin/file/save.bin"})
+            check(refused(zip("qilin/a.bin", "theirs", "qilin/new.bin", "n", last, "z"), stuck) && read(stuck.resolve("qilin/a.bin")).equals("mine")
+                  && !Files.exists(stuck.resolve("qilin/new.bin")) && read(stuck.resolve("qilin/folder/inside")).equals("x")
+                  && read(stuck.resolve("qilin/file")).equals("y"), "an import that fails at " + last + " changes nothing");
 
         // Anything but an export of this app's is refused, and changes nothing.
         check(refused(zip("../evil.so", "x"), other) && !Files.exists(other.getParent().resolve("evil.so")), "a path out of the folder is refused");
