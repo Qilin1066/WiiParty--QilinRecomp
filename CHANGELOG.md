@@ -13,6 +13,16 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 
 ## [Unreleased]
 
+- Saves: a save that a backup program or a virus scanner is reading, or that the game itself still has open, can be replaced (Windows); the save failed.
+- Saves: a full disk is told to the game as a full console, so it shows its own message. When the disk has no room for the copy kept before each save, older copies make room and the save goes on.
+- Saves: besides the five newest copies of each save, the last one of each of up to seven days before is kept (settings menu, Game page).
+- Saves: the copy just chosen for a restore can no longer be removed by a save made in the same moment.
+- The game asking for the console's clock offset (SCGetCounterBias) no longer has four bytes of its memory overwritten.
+- A save or settings call with a wrong address is refused, as on the console, where it could write over the program's own memory.
+- The game no longer ends when the computer refuses it a thread for a moment: it asks again for up to five seconds.
+- An interrupt nobody handles, a write to the sound chip's read-only bits and the sound clock's own interrupt no longer stop the game.
+- A thread put to sleep or ended from an interrupt's work leaves when that work is over, as on the console; interrupts could stay off for the rest of the run.
+- The game's date goes on after a pause or the computer's sleep of a minute or more (it stayed behind by that time).
 - Saves are written on a thread of their own, so the game doesn't stop while the disk takes one. `PARTY_SAVE_THREAD=0` writes them on the game's thread as before.
 - The disc is read on a thread of its own, so a slow disk no longer holds up the picture. `PARTY_DVD_THREAD=0` reads as before.
 - Closing the window, Ctrl+C or signing out lets the game's save in progress finish before the program ends.

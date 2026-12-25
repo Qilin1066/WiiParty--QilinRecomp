@@ -113,12 +113,12 @@ int main() {
     };
     check(call("NANDInit") == 0, "NAND starts in temporary tree");
     // Whether a save would fit: by the disk's free space. One block fits; 0xFFFFFFFF blocks (64 TiB)
-    // doesn't, and is said so (NAND_CHECK_SYS_INSSPACE) rather than "fits" (as it was, whatever the disk).
+    // doesn't, and is said so (NAND_CHECK_HOME_INSSPACE and SYS_INSSPACE) rather than "fits" (as it was, whatever the disk).
     rt::poke32(result, 0xEEEEEEEEu);
     check(call("NANDCheck", 1, 1, result) == 0 && rt::peek32(result) == 0, "a save the disk can hold fits");
-    check(call("NANDCheck", 0xFFFFFFFFu, 1, result) == 0 && rt::peek32(result) == 4, "one the disk can't hold doesn't");
+    check(call("NANDCheck", 0xFFFFFFFFu, 1, result) == 0 && rt::peek32(result) == 5, "one the disk can't hold doesn't");
     rt::poke32(result, 0xEEEEEEEEu);
-    check(call("NANDCheckAsync", 0xFFFFFFFFu, 1, result, 123, block) == 0 && rt::peek32(result) == 4, "nor asked asynchronously");
+    check(call("NANDCheckAsync", 0xFFFFFFFFu, 1, result, 123, block) == 0 && rt::peek32(result) == 5, "nor asked asynchronously");
     pending.clear();
     rt::poke32(buffer, 0x12345678u);
     check(call("ESP_SeekContentFile", 1, 0, 0) == -1017 && call("ESP_ReadContentFile", 1, buffer, 32) == -1017 &&
@@ -454,6 +454,45 @@ int main() {
         const bool replaced = rt::write_file_atomically(settings, "new");
         std::ifstream settings_now(settings, std::ios::binary);
         check(replaced && std::string(std::istreambuf_iterator<char>(settings_now), {}) == "new", "a read-only settings file is written over too");
+    }
+    {
+        // Pointers that aren't in the console's memory, null among them: INVALID, nothing read or written there.
+        constexpr uint32_t bad = 0x8F000000u;
+        std::strcpy(reinterpret_cast<char*>(rt::guest_ptr(path)), "point.dat");
+        check(call("NANDCreate", 0) == -8 && call("NANDCreate", bad) == -8 && call("NANDDelete", 0) == -8, "a path outside memory is INVALID");
+        check(call("NANDCreate", path) == 0 && call("NANDOpen", path, 0, 1) == -8 && call("NANDOpen", path, bad, 1) == -8,
+              "so is a file info");
+        check(call("NANDOpen", path, info, 1) == 0 && call("NANDGetLength", info, 0) == -8 && call("NANDGetLength", bad, result) == -8 &&
+                  call("NANDRead", info, bad, 4) == -8 && call("NANDClose", info) == 0 && call("NANDClose", bad) == -8,
+              "and a place for an answer");
+        check(call("NANDGetType", path, 0) == -8 && call("NANDGetHomeDir", bad) == -8 && call("NANDGetCurrentDir", 0) == -8 &&
+                  call("NANDCheck", 1, 1, bad) == -8, "for every call that writes one");
+        call("NANDInitBanner", bad, 0, 0, 0);
+        call("NANDInitBanner", banner, 0, 0, bad);
+        check(rt::peek16(banner + 0x20) == ' ' && rt::peek16(banner + 0x60) == ' ', "a banner without its lines has blanks");
+        // The uncached view is the same memory.
+        check(call("NANDGetType", path + 0x40000000u, result + 0x40000000u) == 0 && *rt::guest_ptr(result) == 1, "the uncached view is taken");
+        std::strcpy(reinterpret_cast<char*>(rt::guest_ptr(path)), "/title/00010000/53555045/data/0123456789/0123456789/0123456789/12");
+        check(call("NANDGetType", path, result) == -8, "a path longer than the console takes is INVALID");
+    }
+    {
+        // A save the game holds open for reading while a safe write replaces it (the console allows
+        // it): on Windows the open file blocked the swap (ACCESS after a second's retries).
+        const uint32_t reader = info + 0x40, writer = info + 0x80;
+        std::strcpy(reinterpret_cast<char*>(rt::guest_ptr(path)), "/title/00010000/53555045/data/held.dat");
+        std::memcpy(rt::guest_ptr(buffer), "oldnew", 6);
+        check(call("NANDCreate", path) == 0 && call("NANDOpen", path, writer, 2) == 0 && call("NANDWrite", writer, buffer, 3) == 3 &&
+                  call("NANDClose", writer) == 0 && call("NANDOpen", path, reader, 1) == 0,
+              "a save made, and held open for reading");
+        check(call("NANDPrivateSafeOpenAsync", path, writer, 3, buffer, 32, 123, block) == 0 && call("NANDWrite", writer, buffer + 3, 3) == 3 &&
+                  call("NANDSafeCloseAsync", writer, 123, block) == 0,
+              "a safe write over it");
+        for (auto& fn : pending) fn(cpu);
+        pending.clear();
+        std::ifstream in(saved.parent_path() / "held.dat", std::ios::binary);
+        check(last_callback_result == 0 && std::string(std::istreambuf_iterator<char>(in), {}) == "new", "replaces it");
+        check(call("NANDRead", reader, buffer + 8, 3) == 3 && std::memcmp(rt::guest_ptr(buffer + 8), "old", 3) == 0 &&
+                  call("NANDClose", reader) == 0, "and the reader still has the old one");
     }
     if (threaded()) check(slept > 0, "a close on the save thread puts the caller to sleep, not the game");
     check(party::finish_saves(), "nothing is left to write at the end");

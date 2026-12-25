@@ -87,6 +87,12 @@ void on_wpar_write(void (*reset)());
 // less the time the game spent paused.
 uint64_t time_base();
 
+// The date as the game reads it (OSGetTime): the time base, and the time left out of it (the menu's
+// pauses, the PC asleep) once that reaches a minute.
+uint64_t date_base();
+// date_base() less time_base(): what the date has put back (0 until a minute or more was left out).
+uint64_t date_offset();
+
 // PARTY_REPLAY=1: the same run every time, to compare two builds by
 // (PARTY_PICTURE_HASHES; docs/testing.md). The time base is the guest's
 // alone: it starts at a fixed date (1 January 2026), moves on a little at each

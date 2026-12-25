@@ -130,7 +130,9 @@ constexpr uint32_t kFnHigh = 0x80004000u, kFnLowSender = 0x80004010u, kFnMutexTa
 constexpr uint32_t kFnResumeA = 0x800040F0u, kFnLoopingHandler = 0x80004100u, kFnSwitch = 0x80004110u;
 constexpr uint32_t kFnJoiner = 0x80004120u, kFnSelfCancel = 0x80004130u, kFnSleeper = 0x80004140u;
 constexpr uint32_t kFnPeriodic = 0x80004200u, kFnInterrupt = 0x80004210u, kFnWake = 0x80004220u,
-                   kFnWhichAlarm = 0x80004230u, kFnQueueSleeper = 0x80004240u, kFnPower = 0x80004250u;
+                   kFnWhichAlarm = 0x80004230u, kFnQueueSleeper = 0x80004240u, kFnPower = 0x80004250u,
+                   kFnCancelInterrupted = 0x80004260u, kFnCancelledByAlarm = 0x80004270u,
+                   kFnSleepsInterrupted = 0x80004280u, kFnSleptByAlarm = 0x80004290u;
 
 // A lifted loop as qilin lift emits it: each time round its back edge tests
 // the poll flag and, when it's set, calls the poll hook (a safe point).
@@ -276,6 +278,33 @@ void fn_queue_sleeper(Cpu& c) {  // sleeps on the queue
     os(c, kSleepThread, kSleepQueue);
     note("off the queue");
 }
+void fn_cancel_interrupted(Cpu& c) {  // an alarm handler that cancels thread A, which it interrupted
+    note("alarm-cancels");
+    os(c, kCancelThread, kThreadA);
+    note("handler-done");
+}
+void fn_cancelled_by_alarm(Cpu& c) {  // loops until an alarm's handler cancels it
+    note("looping");
+    os(c, kCreateAlarm, kAlarm);
+    c.r[3] = kAlarm, c.r[4] = 0, c.r[5] = 0, c.r[6] = static_cast<uint32_t>(party::kTimerHz / 500), c.r[7] = kFnCancelInterrupted;
+    rt::call(c, kSetAlarm);
+    lifted_loop(c, 5000);
+    note("FAIL a thread cancelled by an interrupt ran on");
+}
+void fn_sleeps_interrupted(Cpu& c) {  // an alarm handler that yields, then puts the thread it interrupted to sleep
+    note("alarm-sleeps");
+    os(c, kYieldThread);
+    os(c, kSleepThread, kSleepQueue);
+    note(party::in_interrupt() ? "handler-done" : "FAIL switched inside the handler");
+}
+void fn_slept_by_alarm(Cpu& c) {  // loops until an alarm's handler puts it to sleep, and is woken
+    note("looping");
+    os(c, kCreateAlarm, kAlarm);
+    c.r[3] = kAlarm, c.r[4] = 0, c.r[5] = 0, c.r[6] = static_cast<uint32_t>(party::kTimerHz / 500), c.r[7] = kFnSleepsInterrupted;
+    rt::call(c, kSetAlarm);
+    lifted_loop_until(c, "woken");
+    note("runs on");
+}
 void fn_power(Cpu& c) { note(std::string("power ") + (party::in_interrupt() ? "in an interrupt" : "FAIL") + (c.r[3] ? " FAIL" : "")); }
 void fn_self_cancel(Cpu& c) {
     os(c, kCancelThread, os(c, kGetCurrentThread));
@@ -312,6 +341,8 @@ const rt::FunctionEntry kFunctions[] = {  // sorted by address
     {kFnJoiner, fn_joiner}, {kFnSelfCancel, fn_self_cancel}, {kFnSleeper, fn_sleeper},
     {kFnPeriodic, fn_periodic}, {kFnInterrupt, fn_interrupt}, {kFnWake, fn_wake},
     {kFnWhichAlarm, fn_which_alarm}, {kFnQueueSleeper, fn_queue_sleeper}, {kFnPower, fn_power},
+    {kFnCancelInterrupted, fn_cancel_interrupted}, {kFnCancelledByAlarm, fn_cancelled_by_alarm},
+    {kFnSleepsInterrupted, fn_sleeps_interrupted}, {kFnSleptByAlarm, fn_slept_by_alarm},
     STUB(kCreateAlarm),
     STUB(kSetAlarm),
     STUB(kSetPeriodicAlarm),
@@ -573,6 +604,37 @@ void test_queue_made_again(Cpu& c) {
     os(c, kCancelThread, kThreadA);
     expect("a thread queue made again has none of the old one's sleepers",
            {"on the queue", "off the queue", "on the queue", "still asleep"});
+}
+
+// An alarm's handler cancels the thread it interrupted: the handler runs to its end, then the thread
+// ends (its joiner reads the -1 it was created with), and interrupts go on being delivered after it.
+void test_cancel_from_interrupt(Cpu& c) {
+    create(c, kThreadA, kFnCancelledByAlarm, 0, kStackA, 8);
+    os(c, kResumeThread, kThreadA);  // above main: it runs at once, until the alarm's handler cancels it
+    const uint32_t joined = os(c, kJoinThread, kThreadA, kOut);
+    note("joined " + std::to_string(joined) + " " + std::to_string(static_cast<int32_t>(rt::peek32(kOut))));
+    create(c, kThreadA, kFnHigh, 7, kStackA, 8);
+    os(c, kCreateAlarm, kAlarm);
+    c.r[3] = kAlarm, c.r[4] = 0, c.r[5] = 0, c.r[6] = static_cast<uint32_t>(party::kTimerHz / 1000), c.r[7] = kFnResumeA;
+    rt::call(c, kSetAlarm);
+    lifted_loop_until(c, "high 7");
+    os(c, kJoinThread, kThreadA, 0);
+    expect("a thread cancelled by an interrupt's handler ends when the interrupt is over; interrupts go on",
+           {"looping", "alarm-cancels", "handler-done", "joined 1 -1", "high 7"});
+}
+
+// An alarm's handler that sleeps (or suspends) the running thread: the handler runs to its end, and the
+// switch is the interrupt's; switched inside it, the next thread ran as if in the interrupt.
+void test_sleep_from_interrupt(Cpu& c) {
+    os(c, kInitCond, kSleepQueue);
+    create(c, kThreadA, kFnSleptByAlarm, 0, kStackA, 8);
+    os(c, kResumeThread, kThreadA);  // above main: it runs at once, until the alarm's handler
+    note(party::in_interrupt() ? "FAIL main runs inside the interrupt" : "main");
+    note("woken");
+    os(c, kWakeupThread, kSleepQueue);
+    os(c, kJoinThread, kThreadA, 0);
+    expect("a thread put to sleep by an interrupt's handler leaves the CPU when the interrupt is over",
+           {"looping", "alarm-sleeps", "handler-done", "main", "woken", "runs on"});
 }
 
 // The window's close is the console's POWER button (press_power_button): the game's callback, once, as an
@@ -1048,6 +1110,8 @@ int main(int argc, char** argv) {
     test_priority_detach_switch(c);
     if (party::game().sdk == party::Sdk::rvl_2009) test_queue_made_again(c);
     test_power_button(c);
+    test_cancel_from_interrupt(c);
+    test_sleep_from_interrupt(c);
     test_cancellation(c);
     test_donation_withdrawal(c);
     test_alarm_and_sleep(c);

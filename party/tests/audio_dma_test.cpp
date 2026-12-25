@@ -24,6 +24,7 @@ std::vector<std::pair<std::function<void()>, std::function<uint64_t()>>> sources
 std::vector<int16_t> played;
 uint64_t now = 1000;
 unsigned interrupts = 0;
+std::vector<uint32_t> raised;  // raise_interrupt's (the AI's)
 int failures = 0;
 
 // DSP control as the test keeps it: halted, not reset (the microcode's side isn't under test).
@@ -69,6 +70,7 @@ uint64_t time_base() { return now; }
 uint64_t register_change = UINT64_MAX;  // the soonest note_register_change since the test cleared it
 void note_register_change(uint64_t t) { register_change = std::min(register_change, t); }
 uint32_t interrupt_mask() { return 0; }
+void raise_interrupt(uint32_t n) { raised.push_back(n); }
 bool call_interrupt_handler(rt::Cpu& c, uint32_t n) {
     check(n == 5, "audio DMA uses interrupt 5");
     ++interrupts;
@@ -192,6 +194,28 @@ int main() {
     ai_write(0x63);  // restart and reset
     advance(c, ms(3));
     check(counter() == 144, "counter reset starts counting anew at the selected rate");
+    // The interrupt timing: 96 counts on (2 ms at 48 kHz), the interrupt enabled.
+    const auto control = [&] { return ranges[1].read(c, 0xCD006C00, 4); };
+    ranges[1].write(c, 0xCD006C0C, 144 + 96, 4);
+    ai_write(0x47);  // running, stream 48 kHz, interrupt enabled
+    advance(c, ms(1));
+    check(raised.empty() && !(control() & 8), "no AI interrupt before the counter reaches the timing");
+    check(next_deadline() <= now + ms(1), "the timer wakes for the counter reaching the timing");
+    advance(c, ms(1));
+    check(raised.size() == 1 && raised[0] == 8 && (control() & 8), "the counter reaching the timing raises OS interrupt 8 and the flag");
+    advance(c, ms(5));
+    check(raised.size() == 1, "one interrupt until the flag is cleared");
+    ai_write(0x4F);  // the flag written 1: cleared
+    check(!(control() & 8) && (control() & 4), "writing the flag 1 clears it, the enable kept");
+    ai_write(0x47);
+    check(!(control() & 8), "writing the flag 0 leaves it as it is");
+    ranges[1].write(c, 0xCD006C0C, counter() + 48, 4);
+    ai_write(0x57);  // "valid": the flag holds
+    advance(c, ms(3));
+    check(raised.size() == 1 && !(control() & 8), "with valid set the timing raises nothing");
+    ai_write(0x47);  // compares again from here: the timing passed while held isn't seen
+    advance(c, ms(3));
+    check(raised.size() == 1, "a timing passed while held raises nothing later");
     if (failures) std::printf("%d failed\n", failures);
     else std::printf("all passed\n");
     return failures ? 1 : 0;

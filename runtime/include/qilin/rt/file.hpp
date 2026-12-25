@@ -81,6 +81,9 @@ inline size_t read_file_to_guest(FILE* file, void* out, size_t bytes) {
 // through on Windows, the folder synced elsewhere): a file synced and swapped in this way is the
 // new one after a power cut that follows, not the one it replaced. ec as std::filesystem::rename's.
 void rename_file(const std::filesystem::path& from, const std::filesystem::path& to, std::error_code& ec);
+// A folder's entries on the disk (a file just made in it, or renamed into it): fsync of the folder on
+// Linux and macOS, where syncing a new file doesn't keep its name; nothing on Windows, whose NTFS logs it.
+void sync_folder(const std::filesystem::path& folder);
 // Read a complete file, changing bytes only on success.
 bool read_file(const std::filesystem::path& path, std::string& bytes);
 // Reserve a frame dump directory and initialize its CSV index. Occupied roots get numbered run folders.

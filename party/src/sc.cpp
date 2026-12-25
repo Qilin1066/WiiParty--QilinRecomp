@@ -4,6 +4,7 @@
 // SYSCONF file; SCInit's load of it finishes at once.
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <iterator>
 #include <string>
@@ -11,6 +12,7 @@
 
 #include "boot.hpp"
 #include "game.hpp"
+#include "modules.hpp"
 #include "os.hpp"
 #include "sc.hpp"
 #include "sdk.hpp"
@@ -59,10 +61,9 @@ void SCGetProgressiveMode(Cpu& c) { c.r[3] = kProgressive; }
 void SCGetSoundMode(Cpu& c) { c.r[3] = g_settings.sound; }
 void SCGetProductArea(Cpu& c) { c.r[3] = product_area(); }
 void SCGetDisplayOffsetH(Cpu& c) { c.r[3] = 0; }  // the picture's sideways shift: none
-void SCGetCounterBias(Cpu& c) {                   // (u32* bias) -> TRUE: the clock's offset, here none
-    rt::poke32(c.r[3], 0);
-    c.r[3] = 1;
-}
+// () -> u32: the clock's offset, here none. (It takes no argument: a zero went to whatever address r3
+// held from before, over the game's own memory, and the bias read as 1.)
+void SCGetCounterBias(Cpu& c) { c.r[3] = 0; }
 void SCGetBtDpdSensibility(Cpu& c) { c.r[3] = g_settings.ir_sensitivity; }
 void SCGetWpadSensorBarPosition(Cpu& c) { c.r[3] = g_settings.sensor_bar_top ? 1 : 0; }
 void SCGetWpadSpeakerVolume(Cpu& c) { c.r[3] = g_settings.speaker_volume; }
@@ -81,8 +82,13 @@ void SCSetWpadMotorMode(Cpu& c) {
 // console's settings that SCInit (replaced) never loads, and SCFlushAsync wrote them to the flash.
 // SCGetIdleMode(SCIdleModeInfo* {u8 wc24, u8 slot light}) -> TRUE: no WiiConnect24 standby.
 void SCGetIdleMode(Cpu& c) {
-    rt::poke8(c.r[3], 0);
-    rt::poke8(c.r[3] + 1, 0);
+    const uint32_t out = c.r[3];
+    if (out < 0x80000000u || !physical_in_memory(out, 2)) {
+        c.r[3] = 0;
+        return;
+    }
+    rt::poke8(0x80000000u | (out & 0x1FFFFFFFu), 0);
+    rt::poke8((0x80000000u | (out & 0x1FFFFFFFu)) + 1, 0);
     c.r[3] = 1;
 }
 void SCGetScreenSaverMode(Cpu& c) { c.r[3] = 1; }  // on, the console's own (the dimming itself isn't, vi.cpp)
@@ -90,7 +96,12 @@ void SCGetScreenSaverMode(Cpu& c) { c.r[3] = 1; }  // on, the console's own (the
 // runtime's remotes need none); SCSetBtDeviceInfoArray is taken and kept nowhere.
 constexpr uint32_t kBtDeviceInfoArray = 0x461;  // BT.DINF's size: the count, 16 remotes, 6 guests
 void SCGetBtDeviceInfoArray(Cpu& c) {
-    for (uint32_t i = 0; i < kBtDeviceInfoArray; ++i) rt::poke8(c.r[3] + i, 0);
+    const uint32_t out = c.r[3];
+    if (out < 0x80000000u || !physical_in_memory(out, kBtDeviceInfoArray)) {
+        c.r[3] = 0;
+        return;
+    }
+    std::memset(rt::guest_ptr(0x80000000u | (out & 0x1FFFFFFFu)), 0, kBtDeviceInfoArray);
     c.r[3] = 1;
 }
 void SCSetBtDeviceInfoArray(Cpu& c) { c.r[3] = 1; }

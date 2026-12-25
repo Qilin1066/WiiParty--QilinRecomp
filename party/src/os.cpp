@@ -297,7 +297,7 @@ void LCStoreData(Cpu& c) {  // (dest, srcLC, bytes) -> DMA transactions issued
 
 // ---- time: the time base counts at a quarter of the bus clock, from 1 January 2000 (time_base).
 void OSGetTime(Cpu& c) {
-    const uint64_t t = time_base();
+    const uint64_t t = date_base();
     c.r[3] = static_cast<uint32_t>(t >> 32);
     c.r[4] = static_cast<uint32_t>(t);
 }
@@ -561,7 +561,13 @@ void post_interrupt(std::function<void(Cpu&)> work) { g_pending.push_back(std::m
 bool call_interrupt_handler(Cpu& c, uint32_t n) {
     if (g_mask & (0x80000000u >> n)) return false;
     const uint32_t h = g_handlers[n];
-    if (!h) rt::fatal(&c, "interrupt %u has no handler", n);
+    // None installed: the OS's dispatcher returns from it, the interrupt dropped (it stopped the
+    // game). Said once for each.
+    if (!h) {
+        static uint32_t said = 0;
+        if (!(said & (1u << n))) said |= 1u << n, rt::log("os: interrupt %u came with no handler installed: dropped, as the OS does", n);
+        return true;
+    }
     guest_callback(c, h, n, rt::peek32(0x800000D4u));
     return true;
 }
@@ -663,6 +669,29 @@ uint64_t time_base() {
     if (ns <= UINT64_MAX / 243u) return g_epoch + ns * 243u / 4000u;
     // At 60.75 MHz, split the quotient and remainder once the product would overflow.
     return g_epoch + ns / 4000u * 243u + ns % 4000u * 243u / 4000u;
+}
+
+uint64_t date_base() {
+    const uint64_t t = time_base();
+    return t + date_offset();
+}
+
+uint64_t date_offset() {
+    if (replay()) return 0;
+    // The time left out of the guest's clock (the menu's pauses, the PC asleep) is the date's all the same:
+    // put back once it reaches a minute, in one step, as a console's clock moves on under a long HOME Menu.
+    // Without it the game's date fell behind (a night asleep with the game open left it on the day before); OSGetTick and the alarms keep the steady clock.
+    static std::atomic<int64_t> applied{0};
+    int64_t ns = applied.load(std::memory_order_relaxed);
+    if (const int64_t left = g_clock.host_at(0); left - ns >= int64_t{60'000'000'000}) {
+        if (applied.compare_exchange_strong(ns, left, std::memory_order_relaxed)) {
+            rt::log("the game's date moves on %.0f s, the time it didn't run (its clock for timing stays as it was)",
+                    double(left - ns) / 1e9);
+            ns = left;
+        }
+    }
+    const auto u = static_cast<uint64_t>(std::max<int64_t>(ns, 0));
+    return u / 4000u * 243u + u % 4000u * 243u / 4000u;
 }
 
 namespace {
@@ -936,9 +965,12 @@ bool run_pending(Cpu& c) {
         g_pending.pop_front();
         g_enabled = false;  // handlers run with interrupts off
         g_in_interrupt = true;
+        // (Put back however the work ends: a handler that ended the thread it interrupted left with an
+        // exception, and every later interrupt undelivered for the rest of the run.)
+        struct Done {
+            ~Done() { g_in_interrupt = false, g_enabled = true; }
+        } done;
         work(c);
-        g_in_interrupt = false;
-        g_enabled = true;
         ran = true;
     }
     if (ran) next_timer_deadline();  // handlers set timers (the next audio DMA): published for the poll clock

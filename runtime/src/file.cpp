@@ -61,8 +61,15 @@ void rename_file(const std::filesystem::path& from, const std::filesystem::path&
     std::filesystem::rename(from, to, ec);
     if (ec) return;
     // The new name is an entry in the folder: on the disk once the folder is.
-    const std::filesystem::path folder = to.has_parent_path() ? to.parent_path() : std::filesystem::path(".");
-    const int fd = open(folder.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    sync_folder(to.has_parent_path() ? to.parent_path() : std::filesystem::path("."));
+#endif
+}
+
+void sync_folder(const std::filesystem::path& folder) {
+#if defined(_WIN32)
+    (void)folder;
+#else
+    const int fd = open(folder.empty() ? "." : folder.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (fd >= 0) {
         (void)sync_descriptor(fd);
         close(fd);

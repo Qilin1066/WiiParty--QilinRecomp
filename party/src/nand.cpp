@@ -42,6 +42,17 @@
 #include <mutex>
 #include <thread>
 #include <utility>
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <fcntl.h>
+#include <io.h>
+#endif
 
 #include "boot.hpp"
 #include "save_history.hpp"
@@ -65,7 +76,15 @@ namespace fs = std::filesystem;
 namespace {
 
 // NAND_RESULT_* (nand.h).
-constexpr int32_t kOk = 0, kAccess = -1, kExists = -6, kInvalid = -8, kMaxFd = -10, kNoExists = -12;
+constexpr int32_t kOk = 0, kAccess = -1, kExists = -6, kInvalid = -8, kMaxBlocks = -9, kMaxFd = -10, kNoExists = -12;
+// A failed write or create as the console says it: a full disk is its flash's MAXBLOCKS (the game's "not
+// enough room" path), anything else ACCESS. (Every failure was ACCESS: no room read as refused.)
+int32_t failure(int error) {
+#if defined(ENOSPC) && defined(EDQUOT)
+    if (error == EDQUOT) return kMaxBlocks;
+#endif
+    return error == ENOSPC ? kMaxBlocks : kAccess;
+}
 // The game's home directory.
 std::string home_dir() {
     char dir[40];
@@ -106,7 +125,27 @@ void save_failed(const fs::path& file, const std::string& why) {
 // What the last failed write's errno says (a full disk, a folder made read-only).
 std::string errno_text(int error) { return error ? std::strerror(error) : "the system gave no reason"; }
 
-std::string guest_string(uint32_t a) { return reinterpret_cast<const char*>(rt::guest_ptr(a)); }
+// A pointer the game passes, as the cached address of `size` bytes of its memory (MEM1, MEM2 or the
+// module space, through either view); 0 for anything else, null among them, which each call answers
+// with INVALID. (An answer written through such a pointer landed in the host's memory, or crashed.)
+uint32_t in_memory(uint32_t a, uint32_t size) {
+    return a >= 0x80000000u && physical_in_memory(a, size) ? 0x80000000u | (a & 0x1FFFFFFFu) : 0;
+}
+// The console's NAND_MAX_PATH, its end counted: a longer path is INVALID there.
+constexpr uint32_t kPathMax = 64;
+// A guest path, read no further than that. One not in memory, or with no end there, comes back as a
+// path odd_path refuses.
+std::string guest_string(uint32_t a) {
+    std::string s;
+    for (uint32_t i = 0; i < kPathMax; ++i) {
+        const uint32_t at = in_memory(a + i, 1);
+        if (!at) break;
+        const char ch = static_cast<char>(*rt::guest_ptr(at));
+        if (!ch) return s;
+        s += ch;
+    }
+    return "\\";
+}
 
 // A guest path, absolute or relative to the current directory, normalised:
 // "." and ".." resolved, at most up to the root. Empty if it's malformed.
@@ -163,6 +202,7 @@ fs::path host_path(const std::string& guest) { return g_root / one_home(absolute
 // names are none of these.
 bool odd_path(const std::string& guest) {
     if (guest.find_first_of("\\:") != std::string::npos) return true;
+    if (absolute(guest).size() >= kPathMax) return true;  // (relative to the current directory, it may be longer than given)
     for (size_t at = 0; at <= guest.size();) {
         const size_t end = std::min(guest.find('/', at), guest.size());
         const std::string_view part = std::string_view(guest).substr(at, end - at);
@@ -185,6 +225,69 @@ bool odd_path(const std::string& guest) {
 bool in_tmp(const fs::path& file) {
     const fs::path relative = file.lexically_relative(g_root);
     return !relative.empty() && *relative.begin() == "tmp";
+}
+// A save file opened for the game. On Windows shared for deletion and renaming too (the CRT's fopen
+// shares only reading and writing): as on the console, a file open for reading can still be
+// replaced by a safe close or a move. Elsewhere fopen.
+FILE* open_save(const fs::path& p, const char* mode) {
+#if defined(_WIN32)
+    const bool write = std::strchr(mode, '+') != nullptr;
+    if (!qilin::rt::valid_file_path(p) || std::strchr(mode, 'w') || std::strchr(mode, 'a')) return rt::open_file(p, mode);
+    const HANDLE h = CreateFileW(p.c_str(), GENERIC_READ | (write ? GENERIC_WRITE : 0), FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                 nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) {
+        const DWORD error = GetLastError();
+        errno = error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND ? ENOENT : EACCES;
+        return nullptr;
+    }
+    const int fd = _open_osfhandle(reinterpret_cast<intptr_t>(h), (write ? _O_RDWR : _O_RDONLY) | _O_BINARY);
+    if (fd < 0) {
+        CloseHandle(h);
+        return nullptr;
+    }
+    FILE* f = _fdopen(fd, mode);
+    if (!f) _close(fd);
+    return f;
+#else
+    return rt::open_file(p, mode);
+#endif
+}
+// `from` renamed over `to`, on the disk before it returns (rt::rename_file). On Windows first with
+// POSIX semantics, which replace a file that is still open (open_save shares it for that), as the
+// console's rename does; MoveFileEx refused that with ACCESS_DENIED after a second of retries, and
+// the save failed. A volume that doesn't take it (FAT) gets rt::rename_file.
+void swap_in(const fs::path& from, const fs::path& to, std::error_code& ec) {
+#if defined(_WIN32)
+    ec.clear();
+    if (qilin::rt::valid_file_path(from) && qilin::rt::valid_file_path(to)) {
+        const fs::path target = fs::absolute(to, ec);
+        if (!ec) {
+            const HANDLE h = CreateFileW(from.c_str(), DELETE | GENERIC_WRITE | SYNCHRONIZE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                         nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+            if (h != INVALID_HANDLE_VALUE) {
+                const std::wstring& name = target.native();
+                std::vector<unsigned char> buffer(sizeof(FILE_RENAME_INFO) + name.size() * sizeof(wchar_t));
+                auto* info = reinterpret_cast<FILE_RENAME_INFO*>(buffer.data());
+                // FILE_RENAME_FLAG_REPLACE_IF_EXISTS | FILE_RENAME_FLAG_POSIX_SEMANTICS |
+                // FILE_RENAME_FLAG_IGNORE_READONLY_ATTRIBUTE: a save made read-only (a copy from a CD, a
+                // restore) is replaced as on the console; it failed every save. (Windows before 10 1809
+                // refuses the flag, and the rename below is tried.)
+                info->Flags = 0x1 | 0x2 | 0x40;
+                info->RootDirectory = nullptr;
+                info->FileNameLength = static_cast<DWORD>(name.size() * sizeof(wchar_t));
+                std::memcpy(info->FileName, name.data(), name.size() * sizeof(wchar_t));
+                // The Windows ABI value is available even when MinGW's target SDK hides its name.
+                constexpr auto rename_info_ex = static_cast<FILE_INFO_BY_HANDLE_CLASS>(22);
+                const bool renamed = SetFileInformationByHandle(h, rename_info_ex, info, static_cast<DWORD>(buffer.size())) != 0;
+                if (renamed) (void)FlushFileBuffers(h);  // (the rename on the disk, as MOVEFILE_WRITE_THROUGH)
+                CloseHandle(h);
+                if (renamed) return;
+            }
+        }
+        ec.clear();
+    }
+#endif
+    rt::rename_file(from, to, ec);
 }
 // A safe write's copy of `target`, through descriptor fd.
 fs::path safe_copy(const fs::path& target, size_t fd) {
@@ -219,16 +322,21 @@ void init_root() {
 }
 
 void reply(Cpu& c, int32_t result) { c.r[3] = static_cast<uint32_t>(result); }
+// An asynchronous call's callback, in its command block (not for a block that isn't in memory).
+void keep_callback(uint32_t block, uint32_t cb) {
+    if (const uint32_t at = in_memory(block, 8)) rt::poke32(at + 4, cb);
+}
 // An asynchronous call: the result goes to cb(result, block), as an interrupt.
 void reply_async(Cpu& c, int32_t result, uint32_t cb, uint32_t block) {
-    rt::poke32(block + 4, cb);
+    keep_callback(block, cb);
     post_interrupt([result, cb, block](Cpu& cc) { guest_callback(cc, cb, static_cast<uint32_t>(result), block); });
     c.r[3] = static_cast<uint32_t>(kOk);
 }
 
 FILE* file_of(uint32_t info, uint32_t& fd) {
-    if (!info) return nullptr;
-    fd = rt::peek32(info);
+    const uint32_t at = in_memory(info, 4);
+    if (!at) return nullptr;
+    fd = rt::peek32(at);
     return fd < g_files.size() ? g_files[fd] : nullptr;
 }
 
@@ -298,10 +406,13 @@ int32_t do_create(const std::string& path) {
     FILE* f = rt::open_file(p, "wbx");
     if (!f) {
         if (errno == EEXIST) return kExists;
-        save_failed(p, "creating it failed: " + errno_text(errno));
-        return kAccess;
+        const int error = errno;
+        save_failed(p, "creating it failed: " + errno_text(error));
+        return failure(error);
     }
-    return std::fclose(f) == 0 ? kOk : kAccess;
+    if (std::fclose(f) != 0) return failure(errno);
+    rt::sync_folder(p.parent_path());  // (its name on the disk too: a save made and closed survives a power cut)
+    return kOk;
 }
 int32_t do_create_dir(const std::string& path) {
     const auto disk = take_disk();
@@ -310,9 +421,12 @@ int32_t do_create_dir(const std::string& path) {
     std::error_code ec;
     if (fs::exists(p, ec)) return kExists;
     if (!fs::is_directory(p.parent_path(), ec)) return kNoExists;
-    if (fs::create_directory(p, ec) && !ec) return kOk;
+    if (fs::create_directory(p, ec) && !ec) {
+        rt::sync_folder(p.parent_path());
+        return kOk;
+    }
     save_failed(p, "creating its folder failed: " + ec.message());
-    return kAccess;
+    return ec == std::errc::no_space_on_device ? kMaxBlocks : kAccess;
 }
 int32_t do_delete(const std::string& path) {
     const auto disk = take_disk();
@@ -375,6 +489,7 @@ void leak_descriptor(size_t fd, uint32_t info) {
 // mode: 1 read, 2 write, 3 both. `safe` (and writing): through a copy, swapped in on close.
 int32_t do_open(const std::string& path, uint32_t info, uint32_t mode, bool safe = false) {
     const auto disk = take_disk();  // (a safe open copies the save)
+    info = in_memory(info, 4);
     if (!info || mode < 1 || mode > 3 || odd_path(path)) return kInvalid;
     const fs::path p = host_path(path);
     std::error_code ec;
@@ -392,15 +507,16 @@ int32_t do_open(const std::string& path, uint32_t info, uint32_t mode, bool safe
         fs::copy_file(p, open_path, fs::copy_options::overwrite_existing, ec);
         if (ec) {
             const std::string why = ec.message();
+            const bool full = ec == std::errc::no_space_on_device;
             fs::remove(open_path, ec);  // (a copy cut short isn't left for the next start to report)
             save_failed(p, "its copy for writing couldn't be made: " + why);
-            return kAccess;
+            return full ? kMaxBlocks : kAccess;
         }
         // The copy takes a read-only save's attribute along (one copied from a disc or an archive), and
         // then couldn't be opened to write: the copy is the game's to write, whatever the save was.
         fs::permissions(open_path, fs::perms::owner_write, fs::perm_options::add, ec);
     }
-    FILE* f = rt::open_file(open_path, mode == 1 ? "rb" : "r+b");
+    FILE* f = open_save(open_path, mode == 1 ? "rb" : "r+b");
     if (!f) {
         // (A save the game can't open to write is said on screen, as a write that fails is.)
         if (mode != 1) save_failed(p, "opening it for writing failed: " + errno_text(errno));
@@ -463,8 +579,10 @@ void commit(Commit& k) {
         return;
     }
     // A safe write: on the disk first, then one rename makes it the save.
+    errno = 0;
     bool synced = rt::sync_file(k.f) && !k.write_failed;
     synced = std::fclose(k.f) == 0 && synced;
+    const int32_t refused = failure(synced ? 0 : errno);  // (a disk found full only now is said as one)
     std::error_code ec;
     // Nothing written: the save is as it was, whether or not its unused copy can go now (a scanner
     // holding it): told a failure, the game reported a save error for a close with nothing to save.
@@ -480,13 +598,13 @@ void commit(Commit& k) {
         std::string error;
         if (!backup_save(g_root, k.target, error)) { rt::log("saves: %s", error.c_str()); synced = false; }
     }
-    if (synced) rt::rename_file(k.copy, k.target, ec);
+    if (synced) swap_in(k.copy, k.target, ec);
     if (!synced || ec) {
         if (!k.warned)
             save_failed(k.target, (synced ? "replacing it failed: " + ec.message() : std::string("writing, flushing or backing it up failed")) +
                                       "; the one before it is kept");
         fs::remove(k.copy, ec);
-        k.result = kAccess;
+        k.result = refused;
         return;
     }
     k.mii = is_mii_database(k.target);
@@ -575,6 +693,7 @@ void queue_commit(const std::shared_ptr<Commit>& k) {
 // next waits for that write, as its file and its flags are the save thread's meanwhile. (The other
 // descriptors don't wait: a read of another file goes on as the write is made.)
 void settle(uint32_t info) {
+    info = in_memory(info, 4);
     if (!info) return;
     const uint32_t fd = rt::peek32(info);
     if (fd >= g_write_pending.size() || !g_write_pending[fd]) return;
@@ -604,7 +723,7 @@ std::shared_ptr<Commit> begin_close(uint32_t info, int32_t& result) {
     k->write_failed = g_write_failed[fd], k->dirty = g_dirty[fd], k->warned = g_warned[fd];
     g_files[fd] = nullptr;
     g_owners[fd] = 0;
-    rt::poke32(info, 0xFFFFFFFFu);
+    rt::poke32(in_memory(info, 4), 0xFFFFFFFFu);
     result = kOk;
     return k;
 }
@@ -632,7 +751,7 @@ void close_async(Cpu& c, uint32_t info, uint32_t cb, uint32_t block) {
     int32_t result = kOk;
     const std::shared_ptr<Commit> k = begin_close(info, result);
     if (k && g_save_threaded) {
-        rt::poke32(block + 4, cb);
+        keep_callback(block, cb);
         k->async = true, k->cb = cb, k->block = block;
         queue_commit(k);
         c.r[3] = static_cast<uint32_t>(kOk);
@@ -655,12 +774,9 @@ void close_async(Cpu& c, uint32_t info, uint32_t cb, uint32_t block) {
 // isn't in memory (a stale pointer, a length past its end), which was read or written through on
 // the host and crashed the program. (Uncached addresses fold to the cached ones, as IOS's.)
 uint32_t guest_buffer(uint32_t buf, uint32_t len) {
-    const uint32_t physical = buf & 0x1FFFFFFFu;
-    if (!physical_in_memory(physical, len)) {
-        rt::log("saves: a NAND transfer of %u bytes at %08X lies outside memory: refused", len, buf);
-        return 0;
-    }
-    return 0x80000000u | physical;
+    const uint32_t at = in_memory(buf, len);
+    if (!at) rt::log("saves: a NAND transfer of %u bytes at %08X lies outside memory: refused", len, buf);
+    return at;
 }
 
 int32_t do_read(uint32_t info, uint32_t buf, uint32_t len) {
@@ -695,10 +811,11 @@ int32_t write_bytes(size_t fd, FILE* f, const uint8_t* from, uint32_t len) {
     errno = 0;
     const size_t n = std::fwrite(from, 1, len, f);
     const bool flushed = std::fflush(f) == 0;
+    const int error = errno;
     g_dirty[fd] = true;
     if (!flushed || n != len) failed("writing it failed: ");
     if (flushed && n == len) return static_cast<int32_t>(n);
-    return kAccess;
+    return failure(error);
 }
 // `later`, when given: a first write over a save kept in place (the Mii database, opened with
 // NANDPrivateOpen and written where it is) needs the save's history copy first, a copy of the
@@ -762,7 +879,8 @@ int32_t do_length(uint32_t info, uint32_t out) {
     settle(info);
     uint32_t fd;
     FILE* f = file_of(info, fd);
-    if (!f) return kInvalid;
+    out = in_memory(out, 4);
+    if (!f || !out) return kInvalid;
     const int64_t at = rt::tell_file(f);
     if (at < 0 || !rt::seek_file(f, 0, SEEK_END)) return kAccess;
     const int64_t size = rt::tell_file(f);
@@ -798,10 +916,10 @@ int32_t do_move(const std::string& path, const std::string& dir) {
         }
     }
     // The new name is on the disk before the game hears "moved" (write-through on Windows, the folder
-    // synced elsewhere: rt::rename_file, as the safe close's), so a power cut just after a save made in
+    // synced elsewhere: swap_in, as the safe close's), so a power cut just after a save made in
     // /tmp and moved home can't leave it in /tmp, where the game doesn't look for it. (A plain rename,
     // as Rhythm Heaven Fever's was.)
-    rt::rename_file(from, to, ec);
+    swap_in(from, to, ec);
     return ec ? kAccess : kOk;
 }
 int32_t do_change_dir(const std::string& path) {
@@ -849,7 +967,7 @@ void NANDWriteAsync(Cpu& c) {  // (info, buf, len, cb, block): the callback once
     std::shared_ptr<Commit> k;
     const int32_t result = do_write(c.r[3], c.r[4], c.r[5], g_save_threaded ? &k : nullptr);
     if (!k) return reply_async(c, result, cb, block);
-    rt::poke32(block + 4, cb);
+    keep_callback(block, cb);
     k->async = true, k->cb = cb, k->block = block;
     queue_commit(k);
     c.r[3] = static_cast<uint32_t>(kOk);
@@ -859,8 +977,13 @@ void NANDSeekAsync(Cpu& c) { reply_async(c, do_seek(c.r[3], static_cast<int32_t>
 void NANDMove(Cpu& c) { reply(c, do_move(guest_string(c.r[3]), guest_string(c.r[4]))); }           // (path, destDir)
 void NANDGetLength(Cpu& c) { reply(c, do_length(c.r[3], c.r[4])); }                             // (info, u32*)
 void NANDGetLengthAsync(Cpu& c) { reply_async(c, do_length(c.r[3], c.r[4]), c.r[5], c.r[6]); }
-void NANDSetUserData(Cpu& c) { rt::poke32(c.r[3], c.r[4]); }
-void NANDGetUserData(Cpu& c) { c.r[3] = rt::peek32(c.r[3]); }
+void NANDSetUserData(Cpu& c) {
+    if (const uint32_t block = in_memory(c.r[3], 4)) rt::poke32(block, c.r[4]);
+}
+void NANDGetUserData(Cpu& c) {
+    const uint32_t block = in_memory(c.r[3], 4);
+    c.r[3] = block ? rt::peek32(block) : 0;
+}
 void NANDOpen(Cpu& c) { reply(c, do_open(guest_string(c.r[3]), c.r[4], c.r[5])); }                 // (path, info, mode)
 void NANDOpenAsync(Cpu& c) { reply_async(c, do_open(guest_string(c.r[3]), c.r[4], c.r[5]), c.r[6], c.r[7]); }
 void NANDClose(Cpu& c) { reply(c, do_close(c, c.r[3])); }
@@ -868,19 +991,22 @@ void NANDCloseAsync(Cpu& c) { close_async(c, c.r[3], c.r[4], c.r[5]); }         
 // (path, info, mode, buf, len, cb, block): see the note at the top on "safe".
 void NANDPrivateSafeOpenAsync(Cpu& c) { reply_async(c, do_open(guest_string(c.r[3]), c.r[4], c.r[5], true), c.r[8], c.r[9]); }
 void NANDSafeCloseAsync(Cpu& c) { close_async(c, c.r[3], c.r[4], c.r[5]); }
-void NANDGetHomeDir(Cpu& c) {
-    std::strcpy(reinterpret_cast<char*>(rt::guest_ptr(c.r[3])), home_dir().c_str());
+// (char path[NAND_MAX_PATH])
+void copy_path_out(Cpu& c, const std::string& path) {
+    const auto size = static_cast<uint32_t>(path.size() + 1);
+    const uint32_t out = in_memory(c.r[3], size);
+    if (!out) return reply(c, kInvalid);
+    std::memcpy(rt::guest_ptr(out), path.c_str(), size);
     reply(c, kOk);
 }
-void NANDGetCurrentDir(Cpu& c) {
-    std::strcpy(reinterpret_cast<char*>(rt::guest_ptr(c.r[3])), g_current.c_str());
-    reply(c, kOk);
-}
+void NANDGetHomeDir(Cpu& c) { copy_path_out(c, home_dir()); }
+void NANDGetCurrentDir(Cpu& c) { copy_path_out(c, g_current); }
 void NANDChangeDir(Cpu& c) { reply(c, do_change_dir(guest_string(c.r[3]))); }
 void NANDChangeDirAsync(Cpu& c) { reply_async(c, do_change_dir(guest_string(c.r[3])), c.r[4], c.r[5]); }  // (path, cb, block)
 int32_t do_get_type(const std::string& path, uint32_t type) {  // 1 file, 2 directory
     const auto disk = take_disk();
-    if (odd_path(path)) return kInvalid;
+    type = in_memory(type, 1);
+    if (odd_path(path) || !type) return kInvalid;
     const fs::path p = host_path(path);
     std::error_code ec;
     if (!fs::exists(p, ec)) return kNoExists;
@@ -895,7 +1021,8 @@ void NANDPrivateGetTypeAsync(Cpu& c) { reply_async(c, do_get_type(guest_string(c
 // own files, read and written by it (owner and group both), no attributes. Its lifted body asked
 // IOS as well.
 int32_t do_get_status(const std::string& path, uint32_t status) {
-    if (odd_path(path)) return kInvalid;
+    status = in_memory(status, 8);
+    if (odd_path(path) || !status) return kInvalid;
     std::error_code ec;
     if (!fs::exists(host_path(path), ec)) return kNoExists;
     rt::poke32(status, 0);
@@ -908,12 +1035,14 @@ void NANDPrivateGetStatusAsync(Cpu& c) { reply_async(c, do_get_status(guest_stri
 // (NANDBanner*, flags, title, subtitle): a save's banner, blank, with its two
 // lines (UTF-16, 32 characters each; an empty one becomes a space).
 void NANDInitBanner(Cpu& c) {
-    const uint32_t b = c.r[3];
+    const uint32_t b = in_memory(c.r[3], 0xF0A0);
+    if (!b) return;
     std::memset(rt::guest_ptr(b), 0, 0xF0A0);  // sizeof(NANDBanner): 8 icon frames
     rt::poke32(b, 0x5749424Eu);  // 'WIBN'
     rt::poke32(b + 4, c.r[4]);
     const auto copy = [](uint32_t to, uint32_t from) {
-        if (rt::peek16(from) == 0) {
+        from = in_memory(from, 64);  // (no string, as a subtitle may be: a blank)
+        if (!from || rt::peek16(from) == 0) {
             rt::poke16(to, 0x20);
             return;
         }
@@ -934,18 +1063,24 @@ void NANDInitBanner(Cpu& c) {
 // whatever the disk had.) Files have no limit here.
 uint32_t check_answer(uint32_t blocks) {
     constexpr uint64_t kBlockBytes = 16 * 1024;  // NAND_FSBLOCK_SIZE
-    constexpr uint32_t kSystemFull = 0x4;  // NAND_CHECK_SYS_INSSPACE
+    // NAND_CHECK_HOME_INSSPACE | NAND_CHECK_SYS_INSSPACE: with the disk full the title's home can't
+    // take the blocks either (only the system bit was set, and a game testing the home's saw room).
+    constexpr uint32_t kFull = 0x1 | 0x4;
     std::error_code ec;
     const fs::space_info room = fs::space(g_root, ec);
-    return !ec && room.available / kBlockBytes < blocks ? kSystemFull : 0;
+    return !ec && room.available / kBlockBytes < blocks ? kFull : 0;
+}
+int32_t do_check(uint32_t blocks, uint32_t out) {
+    out = in_memory(out, 4);
+    if (!out) return kInvalid;
+    rt::poke32(out, check_answer(blocks));
+    return kOk;
 }
 void NANDCheck(Cpu& c) {
-    rt::poke32(c.r[5], check_answer(c.r[3]));
-    reply(c, kOk);
+    reply(c, do_check(c.r[3], c.r[5]));
 }
 void NANDCheckAsync(Cpu& c) {
-    rt::poke32(c.r[5], check_answer(c.r[3]));
-    reply_async(c, kOk, c.r[6], c.r[7]);
+    reply_async(c, do_check(c.r[3], c.r[5]), c.r[6], c.r[7]);
 }
 
 // With no IOS ES content service open, both calls return the SDK's ES error.

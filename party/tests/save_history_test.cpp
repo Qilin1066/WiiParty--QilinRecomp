@@ -299,6 +299,40 @@ int main() {
         check(sorted.size() == 2 && sorted[0].file == z && sorted[1].file == a,
               "backups with matching timestamps have a stable path order");
     }
+    {
+        // A merged history's collision suffixes: shown newest first as the pruning orders them
+        // ("-2" after the plain name, "-10" after "-2"), not by the names' characters.
+        const fs::path test_folder = folder / "suffixes";
+        const fs::path history = test_folder / "save-backups" / "title/game/save.dat.history";
+        fs::create_directories(history);
+        const char* names[] = {"00000000000000000005-000000.bak", "00000000000000000005-000000-2.bak", "00000000000000000005-000000-10.bak",
+                               "00000000000000000004-000000.bak"};
+        for (const char* name : names) std::ofstream(history / name, std::ios::binary) << name;
+        const auto listed = party::save_backups(test_folder);
+        check(listed.size() == 4 && listed[0].file.filename() == names[2] && listed[1].file.filename() == names[1] &&
+                  listed[2].file.filename() == names[0] && listed[3].file.filename() == names[3],
+              "collision-suffixed copies are listed newest first, as they are pruned");
+    }
+    {
+        // Besides the newest five, the newest copy of each of the seven days before is kept: five
+        // alone were all from one evening's play.
+        const fs::path daily = nand / "title/game/daily.dat", history = folder / "save-backups/title/game/daily.dat.history";
+        fs::create_directories(history);
+        const long long now = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+        const auto name = [&](int days_ago) {
+            char text[32];
+            std::snprintf(text, sizeof text, "%020lld-000000.bak", now - days_ago * 86400LL * 1000000LL);
+            return history / text;
+        };
+        for (int d = 1; d <= 10; ++d) std::ofstream(name(d), std::ios::binary) << "day " << d;
+        for (int i = 0; i < 6; ++i) {
+            std::ofstream(daily, std::ios::binary) << "today " << i;
+            check(party::backup_save(nand, daily, error), "a backup of today's save");
+        }
+        const auto count = std::distance(fs::directory_iterator(history), fs::directory_iterator());
+        check(count == 12 && fs::exists(name(1)) && fs::exists(name(7)) && !fs::exists(name(8)) && !fs::exists(name(10)),
+              "the newest five and one a day for the week before are kept");
+    }
     fs::remove_all(folder);
     return failures ? 1 : 0;
 }
