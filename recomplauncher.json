@@ -31,6 +31,13 @@
           "type": "file",
           "extensions": ["dol"]
         }
+      ],
+      "dumps": [
+        {
+          "name": "Wii Party (USA) (En,Fr,Es)",
+          "size": 4699979776,
+          "crc32": "e81db0f0"
+        }
       ]
     },
     {
