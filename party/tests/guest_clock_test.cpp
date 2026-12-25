@@ -5,7 +5,9 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdio>
+#include <mutex>
 #include <thread>
 #include <vector>
 
@@ -84,40 +86,44 @@ int main() {
         g_gaps = 0;
         c.on_gap = [](int64_t) { ++g_gaps; };
         // In steps: the host's clock moves, then every reader reads (racing the others) and says so
-        // before the next. Every wait blocks (atomic wait/notify) instead of spinning: spinners that
+        // before the next. Every wait blocks (a condition variable: macOS 10.15 has no atomic wait) instead of spinning: spinners that
         // yield still hold their cores, and on a runner with fewer free cores than threads (CI's, or
         // a computer busy with builds) each of the 600 steps waited for time slices, over the test's
         // timeout. Woken waiters run at once, so this tests the reads, not the scheduler.
         constexpr int kReaders = 4;
         std::atomic<int64_t> host{0};
-        std::atomic<int> stage{0};
-        std::atomic<int> done[kReaders] = {};
+        std::mutex lock;
+        std::condition_variable moved, read;
+        int stage = 0, waiting_for = 0;  // (under lock: the step to read at, -1 the end; the readers still to do it)
         std::atomic<bool> backwards{false};
         std::vector<std::thread> readers;
         for (int t = 0; t < kReaders; ++t)
-            readers.emplace_back([&, t] {
+            readers.emplace_back([&] {
                 int64_t last = 0;
                 for (int seen = 0; seen >= 0;) {
-                    stage.wait(seen, std::memory_order_acquire);
-                    const int now = stage.load(std::memory_order_acquire);
+                    int now = 0;
+                    {
+                        std::unique_lock hold(lock);
+                        moved.wait(hold, [&] { return stage != seen; });
+                        now = stage;
+                    }
                     for (int k = 0; k < 4; ++k) {  // a few reads a step, the others reading meanwhile
                         const int64_t g = c.read([&] { return host.load(std::memory_order_relaxed); });
                         if (g < last) backwards.store(true);
                         last = g;
                     }
                     seen = now;
-                    done[t].store(now, std::memory_order_release);
-                    done[t].notify_one();
+                    const std::lock_guard hold(lock);
+                    if (--waiting_for == 0) read.notify_one();
                 }
             });
         int at = 0;
         const auto step = [&](int64_t by, bool last_step = false) {
             host.fetch_add(by);
-            stage.store(last_step ? -1 : ++at, std::memory_order_release);
-            stage.notify_all();
-            if (last_step) return;
-            for (auto& d : done)
-                for (int now; (now = d.load(std::memory_order_acquire)) != at;) d.wait(now, std::memory_order_acquire);
+            std::unique_lock hold(lock);
+            stage = last_step ? -1 : ++at, waiting_for = kReaders;
+            moved.notify_all();
+            read.wait(hold, [&] { return waiting_for == 0; });
         };
         for (int i = 0; i < 300; ++i) step(10'000);  // 10 us steps
         step(100 * s);                              // once 100 s

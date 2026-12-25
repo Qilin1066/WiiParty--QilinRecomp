@@ -441,7 +441,7 @@ if(QILIN_HOST)
     set_tests_properties(qilin_padtest PROPERTIES SKIP_RETURN_CODE 77)
     # The game's renderer end to end, without the game: GX register writes through
     # the recorder and renderer, the frame read back (skipped without Vulkan 1.3).
-    add_executable(party_render_test party/tests/render_test.cpp party/src/recorder.cpp party/src/hud.cpp party/src/texture.cpp
+    add_executable(party_render_test party/tests/render_test.cpp party/src/recorder.cpp party/src/hud.cpp party/src/texture.cpp party/src/pack_names.cpp
                    party/src/renderer.cpp party/src/interp.cpp party/src/priority.cpp)
     target_include_directories(party_render_test PRIVATE party/src)
     target_link_libraries(party_render_test PRIVATE qilin_host qilin_rt qilin_warnings)
@@ -677,12 +677,19 @@ target_link_libraries(party_settings_test PRIVATE party_test_game qilin_rt qilin
 qilin_tool(party_settings_test)
 add_test(NAME party_settings_test COMMAND party_settings_test)
 
+# The other names of a texture pack's files (pack_names.hpp).
+add_executable(party_pack_names_test party/tests/pack_names_test.cpp party/src/pack_names.cpp)
+target_include_directories(party_pack_names_test PRIVATE party/src host/include runtime/include)
+target_link_libraries(party_pack_names_test PRIVATE qilin_warnings)
+qilin_tool(party_pack_names_test)
+add_test(NAME party_pack_names_test COMMAND party_pack_names_test)
+
 # The wider picture without the game (hud.cpp, enhance.cpp): frames recorded through the real
 # recorder from GX register writes, unwidened and widened, their cameras and flat parts compared.
 # (The recorder's texture packs read and write PNG files through the host layer.)
 if(TARGET qilin_host)
     add_executable(party_enhance_test party/tests/enhance_test.cpp party/src/recorder.cpp party/src/hud.cpp
-                   party/src/enhance.cpp party/src/texture.cpp party/src/priority.cpp)
+                   party/src/enhance.cpp party/src/texture.cpp party/src/pack_names.cpp party/src/priority.cpp)
     target_include_directories(party_enhance_test PRIVATE party/src host/include)
     target_link_libraries(party_enhance_test PRIVATE qilin_host qilin_rt qilin_warnings)
     qilin_tool(party_enhance_test)
@@ -766,7 +773,7 @@ endif()
 # that says which game it is (party/games/select.cpp, -DRP_GAME=<name>).
 set(party_runtime_sources party/src/save_history.cpp party/src/mii_db.cpp party/src/main.cpp party/src/boot.cpp party/src/os.cpp party/src/nwc24.cpp party/src/dvd.cpp party/src/vi.cpp
     party/src/threads.cpp party/src/sc.cpp party/src/gpu.cpp party/src/video.cpp party/src/wpad.cpp party/src/nand.cpp party/src/hw.cpp party/src/dsp.cpp
-    party/src/ax.cpp party/src/recorder.cpp party/src/hud.cpp party/src/enhance.cpp party/src/interp.cpp party/src/mtxtag.cpp party/src/texture.cpp
+    party/src/ax.cpp party/src/recorder.cpp party/src/hud.cpp party/src/enhance.cpp party/src/interp.cpp party/src/mtxtag.cpp party/src/texture.cpp party/src/pack_names.cpp
     party/src/renderer.cpp party/src/settings.cpp party/src/restart.cpp party/src/profile.cpp party/src/menu.cpp party/src/mii_editor.cpp party/src/priority.cpp
     party/src/motion.cpp party/src/controls.cpp party/src/rom_font.cpp party/src/exec.cpp party/src/modules.cpp party/src/sdk_party.cpp
     party/src/coroutines.cpp)
@@ -984,7 +991,20 @@ function(party_game exe description id title lift_files dol_variable)
     endif()
     message(STATUS "${title}: ${exe} is built from ${dol}")
 endfunction()
-set(QILIN_MSVC_MP 6 CACHE STRING "Files of a game MSVC compiles at once (/MP<n>)")
+# As many at once as the memory holds at 1 GB each beside about 3 GB for Windows and Visual Studio, and
+# as the processor has threads, up to 6 (which was the number everywhere, too many for 8 GB).
+cmake_host_system_information(RESULT qilin_memory_mb QUERY TOTAL_PHYSICAL_MEMORY)
+cmake_host_system_information(RESULT qilin_threads QUERY NUMBER_OF_LOGICAL_CORES)
+math(EXPR qilin_mp "(${qilin_memory_mb} - 3000) / 1000")
+if(qilin_mp GREATER qilin_threads)
+    set(qilin_mp ${qilin_threads})
+endif()
+if(qilin_mp GREATER 6)
+    set(qilin_mp 6)
+elseif(qilin_mp LESS 1)
+    set(qilin_mp 1)
+endif()
+set(QILIN_MSVC_MP ${qilin_mp} CACHE STRING "Files of a game MSVC compiles at once (/MP<n>)")
 foreach(exe IN LISTS party_games)
     party_game(${exe} ${party_game_${exe}_args})
     # With the player's main.dol: the SDK found by its shape there is the table's, exactly (qilin sdk).
@@ -1143,6 +1163,9 @@ if(Python3_FOUND)
     add_test(NAME party_android_app_test COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tools/tests/android_app_test.py)
     # cmake/fetch_file.cmake against a server of the test's own: refused twice, then right; wrong; gone.
     add_test(NAME party_fetch_file_test COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tools/tests/fetch_file_test.py --cmake ${CMAKE_COMMAND})
+    # PARTY_PROFILE's report naming lifted functions without a PDB (a synthetic image).
+    add_test(NAME party_profile_report_test COMMAND Python3::Interpreter
+             ${CMAKE_CURRENT_SOURCE_DIR}/tools/tests/profile_report_test.py)
     # The Android overlay's own pointer handling and layout, on a desktop Java where there is one.
     find_package(Java QUIET COMPONENTS Runtime Development)
     if(Java_FOUND)

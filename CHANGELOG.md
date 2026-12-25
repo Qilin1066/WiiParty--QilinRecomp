@@ -48,6 +48,10 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 - Frame rate: a number of your own (61 to 1000 pictures a second), to save power or suit a variable refresh screen.
 - The Wii Remote's speaker volume and rumble, as the HOME Menu sets them, are kept for the next start (`wii-remote.txt` in the data folder, where the sensor bar's place and the pointer's sensitivity can be set too).
 - The game also pauses when the screen goes dark: some laptops stay half awake with their lid closed.
+- Texture packs made for the Dolphin emulator (files named `tex1_...`) can be put in `textures/load` as they are, if their pictures are PNG files.
+- The recompiler sees more of the game's waiting loops, those with a time limit among them, so the processor rests there. (It takes effect when the game is built again.)
+- Building with Visual Studio compiles as many files at once as the memory holds, for computers with 8 GB.
+- The log says what the program was doing when the game draws nothing for 10 seconds, and again after a minute.
 - Two graphics cards in one computer each keep their own compiled pipelines, instead of throwing away the other's at every change.
 - Without a graphics driver (the processor draws), the log says so and why the game is slow, and a slow frame no longer ends it.
 - Smooth frame rates: a zoom cut or a change of draw distance is no longer blended into a swelling picture. Pictures drawn after the game read the depth buffer keep their colours.

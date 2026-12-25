@@ -1256,6 +1256,7 @@ void Menu::display_page() {
     if (ImGui::Button("Reload texture pack")) reload_textures_ = true;
     ImGui::EndDisabled();
     ImGui::TextDisabled("PNG files in textures/load in the data folder (or folders in it), drawn in place of the textures they are named after.");
+    ImGui::TextDisabled("Packs made for the Dolphin emulator (files named tex1_...) work too, if their pictures are PNG files.");
     ImGui::Checkbox("Dump textures", &s_.texture_dump);
     ImGui::TextDisabled("Each texture the game draws saved once to textures/dump, named <hash>_<format>_<width>x<height>.png (C4, C8 and C14X2 add _<palette hash>).");
     ImGui::TextDisabled("Both take effect when the menu closes (loading switched on reads the folder again; Reload reads it again for");

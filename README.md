@@ -134,7 +134,7 @@ The settings (`wiiparty.ini`, editable by hand), the saves (`nand/`), the pipeli
 
 ### Texture packs
 
-Replacement textures, as PNG files, drawn in place of the game's own at any size. To make a pack, set `texture_dump = true` in `wiiparty.ini` (or tick **Dump textures** on the menu's Display page), play the parts you want to change, copy the files you want from `textures/dump` to `textures/load` in the data folder, edit them keeping their names, and start the game. A file's name is the texture's identity, `<hash>_<format>_<width>x<height>.png`, the same scheme as Billy Hatcher QilinRecomp's. **Reload texture pack** on the Display page reads the folder again while the game runs.
+Replacement textures, as PNG files, drawn in place of the game's own at any size. To make a pack, set `texture_dump = true` in `wiiparty.ini` (or tick **Dump textures** on the menu's Display page), play the parts you want to change, copy the files you want from `textures/dump` to `textures/load` in the data folder, edit them keeping their names, and start the game. A file's name is the texture's identity, `<hash>_<format>_<width>x<height>.png`, the same scheme as Billy Hatcher QilinRecomp's. Packs made for the Dolphin emulator (files named `tex1_...`) work as they are, if their pictures are PNG files. **Reload texture pack** on the Display page reads the folder again while the game runs.
 
 ## Building
 

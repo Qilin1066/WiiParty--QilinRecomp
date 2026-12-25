@@ -6,6 +6,8 @@
 // and 14-bit indices into a palette in TMEM; CMPR as 2x2 DXT1-like blocks
 // with the console's own blends.
 #include "texture.hpp"
+
+#include "pack_names.hpp"
 #include "recorder.hpp"
 #include "modules.hpp"
 
@@ -966,7 +968,9 @@ struct PackFile {
     uintmax_t size = 0;
     bool operator==(const PackFile&) const = default;
 };
-using PackFiles = std::unordered_map<PackId, PackFile, PackIdHash>;
+struct PackFiles : std::unordered_map<PackId, PackFile, PackIdHash> {
+    bool foreign = false;  // some have the names of pack_names.hpp: textures are looked for by those too
+};
 
 // A replacement made ready: every level, the largest first.
 struct Replacement {
@@ -1241,7 +1245,9 @@ private:
             }
             if (!it->is_regular_file(entry_error)) continue;
             PackId id;
-            if (!parse_pack_name(utf8(it->path().filename()), id)) {
+            if (const std::string name = utf8(it->path().filename()); parse_foreign_pack_name(name, id)) {
+                files->foreign = true;
+            } else if (!parse_pack_name(name, id)) {
                 ++others;
                 continue;
             }
@@ -1399,7 +1405,13 @@ bool pack_texture(Texture& t, PackId& id, unsigned format, uint32_t address, con
     g_pack_hash_ns.fetch_add(now_ns() - t0, std::memory_order_relaxed);
     if (!g_packs.dump.empty() && kFormatNames[format]) dump_texture(t, id, format, address);
     if (!g_packs.files) return false;
-    const auto file = g_packs.files->find(id);
+    auto file = g_packs.files->find(id);
+    if (file == g_packs.files->end() && g_packs.files->foreign) {  // a pack's with the other names (pack_names.hpp)
+        const PackId other = foreign_pack_id(format, t.width, t.height, data, texture_bytes(format, t.width, t.height), palette, palette_bytes);
+        file = g_packs.files->find(other);
+        if (file == g_packs.files->end()) file = g_packs.files->find(foreign_any_palette(other));
+        if (file != g_packs.files->end()) id = file->first;
+    }
     if (file == g_packs.files->end()) return false;
     if (const auto r = g_packs.ready.find(id); r != g_packs.ready.end()) {
         if (r->second.rgba.empty()) return false;  // (its file couldn't be read: the game's own)

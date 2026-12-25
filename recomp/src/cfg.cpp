@@ -570,15 +570,17 @@ bool Cfg::resolve_table(uint32_t start, uint32_t bound, uint32_t fend, uint32_t 
         std::optional<unsigned> index;
         std::optional<uint32_t> shift_at;
         std::optional<uint32_t> mask_count;
+        bool masked = false;
         if (const auto shift_def = def_of(index_r, *lw)) {
             const Insn shift = insn(*shift_def);
             // (Or clrlslwi rB, rI, n, 2: rlwinm rB, rI, 2, n - 2, 29, which keeps the index below
             // 2^(32 - n) by itself, as for a switch on a byte.)
-            const bool masked = shift.mb() > 0 && shift.mb() <= 29 && 30 - shift.mb() <= 10;
-            if (shift.op == Op::rlwinm && shift.rb() == 2 && (shift.mb() == 0 || masked) && shift.me() == 29) {
+            // A wider mask (a u16's) bounds nothing worth trusting: the compare must, below.
+            if (shift.op == Op::rlwinm && shift.rb() == 2 && shift.mb() <= 29 && shift.me() == 29) {
                 index = shift.rd();  // rlwinm rA, rS, ...: rS is in the rD field
                 shift_at = shift_def;
-                if (masked) mask_count = 1u << (30 - shift.mb());
+                masked = shift.mb() > 0;
+                if (masked && 30 - shift.mb() <= 10) mask_count = 1u << (30 - shift.mb());
             }
         }
 
@@ -637,6 +639,7 @@ bool Cfg::resolve_table(uint32_t start, uint32_t bound, uint32_t fend, uint32_t 
                 if (!plausible(dol_.u32(table + 4 * k))) return false;
             count = mask_count;
         }
+        if (!count && masked) return false;
         if (count) {
             if (*count == 0 || !dol_.mapped(table, 4 * *count)) return false;
             for (uint32_t k = 0; k < *count; ++k) {

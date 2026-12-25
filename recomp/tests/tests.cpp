@@ -2358,6 +2358,12 @@ void test_cfg_switches() {
         CHECK(f && (f->jtabs.empty() || !f->jtabs[0].proven));
         c.code[1].second = P::bc(0x80003264, 12, 1, 0x80003288);  // bgt out: proven
         CHECK(proven_two(run_switch(c), 0x80003284, 0x8000328C));
+        // The index a u16 (clrlslwi r0,r3,16,2): its mask bounds nothing useful, the compare still does.
+        c.code[4].second = 0x546013BA;
+        CHECK(proven_two(run_switch(c), 0x80003284, 0x8000328C));
+        c.code[1].second = P::bc(0x80003264, 12, 1, 0x8000326C);
+        const auto wide = run_switch(c);
+        CHECK(wide && (wide->jtabs.empty() || !wide->jtabs[0].proven));
     }
     // A switch on a masked byte, no compare: rlwinm r0,r3,2,29,29 leaves 0 or 4.
     {
@@ -2641,6 +2647,33 @@ void test_poll_loops() {
     // A list walk where the write to r3 is on another path: cmpwi r31,0; bne +12;
     // li r3,1; b out; lwz r3,0(r3); cmpwi r3,0; bne back.
     CHECK(!loop({0x2C1F0000, 0x4082000C, 0x38600001, 0x48000014, 0x80630000, 0x2C030000, 0x4082FFE8}));
+    // A flag with a time-out (the SDK's wait for the GPU): entered at the li; the time
+    // since the start as 64 bits, against the bus clock's quarter; past it a message, and out.
+    const auto timed = [](uint32_t flag_load) {
+        const uint32_t words[] = {0x48001001, 0x801E00F8, 0x7C9C2010, 0x7C7D1910, 0x5400F0BE, 0x6C638000, 0x7C040010, 0x7C63F910, 0x7C7FF910,
+                                  0x7C6300D1, 0x41820024, 0x3C608014, 0x38634150, 0x4CC63182, 0x48002001, 0x4800001C, 0x38000000, 0x3FC08000,
+                                  0x6C1F8000, flag_load, 0x28000000, 0x4182FFAC};
+        std::vector<std::pair<uint32_t, ppc::Insn>> v;
+        uint32_t a = 0x80001000;
+        for (uint32_t w : words) v.emplace_back(a, ppc::decode(w)), a += 4;
+        return poll_loop(v, 0x80001000, a - 4, [](uint32_t to, RegEffects& e) {
+            if (to != 0x80002000) return false;  // (the message)
+            // OSGetTime: mftb r3; mftb r4; mftb r5; cmpw r3,r5; bne back; blr.
+            return pure_function(to, [](uint32_t) {
+                std::vector<std::pair<uint32_t, ppc::Insn>> code;
+                uint32_t at = 0x80002000;
+                for (uint32_t w : {0x7C6D42E6u, 0x7C8C42E6u, 0x7CAD42E6u, 0x7C032800u, 0x4082FFF0u, 0x4E800020u}) code.emplace_back(at, ppc::decode(w)), at += 4;
+                return code;
+            }, e);
+        });
+    };
+    CHECK(timed(0x880D8A78));   // lbz r0,-30088(r13): the flag
+    CHECK(!timed(0x38000000));  // li r0,0: nothing but the clock, a delay
+    // mftb r4; subf r0,r3,r4; cmplwi r0,100; blt back: a delay.
+    CHECK(!loop({0x7C8C42E6, 0x7C032050, 0x28000064, 0x4180FFF4}));
+    // lwz r0,0(r13); adde r3,r3,r0; cmpwi; beq back: a sum; and a carry from the pass before (subfe r4,r5,r5).
+    CHECK(!loop({0x800D0000, 0x7C630114, 0x2C000000, 0x4182FFF4}));
+    CHECK(!loop({0x800D0000, 0x7C852910, 0x2C000000, 0x4182FFF4}));
     // bdnz counts down CTR: a delay loop, not a poll.
     CHECK(!loop({0x800DC7B8, 0x4200FFF8}));
     // A callee that sets r6 on one side of a branch only reads the caller's r6 on the other:
@@ -2699,8 +2732,8 @@ void test_poll_loops() {
     RegEffects store, load;
     CHECK(!pure_function(0x80002100, program, store) && !pure_function(0x80002200, program, load));
     RegEffects own, callers;
-    CHECK(pure_function(0x80002300, program, own) && own.cr_reads == 0 && own.cr_writes == 1u);
-    CHECK(pure_function(0x80002400, program, callers) && callers.cr_reads == 1u);
+    CHECK(pure_function(0x80002300, program, own) && own.reads == 8u && own.writes == (8u | RegEffects::cr(0)));
+    CHECK(pure_function(0x80002400, program, callers) && callers.reads == RegEffects::cr(0));
 }
 
 // Single mode's psq_l and psq_st (rt::psq_load_s, psq_store_s) at a GQR other than GQR0, inline

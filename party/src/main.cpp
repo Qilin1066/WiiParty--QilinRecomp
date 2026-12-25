@@ -277,9 +277,11 @@ static void start_watchdog() {
             if (f != frames || party::game_parked() || g_step_waiting.load(std::memory_order_relaxed)) {
                 if (game_still >= 10) rt::log("watchdog: the game draws again, after %u s without a new frame", game_still);
                 frames = f, game_still = 0;
-            } else if (++game_still == 10) {
-                rt::log("watchdog: the game has drawn no new frame for 10 s (stuck, or a long load)");
-                if (party::replay())
+            } else if (++game_still == 10 || game_still == 60) {
+                // (With what the main loop is doing: a stall there keeps the game from its next frame too.)
+                rt::log("watchdog: the game has drawn no new frame for %u s (stuck, or a long load); the main loop: %s", game_still,
+                        g_main_step.load(std::memory_order_relaxed));
+                if (party::replay() && game_still == 10)
                     for (int i = 0; i < 3; ++i) {  // (PARTY_REPLAY: whether its clock moves, and where the game is)
                         rt::log("watchdog: guest clock %.6f s, %s", double(party::replay_clock()) / double(party::kTimerHz),
                                 party::describe_running_thread().c_str());
