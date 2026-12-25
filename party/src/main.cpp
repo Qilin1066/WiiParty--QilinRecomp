@@ -821,7 +821,7 @@ int main(int argc, char** argv) {
         // The Miis restored: shared by the games from now (nand_init's mii::prepare), not put back.
         std::error_code same_error;
         if (!restored_file.empty() &&
-            std::filesystem::equivalent(restored_file, qilin::host::user_folder() / "nand" / party::mii::kDatabasePath, same_error))
+            std::filesystem::equivalent(restored_file, party::mii::database_file(qilin::host::user_folder() / "nand"), same_error))
             party::mii::restored_from_history();
     }
     const std::filesystem::path disc = party::load_game(qilin::native_path(folder));

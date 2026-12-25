@@ -152,7 +152,9 @@ void load_fst() {
     g_files_folder = qilin::disc_assets(g_fst_folder);
 }
 
-std::filesystem::path disc_file(const std::filesystem::path& child) {
+// (On Windows with '\' between the folders: a disc very deep in others is given as \\?\C:\..., which takes no '/'.)
+std::filesystem::path disc_file(std::filesystem::path child) {
+    child.make_preferred();
     const auto& folder = game_folder();
     if (folder.native() == g_fst_folder.native()) return g_files_folder / child;
     return qilin::disc_assets(folder) / child;

@@ -1075,6 +1075,7 @@ target_include_directories(party_nand_test PRIVATE party/src host/include)
 target_link_libraries(party_nand_test PRIVATE party_test_game qilin_rt qilin_warnings)
 qilin_tool(party_nand_test)
 add_test(NAME party_nand_test COMMAND party_nand_test)
+add_test(NAME party_nand_test_deep COMMAND party_nand_test deep)  # its data folder very deep in others
 add_test(NAME party_nand_thread_test COMMAND party_nand_test)  # the same with the closes on the save thread, as in the game
 set_tests_properties(party_nand_thread_test PROPERTIES ENVIRONMENT "NAND_TEST_THREAD=1" TIMEOUT 60)
 

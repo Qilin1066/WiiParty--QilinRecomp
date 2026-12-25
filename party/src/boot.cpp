@@ -97,7 +97,7 @@ std::filesystem::path disc_folder(const std::filesystem::path& given) {
                 qilin::utf8_path(given).c_str());
         return given / "DATA";
     }
-    fs::path normal = given.lexically_normal();
+    fs::path normal = qilin::normal_path(given);
     if (!normal.has_filename()) normal = normal.parent_path();  // (sys/ given with its trailing slash)
     if (normal.filename() == "sys" && has_dol(normal.parent_path())) return normal.parent_path();
     std::error_code ec;
@@ -137,7 +137,7 @@ std::filesystem::path load_game(const std::filesystem::path& given) {
         rt::fatal(nullptr, "%s holds another game's disc (%s); this program plays only %s", qilin::utf8_path(folder).c_str(), id.c_str(),
                   want().c_str());
     }
-    const auto dol_path = folder / program.dol;
+    const auto dol_path = folder / qilin::native_path(program.dol);
     auto dol = qilin::Dol::load(dol_path);
     if (!dol) rt::fatal(nullptr, "%s: %s", qilin::utf8_path(dol_path).c_str(), dol.error().c_str());
     if (dol->sha256 != program.sha256)

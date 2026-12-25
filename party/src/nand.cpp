@@ -200,7 +200,8 @@ std::string one_home(std::string path) {
     }
     return path;
 }
-fs::path host_path(const std::string& guest) { return g_root / one_home(absolute(guest)).substr(1); }
+// (With Windows' own separators: a \\?\C:\... folder takes no '/'.)
+fs::path host_path(const std::string& guest) { return (g_root / one_home(absolute(guest)).substr(1)).make_preferred(); }
 // A path with a character a host reads as a separator or a drive ('\\', ':'): `..\..\x` or `C:x`
 // would leave the flash's folder on Windows. The console's own names have neither; the callers
 // answer as for any malformed path (as Rhythm Heaven Fever's NAND does).
@@ -324,7 +325,7 @@ void init_root() {
     g_root = qilin::host::user_folder() / "nand";
     g_current = home_dir();
     std::error_code ec;
-    fs::create_directories(g_root / one_home(g_current).substr(1), ec);
+    fs::create_directories((g_root / one_home(g_current).substr(1)).make_preferred(), ec);
     if (!ec) fs::create_directories(g_root / "tmp", ec);  // (not over the first's error: it clears ec when it succeeds)
     if (ec) rt::fatal(nullptr, "can't create the save folder %s: %s", qilin::utf8_path(g_root).c_str(), ec.message().c_str());
     // A safe write cut short last time: its copy goes, the save it would have replaced stays.
@@ -596,7 +597,7 @@ int32_t do_open(const std::string& path, uint32_t info, uint32_t mode, bool safe
     rt::poke32(info, static_cast<uint32_t>(fd));
     return kOk;
 }
-bool is_mii_database(const fs::path& p) { return p.lexically_normal() == (g_root / mii::kDatabasePath).lexically_normal(); }
+bool is_mii_database(const fs::path& p) { return qilin::normal_path(p) == qilin::normal_path(mii::database_file(g_root)); }
 int32_t write_bytes(size_t fd, FILE* f, const uint8_t* from, uint32_t len);
 // A first write in place (Kind::write): the save's history copy, then the write; refused, as
 // before, when the copy can't be kept.
@@ -999,7 +1000,7 @@ int32_t do_change_dir(const std::string& path) {
     if (odd_path(path)) return kInvalid;
     const std::string a = absolute(path);
     std::error_code ec;
-    if (!fs::is_directory(g_root / one_home(a).substr(1), ec)) return kNoExists;
+    if (!fs::is_directory((g_root / one_home(a).substr(1)).make_preferred(), ec)) return kNoExists;
     g_current = a;
     return kOk;
 }

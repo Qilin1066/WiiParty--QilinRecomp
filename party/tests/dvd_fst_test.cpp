@@ -1,5 +1,6 @@
 // Exercise the actual extracted-disc loader with synthetic FST bytes and no game files.
 #include "../src/dvd.cpp"
+#include "../../recomp/tests/deep_folder.hpp"
 #include <cstring>
 #include <fstream>
 #include <stdexcept>
@@ -489,6 +490,18 @@ int main(int argc, char** argv) {
         try { (void)missing_read(); } catch (const std::runtime_error&) { failed = true; }
         if (!failed) {
             std::fprintf(stderr, "FAIL a filesystem error was treated as a missing disc file\n");
+            ++failures;
+        }
+    }
+    {
+        // Very deep in folders, as the launcher names such a disc on Windows (\\?\C:\...): a file in folders of the disc's.
+        const deep::Folder far_down("party-dvd");
+        folder = far_down.path / "disc";
+        fs::create_directories(folder / "files" / "sound" / "stream");
+        std::ofstream(folder / "files" / "sound" / "stream" / "a.brstm", std::ios::binary) << "x";
+        const std::string on_disc = "sound/stream/a.brstm";
+        if (!std::ifstream(party::disc_file(on_disc), std::ios::binary)) {
+            std::fprintf(stderr, "a file of a disc very deep in folders isn't found\n");
             ++failures;
         }
     }
