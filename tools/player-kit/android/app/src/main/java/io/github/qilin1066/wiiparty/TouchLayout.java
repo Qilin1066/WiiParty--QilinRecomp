@@ -44,8 +44,12 @@ final class TouchLayout {
     boolean menu, enabled, nunchuk, tapA = true;
     int held, stickX, stickY;
     TouchLayout(float width, float height, float density, float left, float top, float right, float bottom) {
+        this(width, height, density, left, top, right, bottom, 1);
+    }
+    // `size`: the player's own, times the usual; never larger than the screen holds.
+    TouchLayout(float width, float height, float density, float left, float top, float right, float bottom, float size) {
         float w = width-left-right, h = height-top-bottom, edge = height-bottom, end = width-right, middle = left+w/2;
-        float s = scale = Math.min(density*1.1f, Math.min(w/800, h/420)), row = top+32*s;
+        float fit = Math.min(w/800, h/420), s = scale = Math.min(fit, Math.min(density*1.1f, fit)*size), row = top+32*s;
         stick = new Button("", STICK, left+96*s, edge-104*s, 74*s, false);
         tilt = new Button("Tilt", TILT, left+96*s, edge-252*s, 46*s, false);
         swing = new Button("Swing", SWING, end-184*s, edge-160*s, 46*s, false);
@@ -80,15 +84,23 @@ final class TouchLayout {
         if (!on) pointers.entrySet().removeIf(e -> e.getValue().button.nunchuk);
         sample();
     }
+    // Whether a finger holds any control (one in a pad's middle holds nothing yet, but is still there).
+    boolean holding() { return !pointers.isEmpty(); }
     private boolean free(Button area) { return pointers.values().stream().noneMatch(p -> p.button == area); }
     boolean down(int id, float x, float y) {
         Button found = null;
+        boolean onHeldPad = false;
         if (enabled && !menu) {
-            for (Button area : new Button[] { stick, swing, tilt }) if (area.contains(x,y) && free(area)) found = area;
+            for (Button area : new Button[] { stick, swing, tilt }) {
+                if (area.contains(x,y) && free(area)) found = area;
+                else if (area.contains(x,y)) onHeldPad = true;
+            }
             if (tap.contains(x,y)) found = tap;
             for (Button b : buttons) if (shown(b) && b.contains(x,y)) found = b;
         }
-        if (found == null) return false;
+        // A second finger on a pad another finger holds: taken and ignored (passed on, it pointed and,
+        // with Tap: A, pressed A).
+        if (found == null) return onHeldPad;
         if (found == tap) tapA = !tapA;
         pointers.put(id,new Pointer(found,x,y)); sample(); return true;
     }

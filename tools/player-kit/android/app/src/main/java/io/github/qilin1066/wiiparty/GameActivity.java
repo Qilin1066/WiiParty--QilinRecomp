@@ -9,6 +9,7 @@ import android.graphics.Color;
 import android.content.res.ColorStateList;
 import android.view.InputDevice;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.widget.Button;
@@ -22,6 +23,7 @@ public final class GameActivity extends SDLActivity {
     // Whether the touch controls are shown, from LauncherActivity's "Use touch controls" (its own setting,
     // which this process never reads: each process holds its own copy of a preferences file).
     static final String TOUCH = "io.github.qilin1066.wiiparty.touch";
+    static final String TOUCH_SIZE = TOUCH + "Size", TOUCH_OPACITY = TOUCH + "Opacity";  // (percent, the launcher's too)
     // How long the game's own ending (party/src/main.cpp's before_exit: the pipeline cache saved for the
     // next start, the saves' last write) is waited for when the screen closes, before the process ends.
     // SDL's onDestroy waits 1 s only. LauncherActivity waits longer for the process (DeviceBuild.endGameProcess).
@@ -58,7 +60,8 @@ public final class GameActivity extends SDLActivity {
         boolean tapA = own.contains("tapA") ? own.getBoolean("tapA", true)
             : getSharedPreferences("controls", MODE_PRIVATE).getBoolean("tapA", true);
         nativeConfigure(touch, tapA);
-        controls = new TouchControls(this, touch, tapA);
+        controls = new TouchControls(this, touch, tapA,
+            getIntent().getIntExtra(TOUCH_SIZE, 100), getIntent().getIntExtra(TOUCH_OPACITY, 100));
         mLayout.addView(controls, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         float density=getResources().getDisplayMetrics().density;
         settings=new Button(this); settings.setText("Settings"); settings.setAllCaps(false); settings.setTextSize(12);
@@ -117,11 +120,27 @@ public final class GameActivity extends SDLActivity {
     // and a mouse's (a right click on some devices) SDL's. With the game not started (SDL failed), Back
     // closes as before.
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
+        if (controls != null && event.getAction() == KeyEvent.ACTION_DOWN && fromController(event.getSource())) controls.controllerUsed();
         if (event.getKeyCode() == KeyEvent.KEYCODE_BACK && controls != null && !isFinishing() && navigationBack(event)) {
             if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) openSettings();
             return true;
         }
         return super.dispatchKeyEvent(event);
+    }
+    // A controller's left stick or cross pad pushed well over (a resting stick's drift, a few hundredths,
+    // isn't play): the touch controls step aside until the next touch (TouchControls.controllerUsed).
+    // (Not its triggers or right stick: on some controllers those rest at an end, not in the middle.)
+    private static final int[] CONTROLLER_AXES = { MotionEvent.AXIS_X, MotionEvent.AXIS_Y, MotionEvent.AXIS_HAT_X, MotionEvent.AXIS_HAT_Y };
+    @Override public boolean dispatchGenericMotionEvent(MotionEvent event) {
+        if (controls != null && event.getActionMasked() == MotionEvent.ACTION_MOVE && fromController(event.getSource()))
+            for (int axis : CONTROLLER_AXES)
+                if (Math.abs(event.getAxisValue(axis)) > 0.5f) { controls.controllerUsed(); break; }
+        return super.dispatchGenericMotionEvent(event);
+    }
+    // A gamepad or a joystick (not a keyboard: a phone's own volume keys are one).
+    private static boolean fromController(int source) {
+        return (source & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD
+            || (source & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK;
     }
     private static boolean navigationBack(KeyEvent event) {
         int source = event.getSource();

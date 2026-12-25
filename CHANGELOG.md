@@ -28,6 +28,7 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 - A window the graphics driver refuses for a moment (the screen changing mode, another program full screen, the driver starting again) is asked for again, for up to ten seconds; the game ended.
 - A graphics card another program has filled is asked again for three seconds before the game ends, and what the picture can do without (FSR 3's images, a second copy of the frame) is left out where there is no room.
 - Android: a build or copy goes on at full speed with the screen off, can be stopped (what is compiled is kept), and a notification says when it is done.
+- Android: the touch controls step aside while a controller plays (the next touch brings them back), and have a size and a strength of their own in the app. A finger that aims no longer keeps other fingers off the buttons.
 - Android: importing saves keeps the ones it replaces, which "Undo the last import" puts back; an import that fails half way changes nothing.
 - Android: the app says why a game that stopped by itself did, waits for a folder still being fetched from cloud storage, says when a file came through short, keeps its screen clear of the system's bars on Android 15, and says so on a device with no file picker.
 - Saves are written on a thread of their own, so the game doesn't stop while the disk takes one. `PARTY_SAVE_THREAD=0` writes them on the game's thread as before.
