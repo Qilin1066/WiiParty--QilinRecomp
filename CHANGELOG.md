@@ -52,6 +52,7 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 - The recompiler sees more of the game's waiting loops, those with a time limit among them, so the processor rests there. (It takes effect when the game is built again.)
 - Building with Visual Studio compiles as many files at once as the memory holds, for computers with 8 GB.
 - The log says what the program was doing when the game draws nothing for 10 seconds, and again after a minute.
+- Android: a controller's rumble works; the app hadn't asked for the permission it needs.
 - Two graphics cards in one computer each keep their own compiled pipelines, instead of throwing away the other's at every change.
 - Without a graphics driver (the processor draws), the log says so and why the game is slow, and a slow frame no longer ends it.
 - Smooth frame rates: a zoom cut or a change of draw distance is no longer blended into a swelling picture. Pictures drawn after the game read the depth buffer keep their colours.
