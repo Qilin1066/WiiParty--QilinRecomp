@@ -526,6 +526,9 @@ struct Renderer::Impl {
     VkShaderModule gx_frag_cover, gx_frag_cover_stages[kCoverStages];
     // The plain modules with centroid inputs (with_centroid), for multisampled draws: the same kinds.
     VkShaderModule gx_frag_ms, gx_frag_depth_ms, gx_frag_stages_ms[16];
+    // The depth before the shader (gx::kDepthEarly), one sample and multisampled: the ubershader's,
+    // specialised to a shape by its constants.
+    VkShaderModule gx_frag_early, gx_frag_early_cover;
     VkDescriptorSetLayout states_layout, textures_layout, copy_set_layout;
     VkPipelineLayout gx_layout, clear_layout, copy_layout;
     std::map<PipelineKey, VkPipeline> pipelines;  // the ubershader's (main thread)
@@ -955,6 +958,8 @@ struct Renderer::Impl {
         gx_frag_depth_ms = centroid(kGxFragDepth, sizeof kGxFragDepth);
         for (unsigned i = 0; i < 16; ++i) gx_frag_stages_ms[i] = centroid(kStages[i].code, kStages[i].bytes);
         gx_frag_cover = centroid(kGxFragCoverage, sizeof kGxFragCoverage);
+        gx_frag_early = module(gpu.device, kGxFragEarlyZ, sizeof kGxFragEarlyZ);
+        gx_frag_early_cover = centroid(kGxFragEarlyZCoverage, sizeof kGxFragEarlyZCoverage);
         static constexpr struct {
             const uint32_t* code;
             size_t bytes;
@@ -1216,23 +1221,17 @@ struct Renderer::Impl {
         // Multisampled, a draw whose alpha test can fail (by its shape; the ubershader's, any) makes
         // the test for each sample (gx.frag's COVERAGE): a cut-out's edges smoothed as a polygon's,
         // the TEV still run once a pixel. Z-texture depth writers (rare) keep the plain test.
-        const auto test_passes = [](uint32_t f3) {  // BP 0xF3 bits 16-23 (the shape's last word)
-            const uint32_t a = f3 & 7, c = (f3 >> 3) & 7;  // 7 always, 0 never
-            switch ((f3 >> 6) & 3) {
-                case 0: return a == 7 && c == 7;
-                case 1: return a == 7 || c == 7;
-                case 2: return (a == 7 && c == 0) || (a == 0 && c == 7);
-                default: return (a == 7 && c == 7) || (a == 0 && c == 0);
-            }
-        };
-        const bool cover = n > 1 && !k.depth_out && (!shape || !test_passes((*shape)[gx::kShapeWords - 1]));
+        const bool early = k.depth_out == gx::kDepthEarly;  // (only ever with a test that can fail)
+        const bool cover = n > 1 && k.depth_out != gx::kDepthFromShader &&
+                           (early || !shape || !gx::alpha_test_always_passes((*shape)[gx::kShapeWords - 1]));
         if (cover) {
             values[kCount] = n;
             entries[kCount] = {73, uint32_t(kCount * sizeof(uint32_t)), sizeof(uint32_t)};
             info = shape ? VkSpecializationInfo{kCount + 1, entries, sizeof values, values} : VkSpecializationInfo{1, entries + kCount, sizeof values, values};
         }
         const unsigned stages = shape ? (((*shape)[0] >> 10) & 15) : 0;  // (less one)
-        const VkShaderModule fs = cover ? shape && stages < kCoverStages ? gx_frag_cover_stages[stages] : gx_frag_cover
+        const VkShaderModule fs = early ? cover ? gx_frag_early_cover : gx_frag_early
+                                  : cover ? shape && stages < kCoverStages ? gx_frag_cover_stages[stages] : gx_frag_cover
                                   : n > 1 ? shape ? gx_frag_stages_ms[stages] : k.depth_out ? gx_frag_depth_ms : gx_frag_ms
                                   : shape ? gx_frag_stages[stages] : k.depth_out ? gx_frag_depth : gx_frag;
         return make_pipeline(gx_vert, fs, gx_layout, true, kTopology[k.topology], b, true, true, logic,
@@ -1268,7 +1267,7 @@ struct Renderer::Impl {
             // kLogicBlend) and reach Vulkan as invalid enums. Stop there, keeping what came before.
             const auto factor = [](uint8_t f) { return f <= VK_BLEND_FACTOR_SRC_ALPHA_SATURATE; };
             if (k.topology >= 3 || k.blend > 1 || !factor(k.src) || !factor(k.dst) || !factor(k.src_alpha) || !factor(k.dst_alpha) ||
-                k.op > VK_BLEND_OP_MAX || k.op_alpha > VK_BLEND_OP_MAX || k.write_mask > 15 || k.logic > 16 || k.depth_out > 1 ||
+                k.op > VK_BLEND_OP_MAX || k.op_alpha > VK_BLEND_OP_MAX || k.write_mask > 15 || k.logic > 16 || k.depth_out > gx::kDepthEarly ||
                 k.small_vertices > 1)
                 return;
             k = base_key(k);
@@ -1279,7 +1278,7 @@ struct Renderer::Impl {
                 gx::ShapeWords w;
                 std::memcpy(w.data(), p + one, sizeof w);
                 const SpecKey key{k, gx::intern_shape(w), samples};
-                if (!k.depth_out) {
+                if (k.depth_out != gx::kDepthFromShader) {
                     const auto [it, inserted] = requested.try_emplace(key);
                     if (inserted) spec.push_back({false, key, &*it});
                 }
@@ -1320,10 +1319,10 @@ struct Renderer::Impl {
         }
         if (gpu.dynamic_blend) {
             // Blend states are set per draw: the few pipelines left (each
-            // topology, depth-writing or not, either vertex layout) are all
+            // topology, each kind of depth, either vertex layout) are all
             // built now, so no draw ever waits for one.
             for (uint8_t topology = 0; topology < 3; ++topology)
-                for (uint8_t depth_out = 0; depth_out < 2; ++depth_out)
+                for (uint8_t depth_out = 0; depth_out <= gx::kDepthEarly; ++depth_out)
                     for (uint8_t small = 0; small < 2; ++small) {
                         gx::PipelineKey k{};
                         k.topology = topology, k.depth_out = depth_out, k.small_vertices = small;
@@ -1393,7 +1392,7 @@ struct Renderer::Impl {
     VkPipeline gx_pipeline_lookup(const gx::PipelineKey& raw, uint32_t shape) {
         ++draws_total;
         const gx::PipelineKey k = base_key(raw);
-        if (specialize != Specialize::kOff && specialize_on && !k.depth_out) {  // depth-writing draws (rare) keep the ubershader
+        if (specialize != Specialize::kOff && specialize_on && k.depth_out != gx::kDepthFromShader) {  // depth-writing draws (rare) keep the ubershader
             const SpecKey key{k, shape, samples};
             if (auto it = specialized.find(key); it != specialized.end()) {
                 ++draws_specialized;
@@ -3452,7 +3451,7 @@ struct Renderer::Impl {
         for (VkShaderModule m : gx_frag_stages) vkDestroyShaderModule(gpu.device, m, nullptr);
         vkDestroyShaderModule(gpu.device, gx_frag_cover, nullptr);
         for (VkShaderModule m : gx_frag_cover_stages) vkDestroyShaderModule(gpu.device, m, nullptr);
-        for (VkShaderModule m : {gx_frag_ms, gx_frag_depth_ms}) vkDestroyShaderModule(gpu.device, m, nullptr);
+        for (VkShaderModule m : {gx_frag_ms, gx_frag_depth_ms, gx_frag_early, gx_frag_early_cover}) vkDestroyShaderModule(gpu.device, m, nullptr);
         for (VkShaderModule m : gx_frag_stages_ms) vkDestroyShaderModule(gpu.device, m, nullptr);
         if (timestamps) vkDestroyQueryPool(gpu.device, timestamps, nullptr);
         efb.destroy(gpu);

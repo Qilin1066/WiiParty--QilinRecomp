@@ -34,6 +34,11 @@ SHADERS = [
     # A shader that writes depth turns off the GPU's early depth test, so only
     # the draws that need it use this one.
     ("gx.frag", "kGxFragDepth", ["-DZTEX_DEPTH"]),
+    # The depth tested and written before the shader: for draws compared before
+    # texturing (GXSetZCompLoc) whose alpha test can drop a pixel, which leaves
+    # its depth all the same. Then the same with the alpha test by sample.
+    ("gx.frag", "kGxFragEarlyZ", ["-DEARLY_Z"]),
+    ("gx.frag", "kGxFragEarlyZCoverage", ["-DEARLY_Z", "-DCOVERAGE"]),
     # The alpha test made for each sample (multisampling: renderer.cpp's
     # cover modules), for draws whose test can fail: the ubershader's, and
     # specialised to 1-4 TEV stages (Billy Hatcher QilinRecomp's).

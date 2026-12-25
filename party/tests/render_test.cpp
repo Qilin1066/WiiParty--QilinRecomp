@@ -2101,6 +2101,40 @@ void cover_counts(Target& t, Gx& g) {
     t.renderer.set_msaa(before);
 }
 
+// The depth tested and written before the TEV (GXSetZCompLoc, BP 0x43 bit 6): pixels the alpha test drops leave
+// their depth all the same. Of three nearer green squares the first is dropped whole, the second by half (its
+// alpha runs from 0 to 255), the third not at all; the red behind is hidden under all of each of them, or, where Z
+// comes after, shown wherever the green was dropped.
+void early_depth(Target& t, Gx& g) {
+    const unsigned before = t.renderer.msaa();
+    for (const unsigned samples : {1u, 4u}) {
+        t.renderer.set_msaa(samples);
+        if (t.renderer.msaa() != samples) continue;  // (the device hasn't it)
+        for (const bool early : {false, true}) {
+            g.BP(0x43, early ? 1u << 6 : 0u), g.BP(0xF3, 128u | (4u << 16) | (7u << 19));  // alpha above 128
+            const auto square = [&](float x, uint8_t left, uint8_t right) {
+                draw(g, 0x80, {{x, 100, -0.2f, 0, 255, 0, left}, {x + 100, 100, -0.2f, 0, 255, 0, right}, {x + 100, 200, -0.2f, 0, 255, 0, right}, {x, 200, -0.2f, 0, 255, 0, left}});
+            };
+            square(100, 100, 100), square(250, 0, 255), square(400, 200, 200);
+            g.BP(0x43, 0), g.BP(0xF3, (7u << 16) | (7u << 19));
+            quad(g, 0, 0, 640, 528, -0.5f, 255, 0, 0);
+            const auto px = t.finish(g);
+            const int red = early ? 0 : 255;
+            int wrong = 0;
+            for (int y = 105; y < 195; ++y)
+                for (int x = 105; x < 195; ++x) {
+                    wrong += !near(at(px, x, y), red, 0, 0);
+                    if (x < 145) wrong += !near(at(px, x + 150, y), red, 0, 0);
+                    if (x > 155) wrong += !near(at(px, x + 150, y), 0, 255, 0);
+                    wrong += !near(at(px, x + 300, y), 0, 255, 0) + !near(at(px, x + 420, y), 255, 0, 0);
+                }
+            check(wrong == 0, std::string("the pixels an alpha test drops, Z ") + (early ? "before" : "after") + " the TEV, " + std::to_string(samples) + "x: " +
+                                  std::to_string(wrong) + " wrong, " + rgb(at(px, 150, 150)));
+        }
+    }
+    t.renderer.set_msaa(before);
+}
+
 // A cut-out whose alpha rises steeply to 255 under a test of "greater than 79 and at most 255", as games
 // write a one-sided test. The second half can't fail, alpha having eight bits; but a sample's alpha is
 // reckoned from the pixel's and its slope, and may come out past 255. Every pixel at 255 has all its samples: beside
@@ -2924,6 +2958,7 @@ int main(int argc, char** argv) {
         plain.setup();
         cover_counts(t, plain);
         steep_cutout(t, plain);
+        early_depth(t, plain);
         motion_pass(gpu);
         take_over(g);
         g.setup();
