@@ -234,4 +234,4 @@ This is an unofficial fan project, not affiliated with or endorsed by Nintendo. 
 - **One game, the family's runtime:** the SDK's natives and the renderer are the family's; Wii Party's own engine (NDcube's) is lifted, modules included.
 - **Ground truth is Dolphin** running the original game.
 
-See [`docs/`](docs/) for the roadmap and the analysis notes.
+See [`docs/`](docs/) for the roadmap and the analysis notes. Before changing anything, read [docs/shared-lessons.md](docs/shared-lessons.md): how faults are found, how improvements are judged, and what each fault taught, for all 18 sister ports.
