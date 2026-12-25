@@ -182,6 +182,8 @@ void AudioOut::adopt_shared_stream(SDL_AudioStream* stream) {
     device_period_ms_ = 0;
     if (SDL_GetAudioDeviceFormat(SDL_GetAudioStreamDevice(stream_), &device, &piece) && device.freq > 0 && piece > 0)
         device_period_ms_ = double(piece) * 1000.0 / double(device.freq);
+    device_rate_ = device.freq > 0 ? static_cast<unsigned>(device.freq) : 0;
+    band_limit_.set(rate_, device_rate_);
     const AudioLimits limits = limits_for(device_period_ms_);
     target_ms_ = limits.target_ms, cap_ms_ = limits.cap_ms;
     smoothed_ms_ = target_ms_;
@@ -344,7 +346,7 @@ void AudioOut::feed(SDL_AudioStream* stream, int bytes) {
     if (!discontinuity_ && transitions_.steady_sound() && gain_ramp_.unity() && pause_ramp_.unity()) {
         if (const int16_t* samples = queue_.try_take_contiguous(frames)) {
             transitions_.remember_last_pair(samples + 2 * frames - 2);
-            if (!SDL_PutAudioStreamData(stream, samples, static_cast<int>(frames * 4))) mark_failed("cannot queue samples");
+            if (!SDL_PutAudioStreamData(stream, band_limit_.process(samples, frames, 2), static_cast<int>(frames * 4))) mark_failed("cannot queue samples");
             return;
         }
     }
@@ -362,7 +364,7 @@ void AudioOut::feed(SDL_AudioStream* stream, int bytes) {
     gain_ramp_.process(feeding_.data(), frames);
     pause_ramp_.process(feeding_.data(), frames);  // (a pause's or a close's fade)
     if (pause_ramp_.now() == 0.0f) pause_faded_.store(true, std::memory_order_relaxed);
-    if (!SDL_PutAudioStreamData(stream, feeding_.data(), static_cast<int>(frames * 4))) mark_failed("cannot queue samples");
+    if (!SDL_PutAudioStreamData(stream, band_limit_.process(feeding_.data(), frames, 2), static_cast<int>(frames * 4))) mark_failed("cannot queue samples");
 }
 
 void AudioOut::push(const int16_t* lr, size_t frames, unsigned rate) {
@@ -420,18 +422,20 @@ void AudioOut::push(const int16_t* lr, size_t frames, unsigned rate) {
     // read again twice a second, so a longer one doesn't run it dry until a restart; what is queued
     // stays. (Read before the stream's lock: SDL takes the device's first. It was read only at open.)
     double period = 0;
+    unsigned device_rate = 0;
     if (now - period_read_at_ >= std::chrono::milliseconds(500)) {
         period_read_at_ = now;
         SDL_AudioSpec device{};
         int piece = 0;
         if (SDL_GetAudioDeviceFormat(SDL_GetAudioStreamDevice(stream_), &device, &piece) && device.freq > 0 && piece > 0)
-            period = double(piece) * 1000.0 / double(device.freq);
+            period = double(piece) * 1000.0 / double(device.freq), device_rate = static_cast<unsigned>(device.freq);
     }
     const StreamLock stream_lock(stream_);
     if (!stream_lock) {
         mark_failed("cannot lock the audio stream");
         return;
     }
+    if (device_rate) device_rate_ = device_rate, band_limit_.set(rate_, device_rate_);
     hold_for_dry_moments(now, waited_ms);
     if (period > 0 && std::fabs(period - device_period_ms_) >= 0.5) {
         const double was = device_period_ms_;
@@ -453,6 +457,7 @@ void AudioOut::push(const int16_t* lr, size_t frames, unsigned rate) {
             transitions_.retime(rate_);
             gain_ramp_.set_rate(rate_);
             pause_ramp_.set_rate(rate_);
+            band_limit_.set(rate_, device_rate_);
             queue_.set_crossfade(frames_of(kCrossfadeMs, rate_));
             const size_t queued = queue_.size();
             queue_.set_limits(frames_of(target_ms_, rate_), frames_of(cap_ms_, rate_));
@@ -532,6 +537,7 @@ void AudioOut::set_paused(bool paused) {
             const StreamLock stream_lock(stream_);
             if (!stream_lock) { mark_failed("cannot lock the audio stream"); return; }
             set_device_period(double(frames) * 1000.0 / double(device.freq));
+            device_rate_ = static_cast<unsigned>(device.freq), band_limit_.set(rate_, device_rate_);
         }
         {
             const StreamLock stream_lock(stream_);

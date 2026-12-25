@@ -33,6 +33,7 @@
 #include <string>
 #include <vector>
 
+#include "qilin/host/audio_band_limit.hpp"
 #include "qilin/host/audio_health.hpp"
 
 #if defined(__x86_64__) || defined(_M_X64)
@@ -489,6 +490,9 @@ private:
     // SDL stream lock protects the queue, format and resampler state, including callbacks.
     AudioQueue queue_{0, 0};
     AudioTransitions transitions_;  // the gaps' edges ramped (feed)
+    // What a low-rate device can't play, taken out last (feed; under the stream's lock), and that device's rate.
+    AudioBandLimit band_limit_;
+    unsigned device_rate_ = 0;
     AudioGain gain_ramp_;           // gain_ on the samples (feed)
     // The fade at a pause and before a playing device is closed (feed; 0 while paused), and whether
     // feed has brought it to silence (fade_out waits for that, then a period for it to be heard).
