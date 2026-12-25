@@ -24,7 +24,7 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 - Back + Start opens the menu without either button reaching the game.
 - Controllers: a pad's extra buttons (paddles, touchpad, misc) can be bound, and on Linux a controller this account may not read is named in the menu and the log.
 - F12 (or "Save a screenshot" in the menu) saves the picture as a PNG in `screenshots`; the menu also opens the data folder and copies the details a report needs.
-- Settings: the window's size and place are kept, `wiiparty.ini` edited while the game runs is kept beside the new one as `wiiparty.ini.edited`, and the log lists the computer and the settings that differ from the defaults. New settings: pause while another window has the focus, and pause when the computer has slept (both off).
+- Settings: the window's size and place are kept, `wiiparty.ini` edited while the game runs is kept beside the new one as `wiiparty.ini.edited`, and the log lists the computer and the settings that differ from the defaults. New settings: pause when the computer has slept (on), and pause while another window has the focus (off).
 - The recompiler bounds a jump table by the check that really guards it, and recognises more of the game's waiting loops.
 - Building the project: a refused download is tried again three times, its SHA-256 checked as before.
 - Android: several files are compiled at once, as many as the phone's memory allows; a build that was interrupted carries on where it stopped; a copy or build goes on with the screen off or another app open.
