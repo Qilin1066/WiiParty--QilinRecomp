@@ -66,6 +66,7 @@ public final class LauncherActivity extends Activity {
             busyStatus = "";
             work = null;
             WorkService.stop();
+            if (worked && context != null) WorkNote.end(context.getFilesDir());
             if (stopped)  // (by the player: what it failed with says nothing)
                 show(building ? "Build stopped" : "Copy stopped", building ? "What is already compiled is kept: tap Build game to go on from there."
                     : "Nothing has changed. Choose the game again when you like.");
@@ -101,6 +102,7 @@ public final class LauncherActivity extends Activity {
         if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
             requestPermissions(new String[] {android.Manifest.permission.POST_NOTIFICATIONS}, NOTIFY);
         WorkService.start(this, text);
+        WorkNote.begin(getFilesDir(), builds ? WorkNote.BUILD : WorkNote.COPY);
         work.start();
     }
     // Android's own screens for choosing a file: a few devices have none, and the app was ended for asking.
@@ -241,6 +243,8 @@ public final class LauncherActivity extends Activity {
                 | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
             getWindow().getInsetsController().setSystemBarsAppearance(dark, dark);
         }
+        // A copy or a build that the app was ended in the middle of.
+        if (!busy && pendingMessage == null) pendingMessage = WorkNote.left(getFilesDir());
         update();
         // CI's check of the toolchain in an emulator (a debug APK only): see DeviceBuild.selfTest.
         // Once per launch: not again when the activity is recreated (a rotation, say).

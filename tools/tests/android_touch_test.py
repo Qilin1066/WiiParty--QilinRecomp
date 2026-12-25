@@ -25,3 +25,9 @@ with tempfile.TemporaryDirectory() as tmp:
                     str(root/'tools/player-kit/android/app/src/main/java/io/github/qilin1066/wiiparty/Messages.java'),
                     str(root/'tools/tests/android/MessagesTest.java')],check=True)
     subprocess.run([a.java,'-cp',tmp,'io.github.qilin1066.wiiparty.MessagesTest'],check=True)
+    # What a power cut or a program Android ends would spoil (Durable, WorkNote).
+    subprocess.run([a.javac,'-encoding','UTF-8','-d',tmp,
+                    str(root/'tools/player-kit/android/app/src/main/java/io/github/qilin1066/wiiparty/Durable.java'),
+                    str(root/'tools/player-kit/android/app/src/main/java/io/github/qilin1066/wiiparty/WorkNote.java'),
+                    str(root/'tools/tests/android/DurableTest.java')],check=True)
+    subprocess.run([a.java,'-Dqilin.pause=1','-cp',tmp,'io.github.qilin1066.wiiparty.DurableTest'],check=True)
