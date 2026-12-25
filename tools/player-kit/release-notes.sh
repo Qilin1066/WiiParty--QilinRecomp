@@ -20,7 +20,7 @@ On Linux: unpack it and double-click Play Wii Party. The arm64 tarball is for AR
 
 On a Mac (macOS 14.5 or newer, Apple silicon or Intel): open the dmg and drag Wii Party onto Applications, then open it. The app isn't signed by an Apple developer account, so the first time macOS stops it: open System Settings, Privacy & Security, click Open Anyway beside the app's name and confirm; macOS asks only once. The game is compiled with Apple's own compiler: if the Mac doesn't have Apple's command line tools yet, the app offers Apple's installer.
 
-On Android (experimental: Android 13 or newer, an ARM64 phone or tablet with a Vulkan 1.3 driver; not yet tested on a real device by the maintainer): install the APK on the phone (Android asks you to allow installs from your browser or file manager), choose your extracted disc's folder (the one holding sys and files; the app takes an extracted folder only) and tap Build game: the phone builds the game from your disc with the compiler the app carries, which takes a while and needs several GB of free space. Then tap Play.
+On Android (experimental: Android 13 or newer, an ARM64 phone or tablet with a Vulkan 1.3 driver): install the APK on the phone (Android asks you to allow installs from your browser or file manager), choose your extracted disc's folder (the one holding sys and files; the app takes an extracted folder only) and tap Build game: the phone builds the game from your disc with the compiler the app carries, which takes a while and needs several GB of free space. Then tap Play.
 
 Changes: CHANGELOG.md.
 TEXT

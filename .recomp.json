@@ -47,5 +47,5 @@
     "wii",
     "shared-runtime"
   ],
-  "notes": "Wii Party on the QilinRecomp Wii runtime. Early: the game boots through its title screen and menus; in Free Play, Derby Dash and Flap Hurdles play through to their podiums and the other minigames run to their results in a scripted sweep, apart from two Pair puzzles. Board Game Island and Globe Trot start; the other party modes have not been tried, and most of the game isn't checked yet. The Mac download can also build the game for an iPad or iPhone (Play on iPad, with the player's own Apple ID). Android is experimental: each release has an APK that builds the game on the phone; it has not been tested on a real device by the maintainer."
+  "notes": "Wii Party on the QilinRecomp Wii runtime. Early: the game boots through its title screen and menus; in Free Play, Derby Dash and Flap Hurdles play through to their podiums and the other minigames run to their results in a scripted sweep, apart from two Pair puzzles. Board Game Island and Globe Trot start; the other party modes are in development. The Mac download can also build the game for an iPad or iPhone (Play on iPad, with the player's own Apple ID). Android is experimental: each release has an APK that builds the game on the phone."
 }

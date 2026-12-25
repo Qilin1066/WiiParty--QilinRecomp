@@ -87,7 +87,7 @@ package (or steam itself) has the rules that let your account read it. Then
 connect it again.
 
 
-Steam Deck (not tried yet)
+Steam Deck
 --------------------------
 Set it up once in desktop mode (Steam button, Power, Switch to Desktop):
 1. Download the linux-x86_64 file and unpack it in your home folder, or on
