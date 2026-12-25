@@ -284,7 +284,7 @@ int main() {
         s.stick_threshold = 20, s.trigger_threshold = 30, s.pointer_deadzone = 10, s.rumble_strength = 45;
         s.volume = 65, s.mute_unfocused = true;
         s.window_width = 1920, s.window_height = 1080, s.window_x = -1820, s.window_y = 40, s.window_maximized = true;
-        s.pause_unfocused = true, s.pause_on_disconnect = true, s.pause_asleep = true;
+        s.pause_unfocused = true, s.pause_on_disconnect = true, s.pause_asleep = false;
         s.smaa = true, s.fsr = true, s.sharpness = 35;
         s.sound_device = "Speakers (High Definition Audio Device)", s.sound_latency_ms = 15;
         s.hud_placement = party::HudPlacement::custom, s.hud_inset_x = 5, s.hud_inset_y = 25;
