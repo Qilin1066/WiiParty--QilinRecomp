@@ -537,7 +537,7 @@ void finish_last_work() {
     // Not for ever, as the disk may be what failed; and a failure of its own mustn't begin it again.
     const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
     if (void (*const finish)(std::chrono::milliseconds) = g_last_work.exchange(nullptr, std::memory_order_acq_rel)) finish(std::chrono::seconds(2));
-    (void)wait_for_files(std::max(std::chrono::milliseconds(0), std::chrono::duration_cast<std::chrono::milliseconds>(until - std::chrono::steady_clock::now())));
+    (void)settle_files(std::max(std::chrono::milliseconds(0), std::chrono::duration_cast<std::chrono::milliseconds>(until - std::chrono::steady_clock::now())));
 }
 
 void on_fatal(void (*show)(const char* message)) { g_show_fatal.store(show, std::memory_order_release); }

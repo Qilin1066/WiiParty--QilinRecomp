@@ -73,6 +73,18 @@ int main() {
         expect(qilin::rt::wait_for_files() && done, "the program's worker, waited for by wait_for_files");
         expect(&qilin::rt::file_worker() == &qilin::rt::file_worker(), "one program-wide worker");
     }
+    {  // settle(), a crash's wait: to its limit, until the jobs have run, and not on the worker's own thread
+        qilin::rt::FileWorker worker;
+        expect(worker.settle(0ms), "settle with nothing posted");
+        std::atomic<bool> release{false}, from_job{true};
+        worker.post([&worker, &release, &from_job] {
+            from_job = worker.settle(5s);
+            while (!release) std::this_thread::sleep_for(1ms);
+        });
+        expect(!worker.settle(20ms), "settle gives up at its limit while a job runs");
+        release = true;
+        expect(worker.settle(5s) && !from_job, "settle once the job has run; from the job itself, at once");
+    }
     if (g_failures) return 1;
     std::puts("file worker: all passed");
     return 0;

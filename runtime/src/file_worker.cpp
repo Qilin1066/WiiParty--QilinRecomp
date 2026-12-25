@@ -19,6 +19,7 @@ void FileWorker::post(std::function<void()> job) {
         }
         if (thread_.joinable()) {
             jobs_.push_back(std::move(job));
+            left_.fetch_add(1);
             job = nullptr;
         }
     }
@@ -33,6 +34,7 @@ void FileWorker::post(std::function<void()> job) {
 }
 
 void FileWorker::run() {
+    runner_.store(std::this_thread::get_id());
     std::unique_lock hold(mutex_);
     for (;;) {
         wake_.wait(hold, [this] { return !jobs_.empty() || stop_; });
@@ -46,6 +48,7 @@ void FileWorker::run() {
         } catch (...) {
         }
         job = nullptr;  // (what it holds let go of off the lock too)
+        left_.fetch_sub(1);
         hold.lock();
         running_ = false;
         if (jobs_.empty()) idle_.notify_all();
@@ -61,6 +64,15 @@ bool FileWorker::wait(std::chrono::milliseconds limit) {
         return true;
     }
     return idle_.wait_for(hold, limit, done);
+}
+
+bool FileWorker::settle(std::chrono::milliseconds limit) const {
+    const auto until = std::chrono::steady_clock::now() + limit;
+    while (left_.load() != 0) {
+        if (runner_.load() == std::this_thread::get_id() || std::chrono::steady_clock::now() >= until) return false;
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    return true;
 }
 
 bool FileWorker::busy() {
@@ -93,6 +105,11 @@ FileWorker& file_worker() {
 bool wait_for_files(std::chrono::milliseconds limit) {
     FileWorker* const worker = g_files.load(std::memory_order_acquire);
     return !worker || worker->wait(limit);
+}
+
+bool settle_files(std::chrono::milliseconds limit) {
+    const FileWorker* const worker = g_files.load(std::memory_order_acquire);
+    return !worker || worker->settle(limit);
 }
 
 }  // namespace qilin::rt

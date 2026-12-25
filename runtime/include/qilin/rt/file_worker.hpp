@@ -5,6 +5,7 @@
 // is megabytes of PNG to encode first; on the thread that presents, or on the game's, that stopped
 // the picture or the game while it ran.
 
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <deque>
@@ -30,6 +31,9 @@ public:
     // worker's own thread) it returns false at once rather than wait for itself.
     bool wait(std::chrono::milliseconds limit = std::chrono::milliseconds::max());
     bool busy();  // a job queued or running
+    // wait() for a crash's report: whatever the crash left locked, it takes no lock and ends at `limit`.
+    // (On this worker's own thread, which crashed in a job, at once: the jobs behind it can't run any more.)
+    bool settle(std::chrono::milliseconds limit) const;
 
 private:
     void run();
@@ -38,6 +42,8 @@ private:
     std::deque<std::function<void()>> jobs_;
     bool running_ = false, stop_ = false;
     std::thread thread_;
+    std::atomic<unsigned> left_{0};         // jobs queued or running, for settle()
+    std::atomic<std::thread::id> runner_{};  // the thread that runs them
 };
 
 // The program's: started at first use and never destroyed (the program ends with _Exit, which runs no
@@ -45,5 +51,7 @@ private:
 FileWorker& file_worker();
 // Waits for the program's file writes, if any were posted (before_exit, the fatal-error report).
 bool wait_for_files(std::chrono::milliseconds limit = std::chrono::milliseconds::max());
+// The same in a crash's or a fatal error's report: takes no lock.
+bool settle_files(std::chrono::milliseconds limit);
 
 }  // namespace qilin::rt
