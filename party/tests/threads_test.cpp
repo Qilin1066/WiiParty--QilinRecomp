@@ -132,7 +132,8 @@ constexpr uint32_t kFnJoiner = 0x80004120u, kFnSelfCancel = 0x80004130u, kFnSlee
 constexpr uint32_t kFnPeriodic = 0x80004200u, kFnInterrupt = 0x80004210u, kFnWake = 0x80004220u,
                    kFnWhichAlarm = 0x80004230u, kFnQueueSleeper = 0x80004240u, kFnPower = 0x80004250u,
                    kFnCancelInterrupted = 0x80004260u, kFnCancelledByAlarm = 0x80004270u,
-                   kFnSleepsInterrupted = 0x80004280u, kFnSleptByAlarm = 0x80004290u;
+                   kFnSleepsInterrupted = 0x80004280u, kFnSleptByAlarm = 0x80004290u,
+                   kFnCancelMain = 0x800042A0u;
 
 // A lifted loop as qilin lift emits it: each time round its back edge tests
 // the poll flag and, when it's set, calls the poll hook (a safe point).
@@ -305,6 +306,11 @@ void fn_slept_by_alarm(Cpu& c) {  // loops until an alarm's handler puts it to s
     lifted_loop_until(c, "woken");
     note("runs on");
 }
+void fn_cancel_main(Cpu& c) {  // Wii Party's shut-down: the main thread cancelled, then the console off
+    os(c, kCancelThread, kDefaultThread);
+    os(c, kSleepTicks, 0, party::kTimerHz / 10);  // (long enough for the main thread's host to wake to its end)
+    rt::call(c, kShutdownSystem);
+}
 void fn_power(Cpu& c) { note(std::string("power ") + (party::in_interrupt() ? "in an interrupt" : "FAIL") + (c.r[3] ? " FAIL" : "")); }
 void fn_self_cancel(Cpu& c) {
     os(c, kCancelThread, os(c, kGetCurrentThread));
@@ -343,6 +349,7 @@ const rt::FunctionEntry kFunctions[] = {  // sorted by address
     {kFnWhichAlarm, fn_which_alarm}, {kFnQueueSleeper, fn_queue_sleeper}, {kFnPower, fn_power},
     {kFnCancelInterrupted, fn_cancel_interrupted}, {kFnCancelledByAlarm, fn_cancelled_by_alarm},
     {kFnSleepsInterrupted, fn_sleeps_interrupted}, {kFnSleptByAlarm, fn_slept_by_alarm},
+    {kFnCancelMain, fn_cancel_main},
     STUB(kCreateAlarm),
     STUB(kSetAlarm),
     STUB(kSetPeriodicAlarm),
@@ -1086,9 +1093,17 @@ int main(int argc, char** argv) {
     // The game's way out (OSShutdownSystem and the rest) closes the program;
     // its reset starts it again with the same command line. Each is a ctest of
     // its own (CMakeLists.txt): the first must exit cleanly, the second must
-    // come back and pass.
+    // come back and pass. cancel-main: the way out from another thread, which cancels the main one first.
     if (const char* mode = std::getenv("THREADS_TEST_LEAVE")) {
         if (std::strcmp(mode, "shutdown") == 0) rt::call(c, kShutdownSystem);
+        if (std::strcmp(mode, "cancel-main") == 0) {
+            create(c, kThreadA, kFnCancelMain, 0, kStackA, 8);
+            os(c, kResumeThread, kThreadA);
+            os(c, kSleepTicks, 0, party::kTimerHz * 10);
+            std::printf("FAIL the main thread ran on after it was cancelled\n");
+            std::fflush(nullptr);
+            std::_Exit(1);
+        }
         if (std::strcmp(mode, "restart") == 0) {
 #if defined(_WIN32)
             _putenv("THREADS_TEST_LEAVE=restarted");
