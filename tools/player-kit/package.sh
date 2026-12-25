@@ -22,6 +22,14 @@
 #   BUILD_DIR           where to build (default build-player-kit)
 #   CMAKE_EXTRA         more cmake arguments (e.g. -DFETCHCONTENT_SOURCE_DIR_IMGUI=...)
 set -eu
+unset CDPATH  # (set, a relative cd can go to a folder of that name elsewhere and prints it: $(cd ... && pwd) would hold it twice)
+[ $# -eq 2 ] || { echo "usage: package.sh <version> <out.zip>" >&2; exit 2; }
+# Both toolchains checked before the build: the Windows-hosted one is first read after it (by
+# trim-toolchain.sh), where a missing one ended a finished build with "parameter not set".
+for v in LLVM_MINGW_CROSS LLVM_MINGW_WINDOWS; do
+    eval "dir=\${$v:-}"
+    [ -n "$dir" ] && [ -d "$dir" ] || { echo "package.sh: set $v to the unpacked llvm-mingw release folder" >&2; exit 2; }
+done
 version=$1
 # (Apart: in one line set -e saw basename's status only, and a missing folder gave /<name>.)
 outdir=$(cd "$(dirname "$2")" && pwd)
@@ -36,11 +44,17 @@ trap 'rm -rf "$stage"; if [ -n "${archive_stage:-}" ]; then rm -rf "$archive_sta
 pkg="$stage/$PACKAGE"
 
 # shellcheck disable=SC2086
-cmake -S "$root" -B "$build" -G Ninja -DCMAKE_TOOLCHAIN_FILE="$here/mingw-cross.cmake" \
+bash "$root/tools/retry.sh" cmake -S "$root" -B "$build" -G Ninja -DCMAKE_TOOLCHAIN_FILE="$here/mingw-cross.cmake" \
       -DCMAKE_BUILD_TYPE=Release -DQILIN_PLAYER_KIT=ON -DQILIN_WERROR=ON ${CMAKE_EXTRA:-}
 # shellcheck disable=SC2046
 cmake --build "$build" --target qilin qilin_launcher wii_kit $(for g in $GAMES; do echo "${g}_kit_link_check"; done) --parallel
 cmake --install "$build" --component kit --prefix "$pkg"
+# What the launcher will look for: fail here, not on a player's PC.
+for f in kit/qilin.exe kit/lib/libwii_kit.a kit/lib/icon.o kit/build-flags.txt kit/include/qilin/rt/system.hpp \
+         $(for g in $GAMES; do echo "kit/lib/lib$g.a"; done); do
+    [ -f "$pkg/$f" ] || { echo "package.sh: $f is missing from the kit" >&2; exit 1; }
+done
+python3 "$here/check-kit-includes.py" "$pkg/kit/include"
 
 "$here/trim-toolchain.sh" "$LLVM_MINGW_WINDOWS" "$pkg/kit/toolchain"
 cp "$build/qilin_launcher.exe" "$pkg/Play $TITLE.exe"

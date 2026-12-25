@@ -9,7 +9,8 @@ name: Windows download
 on:
   push:
     branches: ['**']
-    tags: ['v*']
+    tags: ['v*']   # (whatever changed: GitHub applies paths-ignore to branches only)
+    paths-ignore: ['README.md', 'CHANGELOG.md', 'docs/**', 'tools/player-kit/android/**', 'tools/player-kit/*android*']   # in no download
   workflow_dispatch:
 
 permissions:
@@ -99,12 +100,49 @@ jobs:
           name: ${{ env.PACKAGE }}-${{ env.VERSION }}-windows-x64
           path: ${{ env.PACKAGE }}-${{ env.VERSION }}-windows-x64.zip
           retention-days: 14
+    outputs:
+      version: ${{ env.VERSION }}
+
+  # The unpacked download on Windows itself: the recompiler starts, and the
+  # bundled compiler builds and links a stand-in for the game that starts.
+  check:
+    needs: package
+    runs-on: windows-2022
+    timeout-minutes: 30
+    env:
+      PACKAGE: WiiParty--QilinRecomp
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: ${{ env.PACKAGE }}-*-windows-x64
+          merge-multiple: true
+      - name: Smoke test (the unpacked download)
+        shell: bash
+        run: |
+          set -- "$PACKAGE"-*-windows-x64.zip
+          [ $# = 1 ] && [ -f "$1" ] || { echo "expected one $PACKAGE zip, found: $*" >&2; exit 1; }
+          bash tools/player-kit/smoke-windows.sh "$1"
+
+  # On a version tag: attached to its release, once it has been checked.
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [package, check]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      PACKAGE: WiiParty--QilinRecomp
+      VERSION: ${{ needs.package.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5   # the release notes' script
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ env.PACKAGE }}-${{ env.VERSION }}-windows-x64
       # The release (v<X.Y.Z>) may already be there (another system's
       # workflow made it), or be made by one at the same moment:
       # upload if it exists, else create it, and once more after a pause if
       # that lost the race.
       - name: Attach to the release
-        if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

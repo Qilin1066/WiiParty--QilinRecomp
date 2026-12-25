@@ -56,12 +56,14 @@ trap 'rm -rf "$stage"' EXIT
 kit() {
     abi=$1; zig=$2
     build=$builds/$abi
-    cmake -S "$root" -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+    bash "$root/tools/retry.sh" cmake -S "$root" -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
         -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK/build/cmake/android.toolchain.cmake" \
         -DANDROID_ABI="$abi" -DANDROID_PLATFORM=android-33 -DANDROID_STL=c++_static \
         -DQILIN_PLAYER_KIT=ON -DQILIN_WERROR=ON
     # shellcheck disable=SC2086
     cmake --build "$build" --target $kit_targets --parallel "$(nproc)"
+    # The game's library as Android will load it: 16 KB pages, only the system's libraries, SDL's entry points.
+    python3 "$here/check-android-libs.py" --ndk "$ANDROID_NDK" --abi "$abi" "$build"/lib*_android_link_check.so
     licences=$stage/licences-$abi
     rm -rf "$licences"
     (. "$here/licenses.sh"; project_licenses "$licences")

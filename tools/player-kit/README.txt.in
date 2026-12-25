@@ -63,6 +63,13 @@ If Windows says "Windows protected your PC": More info, then Run anyway.
 (The download isn't signed.) Or before unpacking, right-click the zip,
 Properties, tick Unblock, OK.
 
+If Windows 11's Smart App Control blocks the launcher or a game: it refuses
+programs nobody has signed, this download and the games it builds among
+them, and has no exception for a single one. It can only be turned off as a
+whole (Windows Security, App & browser control). It protects the whole
+computer, and some versions of Windows can't turn it on again without being
+reset: that is for you to decide.
+
 Needs: Windows 10 or 11, 64-bit, and a graphics driver with Vulkan 1.3
 (any recent NVIDIA, AMD or Intel driver).
 
@@ -140,6 +147,7 @@ before a new build is kept as work\<game>\<game>.exe.previous until the new
 one has run and closed normally. "Build again from scratch" compiles that
 game anew.
 
-Before a game writes a save, the copy it replaces is kept: up to five of
-each save file. The settings menu's Game page, Previous saves, restores one
+Before a game writes a save, the copy it replaces is kept: the newest
+five of each save file, and the newest of each of the seven days before them,
+so a save can go back a day or a week. The settings menu's Game page, Previous saves, restores one
 and restarts (backing up the current save first).

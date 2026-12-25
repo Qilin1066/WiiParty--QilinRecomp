@@ -24,6 +24,8 @@
 #   BUILD_DIR      where to build (default build-player-kit-linux)
 #   CMAKE_EXTRA    more cmake arguments (e.g. -DFETCHCONTENT_SOURCE_DIR_IMGUI=...)
 set -eu
+unset CDPATH  # (set, a relative cd can go to a folder of that name elsewhere and prints it: $(cd ... && pwd) would hold it twice)
+[ $# -eq 2 ] || { echo "usage: package-linux.sh <version> <out.tar.gz>" >&2; exit 2; }  # (set -u said only "parameter not set")
 version=$1
 # (Apart: in one line set -e saw basename's status only, and a missing folder gave /<name>.)
 outdir=$(cd "$(dirname "$2")" && pwd)
@@ -55,13 +57,14 @@ wrap zig-ar ar
 wrap zig-ranlib ranlib
 
 # shellcheck disable=SC2086
-cmake -S "$root" -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+bash "$root/tools/retry.sh" cmake -S "$root" -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
       -DCMAKE_C_COMPILER="$tools/zig-cc" -DCMAKE_CXX_COMPILER="$tools/zig-c++" \
       -DCMAKE_AR="$tools/zig-ar" -DCMAKE_RANLIB="$tools/zig-ranlib" \
       -DQILIN_PLAYER_KIT=ON -DQILIN_WERROR=ON ${CMAKE_EXTRA:-}
 # shellcheck disable=SC2046
 cmake --build "$build" --target qilin qilin_launcher wii_kit $(for g in $GAMES; do echo "${g}_kit_link_check"; done) --parallel
 cmake --install "$build" --component kit --prefix "$pkg"
+python3 "$here/check-kit-includes.py" "$pkg/kit/include"
 
 cp "$build/qilin_launcher" "$pkg/Play $TITLE"
 cp "$root/recomplauncher.json" "$pkg/recomplauncher.json"

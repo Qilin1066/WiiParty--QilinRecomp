@@ -1,0 +1,82 @@
+name: Android app
+
+# Compiles the Android app's Java (tools/player-kit/android) and runs its tests
+# (tools/tests/android), and builds the runtime with the NDK as the app has it: the
+# APK itself is only built for a release (android-apk.yml), so a mistake there, or inside
+# `#ifdef __ANDROID__`, showed first when a release failed.
+on:
+  push:
+    branches: ['**']
+    paths-ignore: ['README.md', 'CHANGELOG.md', 'docs/**']
+  pull_request:
+    paths-ignore: ['README.md', 'CHANGELOG.md', 'docs/**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  java:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Compile and test the app's Java
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-35' 'build-tools;35.0.0' > /dev/null
+          # SDL's own classes, at the release CMakeLists.txt pins.
+          tag="$(sed -nE 's/.*libsdl-org\/SDL GIT_TAG (release-[0-9.]+) .*/\1/p' CMakeLists.txt)"
+          work="$RUNNER_TEMP/java" && mkdir -p "$work"
+          bash tools/retry.sh git clone -q --depth 1 --branch "$tag" https://github.com/libsdl-org/SDL "$work/sdl"
+          platform="$ANDROID_HOME/platforms/android-35/android.jar"
+          bash tools/tests/android/run.sh "$work/sdl" "$platform" "$work/tests"
+          # The manifest: a permission or an attribute Android doesn't know failed only a release's build.
+          printf '<resources><string name="app_name">app</string></resources>\n' > "$work/values.xml"
+          cp -r tools/player-kit/android/app/src/main/res "$work/res"
+          mkdir -p "$work/res/values" && mv "$work/values.xml" "$work/res/values/strings.xml"
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          "$tools/aapt2" compile --dir "$work/res" -o "$work/res.zip"
+          sed 's/<manifest /<manifest package="io.github.qilin1066.wiiparty" /' tools/player-kit/android/app/src/main/AndroidManifest.xml > "$work/AndroidManifest.xml"
+          "$tools/aapt2" link --manifest "$work/AndroidManifest.xml" -I "$platform" --min-sdk-version 33 --target-sdk-version 35 -o "$work/app.apk" "$work/res.zip"
+
+  # The app's C++ (the game's runtime and qilin), as tools/player-kit/build-android-apk.sh builds them.
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      NDK_VERSION: 29.0.14206865   # android-apk.yml's
+    steps:
+      - uses: actions/checkout@v5
+      - name: Annotate compiler messages
+        run: echo "::add-matcher::.github/matchers/compilers.json"
+      - name: The NDK, ninja and ccache
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build ccache
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION" > /dev/null
+      - name: Cache compiled files
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ccache
+          key: ccache-android-arm64-${{ github.sha }}
+          restore-keys: ccache-android-arm64-
+      - name: Configure
+        run: |
+          bash tools/retry.sh cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_HOME/ndk/$NDK_VERSION/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-33 -DANDROID_STL=c++_static \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DQILIN_PLAYER_KIT=ON -DQILIN_WERROR=ON
+      - name: Build
+        env:
+          CCACHE_DIR: /home/runner/.cache/ccache
+          CCACHE_MAXSIZE: 300M
+        run: |
+          cmake --build build --target wiiparty_android_link_check qilin --parallel "$(nproc)"
+          python3 tools/player-kit/check-android-libs.py --ndk "$ANDROID_HOME/ndk/$NDK_VERSION" build/lib*_android_link_check.so
