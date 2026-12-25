@@ -2315,7 +2315,7 @@ bool Display::present(uint32_t width, uint32_t height, const uint8_t* rgba, floa
         d.counting = false;
         return false;
     }
-    wait_fence(d.gpu.device, d.done, "the last picture shown");
+    wait_fence(d.gpu.device, d.done, "the last picture shown", d.gpu.software);
     const VkDeviceSize bytes = VkDeviceSize{width} * height * 4;
     if (d.staging.size < bytes) {
         d.staging.destroy(d.gpu);
@@ -2345,7 +2345,7 @@ bool Display::present_image(VkImage image, VkImageView view, uint32_t width, uin
         d.counting = false;
         return false;
     }
-    wait_fence(d.gpu.device, d.done, "the last picture shown");
+    wait_fence(d.gpu.device, d.done, "the last picture shown", d.gpu.software);
     const bool shown = d.show(image, view, width, height, aspect, lines, source_layout);
     if (shown) d.count_new();
     else d.counting = false;
@@ -2368,7 +2368,7 @@ void Display::present_again() {
         d.counting = false;
         return;
     }
-    wait_fence(d.gpu.device, d.done, "the last picture shown");
+    wait_fence(d.gpu.device, d.done, "the last picture shown", d.gpu.software);
     if (!d.shown_any) {  // nothing yet: black
         static const uint8_t black[4] = {0, 0, 0, 255};
         present(1, 1, black, 16.0f / 9.0f, 0);
@@ -2385,7 +2385,7 @@ std::vector<uint8_t> Display::read_back() {
     Impl& d = *impl_;
     if (d.window) die("read_back is for headless displays");
     if (!d.headless_pixels_ready) return {};
-    wait_fence(d.gpu.device, d.done, "the last picture shown");
+    wait_fence(d.gpu.device, d.done, "the last picture shown", d.gpu.software);
     const VkDeviceSize bytes = VkDeviceSize{d.target.width} * d.target.height * 4;
     if (d.readback.size != bytes) {
         d.readback.destroy(d.gpu);
@@ -2416,7 +2416,7 @@ std::vector<uint8_t> Display::read_back() {
     si.commandBufferInfoCount = 1;
     si.pCommandBufferInfos = &cbi;
     queue_submit(d.gpu, si, d.done);
-    wait_fence(d.gpu.device, d.done, "the last picture shown");
+    wait_fence(d.gpu.device, d.done, "the last picture shown", d.gpu.software);
     const auto* p = static_cast<const uint8_t*>(out.mapped);
     return std::vector<uint8_t>(p, p + out.size);
 }

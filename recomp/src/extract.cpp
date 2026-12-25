@@ -337,6 +337,13 @@ Extracted extract_image(const fs::path& image, const fs::path& given_out) {
     if (!fst) return unreadable(fst.error());
     auto items = parse_fst(*fst, shift, volume_size);
     if (!items) return unreadable(items.error());
+    // A GameCube ISO is trimmed only after its last file: one whose files run past its end was cut short
+    // (a download or copy interrupted), and their missing bytes were extracted as zeros without a word.
+    if (!compressed && kind == "ISO")
+        for (const Item& item : *items)
+            if (!item.directory && item.offset + item.size > file.size())
+                return unreadable(std::format("the image is cut short ({} bytes; files/{} ends at {}): copy or download it again",
+                                              file.size(), shown(item.path.generic_u8string()), item.offset + item.size));
     // A Wii disc's own header and its game partition's header: plain on the disc.
     struct Extra {
         const char* path;

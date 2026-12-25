@@ -298,6 +298,30 @@ static bool read_legacy_preset(Settings& s, const std::string& name) {
     return true;
 }
 
+void apply_preset(Settings& s, const std::string& name) {
+    if (!read_legacy_preset(s, name)) return;
+    const bool desktop = name == "desktop";
+    s.fsr3 = Fsr3::off;
+    s.fsr3_frame_generation = false;
+    s.aspect_w = s.aspect_h = 0;
+    s.aspect_auto = desktop;
+    s.frame_rate = desktop ? FrameRate::display : FrameRate::original;
+}
+
+void reset_picture(Settings& s) {
+    const Settings d = default_settings();
+    s.aspect_w = d.aspect_w, s.aspect_h = d.aspect_h, s.aspect_auto = d.aspect_auto;
+    s.hud = d.hud, s.hud_placement = d.hud_placement, s.hud_inset_x = d.hud_inset_x, s.hud_inset_y = d.hud_inset_y;
+    s.scaling = d.scaling, s.smooth = d.smooth, s.smaa = d.smaa, s.fsr = d.fsr, s.sharpness = d.sharpness;
+    s.look = d.look, s.scanlines = d.scanlines, s.mask = d.mask;
+    s.scale = d.scale, s.anisotropy = d.anisotropy, s.msaa = d.msaa;
+    s.fsr3 = d.fsr3, s.fsr3_frame_generation = d.fsr3_frame_generation;
+    s.draw_distance = d.draw_distance, s.lod_bias = d.lod_bias, s.true_color = d.true_color;
+    s.vsync = d.vsync, s.low_latency = d.low_latency, s.variable_refresh = d.variable_refresh;
+    s.frame_rate = d.frame_rate, s.frame_rate_hz = d.frame_rate_hz;
+    s.texture_load = d.texture_load;
+}
+
 host::Picture picture_of(const Settings& s) {
     host::Picture p;
     p.scaling = s.scaling;
@@ -574,10 +598,17 @@ bool parse_lines(const std::string& text, Settings& out, std::vector<std::string
             } else if (name == "low_latency") {
                 if (!boolean(s.low_latency)) return false;
             } else if (name == "frame_rate") {
+                // A word, or a number of pictures a second in custom's range.
+                const bool digits = !v.empty() && v.size() <= 4 && v.find_first_not_of("0123456789") == std::string::npos;
+                const unsigned hz = digits ? unsigned(std::stoul(v)) : 0;
                 unsigned pick = 0;
                 while (pick < 3 && v != kFrameRates[pick]) ++pick;
-                if (pick == 3) return fail("frame_rate is original, display or unlimited");
-                s.frame_rate = FrameRate(pick);
+                if (hz == 60) s.frame_rate = FrameRate::original;
+                else if (hz >= kFrameRateLeast && hz <= kFrameRateMost) s.frame_rate = FrameRate::custom, s.frame_rate_hz = hz;
+                else if (pick < 3) s.frame_rate = FrameRate(pick);
+                else return fail("frame_rate is original, display, unlimited or a number of pictures a second from 60 to " + std::to_string(kFrameRateMost));
+            } else if (name == "menu_size") {
+                if (!number(s.menu_size, kMenuSizeLeast, kMenuSizeMost)) return false;
             } else if (name == "gpu") {
                 s.gpu = value;
             } else if (name == "performance_overlay") {
@@ -618,7 +649,7 @@ bool parse_lines(const std::string& text, Settings& out, std::vector<std::string
             } else {
                 return fail("[display] has no '" + name +
                             "' (fullscreen monitor aspect hud hud_placement hud_inset_x hud_inset_y scaling smooth smaa fsr sharpness look scanlines mask internal_scale anisotropy msaa fsr3 fsr3_frame_generation draw_distance texture_lod_bias true_color vsync low_latency frame_rate gpu "
-                            "performance_overlay variable_refresh texture_dump texture_load window_width window_height window_x window_y "
+                            "performance_overlay menu_size variable_refresh texture_dump texture_load window_width window_height window_x window_y "
                             "window_maximized pause_unfocused)");
             }
             return true;
@@ -843,10 +874,12 @@ std::string settings_text(const Settings& s) {
         "vsync = " + b(s.vsync) + "\n"
         "low_latency = " + b(s.low_latency) + "\n"
         "# Pictures a second: original (the game's own 60, each shown as it comes), display (pictures drawn\n"
-        "# between the game's frames, one for each refresh of a faster display) or unlimited (as fast as they\n"
-        "# draw, without vsync). The last two show the game one frame (17 ms) later, and moving things\n"
+        "# between the game's frames, one for each refresh of a faster display), unlimited (as fast as they\n"
+        "# draw, without vsync) or a number of your own (90). All but the first show the game one frame (17 ms) later, and moving things\n"
         "# between its frames may not all be placed right: see docs/enhancements.md.\n"
-        "frame_rate = " + kFrameRates[unsigned(s.frame_rate)] + "\n"
+        "frame_rate = " + (s.frame_rate == FrameRate::custom ? std::to_string(s.frame_rate_hz) : std::string(kFrameRates[unsigned(s.frame_rate)])) + "\n"
+        "# The size of the settings menu, the hints and the frame times: 75 to 200 (percent).\n"
+        "menu_size = " + std::to_string(s.menu_size) + "\n"
         "# The graphics device, by name (empty: the best one).\n"
         "gpu = " + q(s.gpu) + "\n"
         "# Frame rate, 1% and 0.1% lows and recent frame times in a corner (F3 switches it).\n"

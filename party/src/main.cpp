@@ -119,6 +119,7 @@
 #include <windows.h>
 #include <timeapi.h>
 #endif
+#include "qilin/host/screen_dark.hpp"
 #include "qilin/host/sleep_watch.hpp"  // (last: Windows' header)
 
 #ifndef PARTY_VERSION  // (CMake's project version)
@@ -1229,7 +1230,10 @@ int main(int argc, char** argv) {
     int host_quits_taken = 0;
     bool menu_quit_taken = false;
     [[maybe_unused]] bool focus_paused = false;  // pause_unfocused: the game parked while the window hasn't the focus
+#if !defined(QILIN_IOS) && !defined(QILIN_ANDROID)
     qilin::host::SleepWatch sleep_watch;         // pause_asleep
+    if (display) qilin::host::watch_screen_dark();
+#endif
     int joined_pads = 0;                         // pause_on_disconnect: the controllers playing at the last pass
     const auto close_now = [&](const char* why) {
         rt::log("%s", why);
@@ -1335,13 +1339,20 @@ int main(int argc, char** argv) {
             }
             joined_pads = joined;
         }
-        // The computer slept (a laptop's lid): the player isn't thrown back into the game ([controls] pause_asleep).
-        if (display && menu && sleep_watch.woke(qilin::host::slept_ms()) && settings.pause_asleep && !menu->is_active() && !power_off_since &&
-            !party::replay()) {
-            rt::log("the computer slept: the settings menu opens (pause_asleep)");
-            menu->request_toggle();
-            menu->notify("The computer slept: the game is paused. Close this menu (Esc) to go on.");
+        // The computer slept, or its screen went dark (a laptop's lid, which modern standby may keep half awake): the
+        // player isn't thrown back into the game ([controls] pause_asleep). Not on a phone or tablet, whose
+        // system puts the app in the background and brings it back (above).
+#if !defined(QILIN_IOS) && !defined(QILIN_ANDROID)
+        if (display && menu) {
+            const bool slept = sleep_watch.woke(qilin::host::slept_ms()), dark = qilin::host::take_screen_dark();
+            if ((slept || dark) && settings.pause_asleep && !menu->is_active() && !power_off_since && !party::replay()) {
+                rt::log("%s: the settings menu opens (pause_asleep)", slept ? "the computer slept" : "the screen went dark");
+                menu->request_toggle();
+                menu->notify(slept ? "The computer slept: the game is paused. Close this menu (Esc) to go on."
+                                   : "The screen went dark: the game is paused. Close this menu (Esc) to go on.");
+            }
         }
+#endif
         // Full screen as last left (F11, Alt+Enter), kept for the next start.
         if (display && display->take_fullscreen_changed() && display->fullscreen() != settings.fullscreen) {
             settings.fullscreen = display->fullscreen();
@@ -1366,7 +1377,7 @@ int main(int argc, char** argv) {
             if (menu->take_controls_changed()) controls.look_up(settings, display.get());
             if (menu->take_reload_textures()) apply_texture_packs(true);  // (read now; drawn from once the menu closes)
             if (menu->is_open()) {  // the game is parked: the last picture, with the menu over it
-                controls.release_all(display.get());
+                controls.release_all(menu->trying_rumble() ? nullptr : display.get());  // (which stops the rumble)
                 display->present_again();
                 if (!display->picture().vsync) SDL_Delay(8);  // without vsync (Unlimited's too) the menu needn't spin
                 continue;
@@ -1442,20 +1453,31 @@ int main(int argc, char** argv) {
         // display's rate (or as fast as they draw, without vsync). The display's refresh as last
         // looked at (below), or PARTY_PRESENT_HZ's stand-in.
         double present_hz = 0;
-        bool unlimited = false, between = false;
+        bool unlimited = false, custom = false, between = false;  // (custom: presents timed at a number of the player's own)
         if (can_interpolate) {
             present_hz = present_hz_override > 0 ? present_hz_override : party::g_display_hz.load(std::memory_order_relaxed);
+            // A number of the player's own is the rate presents are made at instead; above the display's with
+            // vsync, they are made once a refresh, and the pictures' phases step by that.
+            custom = settings.frame_rate == party::FrameRate::custom;
+            if (custom) {
+                const double display_hz = present_hz;
+                present_hz = double(settings.frame_rate_hz);
+                if (display && display->sdl_window() && display->picture().vsync && !display->picture().variable_refresh && display_hz > 0 &&
+                    present_hz > display_hz + 0.5)
+                    present_hz = display_hz, custom = false;
+            }
             party::interp::set_frame_rate(settings.frame_rate, present_hz);
             unlimited = settings.frame_rate == party::FrameRate::unlimited;
             // At the display's rate on a display no faster than the game, there is no picture to insert.
-            between = !party::replay() && (unlimited || (settings.frame_rate == party::FrameRate::display && present_hz > 60.5));
+            between = !party::replay() && (unlimited || ((settings.frame_rate == party::FrameRate::display || settings.frame_rate == party::FrameRate::custom) &&
+                                                      present_hz > 60.5));
         }
         if (between != was_between) {
             renderer->discard_held();
             arrived_ns = next_present_ns = 0;
             held_retrace = 0, held_ticks = 1;
             rt::log(between ? "frame rate: pictures between the game's frames (%s)" : "frame rate: the game's own%s",
-                    !between ? "" : unlimited ? "unlimited, no vsync" : "the display's refresh rate");
+                    !between ? "" : unlimited ? "unlimited, no vsync" : custom ? "a number of the player's own" : "the display's refresh rate");
             was_between = between;
         }
         if (unlimited && display->sdl_window() && display->picture().vsync) {  // unlimited presents without waiting for the retrace
@@ -1570,7 +1592,7 @@ int main(int argc, char** argv) {
             uint64_t now = clock_ns(), seen = now;
             if (unlimited) {
                 // as fast as they draw
-            } else if (vsynced) {
+            } else if (vsynced && !custom) {
                 // The present itself waits for the display; the picture is seen at the next vblank.
                 uint64_t vblank = 0, period = 0;
                 // The first vblank from now: DWM's may be one still ahead (priority.cpp), which is that one
@@ -1578,7 +1600,8 @@ int main(int argc, char** argv) {
                 if (party::display_vblank(vblank, period) && period)
                     seen = now >= vblank ? vblank + ((now - vblank) / period + 1) * period : vblank - (vblank - now) / period * period;
             } else {
-                // No vsync, or no window: a clock at the display's rate (60 if that isn't known).
+                // No vsync, no window or a rate of the player's own: a clock at that rate, the display's (60 if that
+                // isn't known) or the player's.
                 const uint64_t period = static_cast<uint64_t>(1e9 / (present_hz > 0 ? present_hz : 60.0));
                 if (next_present_ns == 0 || now > next_present_ns + 4 * period) next_present_ns = now;  // the start, or after a stall
                 // Until the present: a frame that comes meanwhile is drawn at once (the pass

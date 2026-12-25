@@ -1,6 +1,6 @@
 // The console settings (revolution/sc) this port's Wii reports (sc.hpp): what
 // a USA console's SYSCONF holds, with the aspect ratio, language, sound and
-// the Wii Remote's settings from the settings file. Nothing is read from a
+// the Wii Remote's settings from wii-remote.txt. Nothing is read from a
 // SYSCONF file; SCInit's load of it finishes at once.
 #include <cstdio>
 #include <cstdlib>
@@ -8,7 +8,9 @@
 #include <filesystem>
 #include <iterator>
 #include <string>
+#include <string_view>
 #include <system_error>
+#include <utility>
 
 #include "boot.hpp"
 #include "game.hpp"
@@ -17,7 +19,9 @@
 #include "sc.hpp"
 #include "sdk.hpp"
 #include "qilin/host/paths.hpp"
+#include "qilin/path.hpp"
 #include "qilin/rt/file.hpp"
+#include "qilin/rt/file_worker.hpp"
 
 namespace party {
 namespace rt = qilin::rt;
@@ -69,13 +73,13 @@ void SCGetWpadSensorBarPosition(Cpu& c) { c.r[3] = g_settings.sensor_bar_top ? 1
 void SCGetWpadSpeakerVolume(Cpu& c) { c.r[3] = g_settings.speaker_volume; }
 // The setters return TRUE, as the SDK's (SCReplaceU8Item's answer): the argument was left in r3, so
 // a volume or mode of 0 read as a failure.
-void SCSetWpadSpeakerVolume(Cpu& c) {  // (volume): kept until the program ends (the HOME Button Menu sets it)
-    g_settings.speaker_volume = static_cast<uint8_t>(c.r[3] > 127 ? 127 : c.r[3]);
+void SCSetWpadSpeakerVolume(Cpu& c) {  // (volume): the HOME Button Menu's, kept in wii-remote.txt
+    keep_wii_remote(static_cast<uint8_t>(c.r[3] > 127 ? 127 : c.r[3]), g_settings.rumble);
     c.r[3] = 1;
 }
 void SCGetWpadMotorMode(Cpu& c) { c.r[3] = g_settings.rumble ? 1 : 0; }
 void SCSetWpadMotorMode(Cpu& c) {
-    g_settings.rumble = c.r[3] != 0;
+    keep_wii_remote(g_settings.speaker_volume, c.r[3] != 0);
     c.r[3] = 1;
 }
 // The rest of SYSCONF the game reads or writes. Wii Party links these; their lifted bodies read the
@@ -149,6 +153,100 @@ const Hle kReplacements[] = {
 
 }  // namespace
 
+namespace {
+// wii-remote.txt: what a Wii keeps in its system settings about the Wii Remote (WiiSports-WiiPlay
+// QilinRecomp's file). A SYSCONF in the data folder isn't read: earlier versions' games wrote one there
+// that held nothing of the player's.
+bool g_remote_loaded = false;
+std::filesystem::path wii_remote_file() { return qilin::host::user_folder() / "wii-remote.txt"; }
+
+std::string trimmed(std::string_view s) {
+    while (!s.empty() && (s.front() == ' ' || s.front() == '\t')) s.remove_prefix(1);
+    while (!s.empty() && (s.back() == ' ' || s.back() == '\t' || s.back() == '\r')) s.remove_suffix(1);
+    return std::string(s);
+}
+
+std::string wii_remote_text() {
+    const ConsoleSettings& s = g_settings;
+    return
+        "# The Wii Remote settings a Wii keeps in its system settings (the Wii Menu's \"Sensor Bar\" and\n"
+        "# \"Wii Remote Settings\" pages). Edit them here while the game is closed; the HOME Button Menu's\n"
+        "# volume and rumble are written back here.\n"
+        "#   sensor_bar: below or above (where the sensor bar sits: the pointer is aimed accordingly)\n"
+        "#   ir_sensitivity: 1 to 5 (the Wii Menu's default is 3)\n"
+        "#   rumble: on or off\n"
+        "#   speaker_volume: 0 to 127 (the Wii Menu's default is 88)\n"
+        "sensor_bar = " + std::string(s.sensor_bar_top ? "above" : "below") + "\n"
+        "ir_sensitivity = " + std::to_string(s.ir_sensitivity) + "\n"
+        "rumble = " + std::string(s.rumble ? "on" : "off") + "\n"
+        "speaker_volume = " + std::to_string(s.speaker_volume) + "\n";
+}
+
+bool write_wii_remote_file() { return qilin::rt::write_file_atomically(wii_remote_file(), wii_remote_text()); }
+
+void load_wii_remote_settings() {
+    if (std::exchange(g_remote_loaded, true)) return;
+    std::string bytes;
+    const std::filesystem::path file = wii_remote_file();
+    if (!qilin::rt::read_file(file, bytes)) {
+        if (!write_wii_remote_file()) rt::log("console: %s can't be written", qilin::utf8_path(file).c_str());
+        return;
+    }
+    size_t line_start = 0;
+    unsigned line_number = 0;
+    while (line_start < bytes.size()) {
+        size_t line_end = bytes.find('\n', line_start);
+        if (line_end == std::string::npos) line_end = bytes.size();
+        const std::string line = trimmed(std::string_view(bytes).substr(line_start, line_end - line_start));
+        line_start = line_end + 1;
+        ++line_number;
+        if (line.empty() || line[0] == '#') continue;
+        const size_t equals = line.find('=');
+        const std::string key = equals == std::string::npos ? line : trimmed(std::string_view(line).substr(0, equals));
+        const std::string value = equals == std::string::npos ? std::string() : trimmed(std::string_view(line).substr(equals + 1));
+        char* end = nullptr;
+        const long number = std::strtol(value.c_str(), &end, 10);
+        const bool is_number = !value.empty() && end && *end == 0;
+        bool ok = true;
+        if (key == "sensor_bar") {
+            ok = value == "above" || value == "below" || value == "top" || value == "bottom";
+            if (ok) g_settings.sensor_bar_top = value == "above" || value == "top";
+        } else if (key == "ir_sensitivity") {
+            ok = is_number && number >= 1 && number <= 5;
+            if (ok) g_settings.ir_sensitivity = static_cast<uint8_t>(number);
+        } else if (key == "rumble") {
+            ok = value == "on" || value == "off";
+            if (ok) g_settings.rumble = value == "on";
+        } else if (key == "speaker_volume") {
+            ok = is_number && number >= 0 && number <= 127;
+            if (ok) g_settings.speaker_volume = static_cast<uint8_t>(number);
+        } else {
+            ok = false;
+        }
+        if (!ok) rt::log("console: %s line %u (\"%s\") isn't understood: left as it was", qilin::utf8_path(file).c_str(), line_number, line.c_str());
+    }
+}
+
+
+// Written by the file worker (file_worker.hpp), as they are now: the game's thread asks.
+void keep_wii_remote_settings() {
+    if (!g_remote_loaded) return;  // (a test's settings, no player's)
+    qilin::rt::file_worker().post([file = wii_remote_file(), text = wii_remote_text()] {
+        if (!qilin::rt::write_file_atomically(file, text))
+            rt::log("console: the Wii Remote settings can't be written to %s: the change lasts until the game closes",
+                    qilin::utf8_path(file).c_str());
+    });
+}
+}  // namespace
+
+void keep_wii_remote(uint8_t volume, bool rumble) {
+    volume = volume > 127 ? uint8_t{127} : volume;
+    if (volume == g_settings.speaker_volume && rumble == g_settings.rumble) return;
+    g_settings.speaker_volume = volume;
+    g_settings.rumble = rumble;
+    keep_wii_remote_settings();
+}
+
 void set_console_settings(const ConsoleSettings& settings) { g_settings = settings; }
 const ConsoleSettings& console_settings() { return g_settings; }
 
@@ -157,6 +255,7 @@ void set_console(unsigned wanted, bool widescreen, unsigned sound) {
     g_settings.language = static_cast<uint8_t>(wanted);
     g_settings.widescreen = widescreen;
     g_settings.sound = static_cast<uint8_t>(sound);
+    load_wii_remote_settings();
     // A language the disc has no text for (the file's language = 2 on a USA disc) is the disc's first:
     // said in the log, as the game then reads another language than the settings name.
     if (const uint32_t used = language(); used != wanted) {

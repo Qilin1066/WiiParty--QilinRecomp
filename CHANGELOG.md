@@ -43,6 +43,15 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 - F12 (or "Save a screenshot" in the menu) saves the picture as a PNG in `screenshots`; the menu also opens the data folder and copies the details a report needs.
 - Settings: the window's size and place are kept, `wiiparty.ini` edited while the game runs is kept beside the new one as `wiiparty.ini.edited`, and the log lists the computer and the settings that differ from the defaults. New settings: pause when the computer has slept (on), and pause while another window has the focus (off).
 - The recompiler bounds a jump table by the check that really guards it, and recognises more of the game's waiting loops.
+- The settings menu has a size of its own (Menu size, 75% to 200%), "Try it" beside the rumble strength, "Low-end" and "Desktop" buttons that set the picture for a weak or a strong device at once, and a button that puts the picture's settings back. "Back to the defaults" for the controls asks first.
+- Frame rate: a number of your own (61 to 1000 pictures a second), to save power or suit a variable refresh screen.
+- The Wii Remote's speaker volume and rumble, as the HOME Menu sets them, are kept for the next start (`wii-remote.txt` in the data folder, where the sensor bar's place and the pointer's sensitivity can be set too).
+- The game also pauses when the screen goes dark: some laptops stay half awake with their lid closed.
+- Two graphics cards in one computer each keep their own compiled pipelines, instead of throwing away the other's at every change.
+- Without a graphics driver (the processor draws), the log says so and why the game is slow, and a slow frame no longer ends it.
+- Smooth frame rates: a zoom cut or a change of draw distance is no longer blended into a swelling picture. Pictures drawn after the game read the depth buffer keep their colours.
+- The picture is sharp again in places where it is shown at exactly its own size.
+- Disc images: a cut-short GameCube ISO and a damaged GCZ block are named before anything is unpacked wrongly.
 - Downloads: the Windows one is unpacked and run on Windows before it is published, every download is checked for a missing header, the Android app's libraries for the page size new phones need, and the Android download waits up to three hours for its release. The READMEs say what to do about Windows 11's Smart App Control, USB sticks on Linux and a Steam Deck.
 - Building the project: a refused download is tried again three times, its SHA-256 checked as before.
 - Android: several files are compiled at once, as many as the phone's memory allows; a build that was interrupted carries on where it stopped; a copy or build goes on with the screen off or another app open.

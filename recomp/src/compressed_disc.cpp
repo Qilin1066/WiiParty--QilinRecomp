@@ -309,6 +309,7 @@ struct Image::Impl {
     uint32_t block_size = 0;
     uint64_t data_start = 0, compressed_size = 0;
     std::vector<uint64_t> blocks;
+    std::vector<uint32_t> block_sums;  // (GCZ: each block's Adler-32 as stored)
 
     // WIA and RVZ
     uint32_t method = kNone, chunk_size = 0;
@@ -476,16 +477,25 @@ struct Image::Impl {
     Result<Chunk> load_block(uint32_t index) const {
         const uint64_t pointer = blocks[index], start = pointer & ~(1ull << 63);
         const uint64_t size = std::min<uint64_t>(block_size, disc_size - uint64_t{index} * block_size);
-        if (pointer >> 63) {
-            auto bytes = file(data_start + start, size);
-            if (!bytes) return fail(std::move(bytes.error()));
-            return std::make_shared<const std::vector<uint8_t>>(std::move(*bytes));
-        }
         uint64_t end = compressed_size;
         if (index + 1 < blocks.size()) end = blocks[index + 1] & ~(1ull << 63);
+        // Each block's Adler-32, of its bytes as stored: a block stored as it is had nothing else to
+        // tell it was damaged, and gave wrong bytes silently.
+        const auto damaged = [&](std::span<const uint8_t> stored) {
+            return index < block_sums.size() && mz_adler32(1, stored.data(), stored.size()) != block_sums[index];
+        };
+        if (pointer >> 63) {
+            // (All of it as stored: the disc's last block may be stored padded, and its sum is of that.)
+            auto bytes = file(data_start + start, end >= start && end - start >= size && end - start <= kMaxChunk ? end - start : size);
+            if (!bytes) return fail(std::move(bytes.error()));
+            if (damaged(*bytes)) return fail("block " + num(index) + " is damaged (its checksum doesn't match)");
+            bytes->resize(static_cast<size_t>(size));
+            return std::make_shared<const std::vector<uint8_t>>(std::move(*bytes));
+        }
         if (end < start || end - start > kMaxChunk) return fail("block " + num(index) + "'s place in the image is invalid");
         auto bytes = file(data_start + start, end - start);
         if (!bytes) return fail(std::move(bytes.error()));
+        if (damaged(*bytes)) return fail("block " + num(index) + " is damaged (its checksum doesn't match)");
         // The last block may have been compressed whole, padded with zeros past the disc's end (as some
         // tools write it): room for a whole block, the disc's part of it kept. (It had to decompress to
         // exactly the disc's remaining bytes, and such an image's last block was called damaged.)
@@ -574,6 +584,10 @@ Result<void> Image::Impl::open_gcz() {
     for (uint32_t i = 0; i < count; ++i) {
         blocks[i] = le64(table->data() + 8 * i);
         if ((blocks[i] & ~(1ull << 63)) > compressed_size) return fail("a GCZ image whose block " + num(i) + " lies outside its data");
+    }
+    if (auto sums = file(32 + uint64_t{count} * 8, uint64_t{count} * 4)) {
+        block_sums.resize(count);
+        for (uint32_t i = 0; i < count; ++i) block_sums[i] = le32(sums->data() + 4 * i);
     }
     header.resize(kHeaderSize);
     if (disc_size < kHeaderSize) return fail("a GCZ image too small to hold a disc");

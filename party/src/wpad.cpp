@@ -538,7 +538,10 @@ void WPADEnableMotor(Cpu& c) {
         for (auto& r : g_rumble) r.store(false, std::memory_order_relaxed);
 }
 void WPADIsMotorEnabled(Cpu& c) { c.r[3] = g_motor_enabled; }
-void WPADSaveConfig(Cpu& c) {  // (cb) -> BOOL
+// (cb) -> BOOL: the speaker's volume and the rumble written to the console's settings (sc.cpp keeps
+// them), then the callback. The callback was all it did: what the HOME Button Menu set was forgotten.
+void WPADSaveConfig(Cpu& c) {
+    keep_wii_remote(g_speaker_volume, g_motor_enabled);
     later(c.r[3], 0, 0);
     c.r[3] = 1;
 }

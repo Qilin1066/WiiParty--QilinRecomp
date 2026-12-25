@@ -317,6 +317,23 @@ void items_by_order() {
     check(std::fabs(out[1].posmtx[0][3] - 0.1f) < 1e-5f, "and they stay where the newer frame has them");
 }
 
+// A cut the camera's place doesn't show: the field of view or the depth range jumping in a tick.
+void projection_cuts() {
+    gx::Frame prev, cur;
+    add_view(prev), add_view(cur);
+    const gx::View still = cur.views[0];
+    gx::View zoom = still, wider = still, own = still, deeper = still, none = still;
+    zoom.projection[0] *= 1.5f, zoom.projection[2] *= 1.5f;
+    wider.projection[0] /= 1.4f, wider.projection[2] /= 1.4f;
+    own.projection[0] *= 1.05f, own.projection[2] *= 1.05f;  // a camera's own few percent
+    deeper.projection[5] *= 3.0f;
+    check(interp::projection_jump(still, zoom) && interp::projection_jump(still, wider), "a zoom cut either way is a cut");
+    check(!interp::projection_jump(still, own) && !interp::projection_jump(still, still), "a camera's own zoom is not");
+    check(interp::projection_jump(still, deeper), "a depth range three times as deep is a cut");
+    none = zoom, none.has_projection = false;
+    check(!interp::projection_jump(still, none), "without a projection nothing is said");
+}
+
 // The blend of two matrices: rotations as rotations (half a half turn stands a bar on end).
 void blend_maths() {
     const float a[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
@@ -452,6 +469,7 @@ int main() {
     perspective_overlay();
     changed_texgen();
     skipped_frames();
+    projection_cuts();
     blend_maths();
     items_by_order();
     callback_handoff();

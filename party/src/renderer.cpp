@@ -1018,7 +1018,7 @@ struct Renderer::Impl {
     template <class F>
     void one_time(F&& record) {
         Slot& s = slots[0];
-        host::wait_fence(gpu.device, s.fence, "a frame");
+        host::wait_fence(gpu.device, s.fence, "a frame", gpu.software);
         check(vkResetFences(gpu.device, 1, &s.fence), "vkResetFences");
         check(vkResetCommandBuffer(s.cmd, 0), "vkResetCommandBuffer");
         VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
@@ -1591,6 +1591,19 @@ struct Renderer::Impl {
             cache_path = host::user_folder() / "pipelines.bin";
             remove_stale_cache_temporaries(host::user_folder());
             data = read_pipeline_file<char>(cache_path);
+            // Another card's: it stays for that one, and this one has a file of its own (a laptop's two,
+            // a card chosen in the menu: each change threw the other's away, and the stutter of the first
+            // start came back). Another driver's of the same card is written over.
+            uint32_t header[4] = {};
+            const std::string_view there = host::cache_file::unsealed({data.data(), data.size()}).value_or(std::string_view{});
+            if (there.size() >= 32) std::memcpy(header, there.data(), sizeof header);
+            if (header[1] == VK_PIPELINE_CACHE_HEADER_VERSION_ONE &&
+                (header[2] != gpu.properties.vendorID || header[3] != gpu.properties.deviceID)) {
+                char own[48];
+                std::snprintf(own, sizeof own, "pipelines-%04x-%04x.bin", gpu.properties.vendorID, gpu.properties.deviceID);
+                cache_path = host::user_folder() / own;
+                data = read_pipeline_file<char>(cache_path);
+            }
         }
         // (Its hash first: a driver looks at the header alone, and one given damaged data may crash, at every start.)
         std::string_view saved = host::cache_file::unsealed({data.data(), data.size()}).value_or(std::string_view{});
@@ -2269,13 +2282,13 @@ struct Renderer::Impl {
         // Pictures between frames read the slots' buffers, sets and images: none may be left drawing.
         if (held) {
             const VkFence fences[2] = {between[0].fence, between[1].fence};
-            for (const VkFence fence : fences) host::wait_fence(gpu.device, fence, "a picture between frames");
+            for (const VkFence fence : fences) host::wait_fence(gpu.device, fence, "a picture between frames", gpu.software);
         }
         if (keep_replay) replay.assign(f.draws.size(), Replay{});
         if (++slot == slot_count()) slot = 0;
         Slot& s = slots[slot];
         const uint64_t w0 = gx::now_ns();  // the GPU finishing the frame slot_count() frames back
-        host::wait_fence(gpu.device, s.fence, "a frame");
+        host::wait_fence(gpu.device, s.fence, "a frame", gpu.software);
         gx::recorder_stats().gpu_wait_ns.fetch_add(gx::now_ns() - w0, std::memory_order_relaxed);
         if (timed[slot]) {  // the frame this slot drew last: done (its fence passed)
             uint64_t t[2];
@@ -3146,7 +3159,7 @@ struct Renderer::Impl {
         // Finish them before an ordinary frame can reuse either slot.
         if (held) {
             const VkFence fences[2] = {between[0].fence, between[1].fence};
-            for (const VkFence fence : fences) host::wait_fence(gpu.device, fence, "a picture between frames");
+            for (const VkFence fence : fences) host::wait_fence(gpu.device, fence, "a picture between frames", gpu.software);
         }
         if (held_prev) gx::recycle_frame(std::move(held_prev));
         if (held) gx::recycle_frame(std::move(held));
@@ -3250,7 +3263,7 @@ struct Renderer::Impl {
         }
         between_slot ^= 1u;
         Slot& s = between[between_slot];
-        host::wait_fence(gpu.device, s.fence, "a picture between frames");
+        host::wait_fence(gpu.device, s.fence, "a picture between frames", gpu.software);
         recycle(s);  // (a picture made again at a new size left its old image here)
         const unsigned q = 2 * kMaxSlots + 2 * between_slot;
         if (between_timed[between_slot]) {

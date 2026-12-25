@@ -71,9 +71,12 @@ enum class Hud : uint8_t { edges, middle, stretched };
 // Settings::hud_inset_x and hud_inset_y (after Simpsons Road Rage's; hud.hpp's set_insets).
 enum class HudPlacement : uint8_t { original, custom };
 // Pictures a second: the game's own 60 (each frame shown as it comes), the
-// display's refresh rate, or as many as the computer draws. Above the game's
+// display's refresh rate, as many as the computer draws, or a number of the
+// player's own (Settings::frame_rate_hz). Above the game's
 // own they are pictures drawn between its frames (interp.hpp).
-enum class FrameRate : uint8_t { original, display, unlimited };
+enum class FrameRate : uint8_t { original, display, unlimited, custom };
+inline constexpr unsigned kFrameRateLeast = 61, kFrameRateMost = 1000;  // custom's range
+inline constexpr unsigned kMenuSizeLeast = 75, kMenuSizeMost = 200;     // Settings::menu_size's
 // AMD FSR 3 (docs/enhancements.md, C): the 3D scene smoothed over frames at the internal
 // resolution (native), or drawn 1.5, 1.7 or 2 times smaller and made whole (quality, balanced,
 // performance).
@@ -125,6 +128,8 @@ struct Settings {
     bool vsync = true;                // at the display's refresh (no tearing); off: the lowest latency
     bool low_latency = true;          // with vsync: at most one frame waiting for the display
     FrameRate frame_rate = FrameRate::original;  // above 60: pictures between the game's frames (off by default)
+    unsigned frame_rate_hz = 90;      // custom: pictures a second (the file's frame_rate = 90)
+    unsigned menu_size = 100;         // the settings menu's and the readouts' size, percent
     std::string gpu;                  // the graphics device's name (empty: the best one)
     bool performance_overlay = false; // frame rate, 1% and 0.1% lows and frame times in a corner (F3 switches it)
     bool variable_refresh = false;    // a G-Sync/FreeSync/VRR display: no mode switch, no locking to the refresh
@@ -172,6 +177,11 @@ struct Settings {
 
 Settings default_settings();
 void set_original_display(Settings& s, bool original);
+// The menu's buttons: "low-end" (a weak device) or "desktop", several display settings at once.
+void apply_preset(Settings& s, const std::string& name);
+// The picture's settings back to their defaults; the window, the display, the graphics device, the menu's size
+// and the texture dump stay.
+void reset_picture(Settings& s);
 // The picture as the display takes it.
 qilin::host::Picture picture_of(const Settings& s);
 // The console's own picture shape: 16:9 with [console] widescreen, else 4:3.

@@ -27,8 +27,9 @@ void set_fatal_handler(void (*handler)(const char* message));
 // Waits for a fence the program submitted, as vkWaitForFences with no time limit would, but a GPU that never finishes
 // is said: in the log after 5 s, and after 30 s the program stops with a message naming the wait (`what`) and what to
 // do (a hung driver, or a Vulkan layer of another program's that holds the queue), instead of a window that never
-// changes again. A device lost stops it at once, as check does.
-void wait_fence(VkDevice device, VkFence fence, const char* what);
+// changes again. A device lost stops it at once, as check does. `software`: the device is a software renderer
+// (Gpu::software), which may only be slow: said, never ended for it.
+void wait_fence(VkDevice device, VkFence fence, const char* what, bool software = false);
 
 namespace detail {
 // A driver's list can grow between counting and filling it. Discard partial
@@ -64,6 +65,7 @@ struct Gpu {
     VkPhysicalDeviceProperties properties{};
     VkPhysicalDeviceMemoryProperties memory{};
     std::string name;
+    bool software = false;  // a software renderer (llvmpipe, SwiftShader): the processor draws everything
     // Optional features, enabled where the device has them (the renderer
     // approximates without them, and says so once): GX's logic ops, its line
     // widths and its point sizes.

@@ -95,7 +95,7 @@ void check(VkResult r, const char* what) {
 }
 
 // (Ridge Racer 7's.)
-void wait_fence(VkDevice device, VkFence fence, const char* what) {
+void wait_fence(VkDevice device, VkFence fence, const char* what, bool software) {
     // In one-second waits, counted (not the clock: a PC asleep part way through isn't the GPU's time).
     constexpr unsigned kSaid = 5, kGiveUp = 30;
     for (unsigned waited = 0;; ++waited) {
@@ -106,7 +106,7 @@ void wait_fence(VkDevice device, VkFence fence, const char* what) {
         }
         if (r != VK_TIMEOUT) check(r, what);
         if (waited + 1 == kSaid) say_line("Vulkan: the GPU hasn't finished %s in %u s (still waiting)", what, kSaid);
-        if (waited + 1 == kGiveUp)
+        if (waited + 1 == kGiveUp && !software)
             die("Vulkan: the GPU hasn't finished %s in %u s: the graphics driver has hung, or a Vulkan layer of another "
                 "program's (an overlay or recorder: Steam's, OBS's, RivaTuner's...; the log lists them) holds the GPU. "
                 "Start the game again; if it happens again, close those programs or start the game with "
@@ -412,6 +412,10 @@ VkResult Gpu::open_device(Gpu& g, std::span<const VkPhysicalDevice> refused, con
         selected_extensions.swap(c.extensions);
     }
     g.name = cards[size_t(chosen)].label;
+    g.software = g.properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU;
+    if (g.software)
+        say_line("Vulkan: %s draws on the processor, not on a graphics card, so the game will be slow: is the graphics card's driver installed?",
+                 g.name.c_str());
     {
         // The driver as its maker numbers it ("NVIDIA 566.36"), the Vulkan it gives, and the loader's.
         VkPhysicalDeviceDriverProperties dp{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES};
@@ -987,7 +991,7 @@ std::vector<uint8_t> read_image(const Gpu& gpu, const Image& image, VkImageLayou
     si.commandBufferInfoCount = 1;
     si.pCommandBufferInfos = &cbi;
     queue_submit(gpu, si, fence);
-    wait_fence(gpu.device, fence, "a picture's copy");
+    wait_fence(gpu.device, fence, "a picture's copy", gpu.software);
     const auto* bytes = static_cast<const uint8_t*>(out.mapped);
     std::vector<uint8_t> pixels(bytes, bytes + out.size);
     vkDestroyFence(gpu.device, fence, nullptr);

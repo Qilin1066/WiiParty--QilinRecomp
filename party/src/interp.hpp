@@ -81,6 +81,10 @@ struct Motion {
 void motion_of(const float a[12], const float b[12], Motion& out);
 void motion_at(const Motion& motion, float t, float out[12]);
 
+// Whether the view's projection jumped between the two (another field of view, another depth range):
+// a cut, drawn as the newer frame has it.
+bool projection_jump(const gx::View& a, const gx::View& b);
+
 class Blender {
 public:
     // Pair `cur`'s matrix loads and views with `prev`'s (once a frame, as it

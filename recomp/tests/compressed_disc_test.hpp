@@ -480,14 +480,27 @@ inline Bytes write_wia(const Source& source, const Spec& spec) {
 }
 
 // GCZ: every other block stored as it is (the pointer's top bit), the rest as zlib streams.
-inline Bytes write_gcz(const Bytes& iso, uint32_t block) {
+inline void append32le(Bytes& out, uint32_t v) {
+    for (int i = 0; i < 4; ++i) out.push_back(static_cast<uint8_t>(v >> (8 * i)));
+}
+inline Bytes write_gcz(const Bytes& iso, uint32_t block, bool all_stored = false) {
     const uint32_t count = static_cast<uint32_t>((iso.size() + block - 1) / block);
     Bytes data;
     std::vector<uint64_t> pointers;
+    std::vector<uint32_t> hashes;  // Adler-32 of each block as stored
+    const auto adler = [](const uint8_t* p, size_t n) {
+        uint32_t a = 1, b = 0;
+        for (size_t k = 0; k < n; ++k) {
+            a = (a + p[k]) % 65521;
+            b = (b + a) % 65521;
+        }
+        return b << 16 | a;
+    };
     for (uint32_t i = 0; i < count; ++i) {
         const size_t at = size_t{i} * block, n = std::min<size_t>(block, iso.size() - at);
         const Bytes piece(iso.begin() + static_cast<std::ptrdiff_t>(at), iso.begin() + static_cast<std::ptrdiff_t>(at + n));
-        if (i % 2) {
+        const size_t from = data.size();
+        if (i % 2 || all_stored) {
             pointers.push_back(data.size() | 1ull << 63);
             data.insert(data.end(), piece.begin(), piece.end());
         } else {
@@ -495,6 +508,7 @@ inline Bytes write_gcz(const Bytes& iso, uint32_t block) {
             const Bytes z = zlib_stored(piece);
             data.insert(data.end(), z.begin(), z.end());
         }
+        hashes.push_back(adler(data.data() + from, data.size() - from));
     }
     Bytes file(32, 0);
     const auto le = [&](size_t at, uint64_t v, int n) {
@@ -509,7 +523,7 @@ inline Bytes write_gcz(const Bytes& iso, uint32_t block) {
         file.resize(file.size() + 8);
         for (int i = 0; i < 8; ++i) file[file.size() - 8 + i] = static_cast<uint8_t>(p >> (8 * i));
     }
-    file.resize(file.size() + 4 * size_t{count}, 0);  // the Adler-32s: not checked
+    for (const uint32_t h : hashes) append32le(file, h);  // (as stored: its zlib stream, or its bytes)
     file.insert(file.end(), data.begin(), data.end());
     return file;
 }
@@ -722,6 +736,14 @@ inline int run_compressed_disc_tests() {
             Bytes all(gc.iso.size());
             c.check(!bad->read_disc(0, all), "GameCube GCZ: a damaged block is an error");
         }
+        // The second block is stored as it is: only its checksum tells it is damaged.
+        damaged = file;
+        size_t second = 32 + 12 * ((gc.iso.size() + 0x3FFF) / 0x4000) + 100;
+        for (int i = 0; i < 4; ++i) second += size_t{file[32 + 8 + i]} << (8 * i);
+        damaged[second] ^= 0x55;
+        bad = Image::open(reader(damaged), damaged.size());
+        Bytes some(0x4000);
+        c.check(bad && !bad->read_disc(0x4000, some), "GameCube GCZ: a damaged stored block is an error");
     }
     {
         const Bytes file = write_wia(gc, {false, kBzip2, 0x200000});

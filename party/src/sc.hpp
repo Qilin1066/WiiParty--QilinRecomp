@@ -21,6 +21,9 @@ struct ConsoleSettings {
 // Before the game starts (and the menu may change them while it runs).
 void set_console_settings(const ConsoleSettings& settings);
 const ConsoleSettings& console_settings();
+// The Wii Remote's speaker volume and rumble as the game's HOME Button Menu leaves them, kept in the data
+// folder's wii-remote.txt for the next start.
+void keep_wii_remote(uint8_t volume, bool rumble);
 
 // SYSCONF's MPLS.MOVIE (Wii Sports Resort): whether the MotionPlus
 // introduction movie has been shown on this console. The movie's program sets

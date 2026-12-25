@@ -85,6 +85,8 @@ public:
         frame_source_ = std::move(source);
     }
     void frame_shown();
+    // While "Try it" beside the rumble strength runs, the main loop leaves the rumble alone.
+    bool trying_rumble() const { return rumble_until_ != 0; }
 
     void finish_pending_capture();
 
@@ -129,6 +131,10 @@ private:
     bool focus_next_ = false;  // focus the settings window at the next draw (each visit's first)
     bool sdl_backend_ = false, vulkan_backend_ = false;
     float dpi_ = 1.0f;  // the display's scale the menu is drawn at
+    unsigned scaled_for_ = 100;  // and the menu_size
+    int menu_size_shown_ = 100;  // the slider's, taken when let go
+    bool menu_size_dragged_ = false;
+    uint64_t rumble_until_ = 0;  // SDL ticks (ms): "Try it"
     bool hint_ = false, drawn_ = false, peek_ = false, controls_changed_ = false, reload_textures_ = false;
     std::vector<std::string> frame_details_;
     uint64_t hint_until_ = 0;  // SDL ticks (ms)
