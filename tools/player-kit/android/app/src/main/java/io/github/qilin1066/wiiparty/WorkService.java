@@ -9,6 +9,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.os.IBinder;
+import android.os.PowerManager;
 
 // While the launcher copies a disc or builds a game (minutes), the app runs this foreground service
 // with a notification saying what it is doing: an app with one is not ended in the background as an
@@ -17,10 +18,13 @@ import android.os.IBinder;
 // Everything here runs on the main thread (LauncherActivity's startWork, progress and finished).
 public final class WorkService extends Service {
     private static final String CHANNEL = "work";
-    private static final int NOTIFICATION = 1;
+    private static final String DONE_CHANNEL = "done";
+    private static final int NOTIFICATION = 1, DONE = 2;
+    private static final long LONGEST = 6L * 60 * 60 * 1000;  // Android's own limit for this kind of service
     private static WorkService running;
     private static boolean wanted;
     private static String text = "";
+    private PowerManager.WakeLock awake;  // the processor stays on with the screen off: the build stood still
 
     // From a screen the player is using (a foreground service can't be started from the background).
     static void start(Context c, String what) {
@@ -45,28 +49,59 @@ public final class WorkService extends Service {
         // (Not started yet: onStartCommand ends it at once, after the startForeground Android requires.)
     }
 
+    // How the work ended, for a player in another app: the notification of its progress went without a
+    // word, after what may be an hour's build. (Android drops it where notifications aren't allowed.)
+    static void done(Context app, String title, String what) {
+        NotificationManager notifications = app.getSystemService(NotificationManager.class);
+        notifications.createNotificationChannel(new NotificationChannel(DONE_CHANNEL, "Finished", NotificationManager.IMPORTANCE_DEFAULT));
+        notifications.notify(DONE, new Notification.Builder(app, DONE_CHANNEL)
+            .setSmallIcon(android.R.drawable.stat_sys_download_done)
+            .setContentTitle(title)
+            .setContentText(what)
+            .setStyle(new Notification.BigTextStyle().bigText(what))
+            .setContentIntent(open(app))
+            .setAutoCancel(true)
+            .build());
+    }
+    static void seen(Context app) { app.getSystemService(NotificationManager.class).cancel(DONE); }
+    private static PendingIntent open(Context app) {
+        Intent open = new Intent(app, LauncherActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        return PendingIntent.getActivity(app, 0, open, PendingIntent.FLAG_IMMUTABLE);
+    }
+
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         running = this;
         NotificationManager manager = getSystemService(NotificationManager.class);
         manager.createNotificationChannel(new NotificationChannel(CHANNEL, "Copying and building", NotificationManager.IMPORTANCE_LOW));
-        startForeground(NOTIFICATION, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
-        if (!wanted) end();
+        try {
+            startForeground(NOTIFICATION, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+        } catch (RuntimeException e) {  // (this kind's hours used up: the work goes on without it)
+            android.util.Log.w("QilinWork", "Android refused the notification", e);
+            end();
+            return START_NOT_STICKY;
+        }
+        if (!wanted) {
+            end();
+        } else if (awake == null) {
+            awake = getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "qilin:work");
+            awake.acquire(LONGEST);
+        }
         return START_NOT_STICKY;
     }
     private Notification notification() {
-        Intent open = new Intent(this, LauncherActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
         return new Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setContentTitle(getString(R.string.app_name))
             .setContentText(text.isEmpty() ? "Working…" : text)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
-            .setContentIntent(PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE))
+            .setContentIntent(open(this))
             .build();
     }
     private void show() { getSystemService(NotificationManager.class).notify(NOTIFICATION, notification()); }
     private void end() {
         if (running == this) running = null;
+        sleepAgain();
         stopForeground(STOP_FOREGROUND_REMOVE);
         stopSelf();
     }
@@ -74,7 +109,12 @@ public final class WorkService extends Service {
     @Override public void onTimeout(int startId, int type) { end(); }
     @Override public void onDestroy() {
         if (running == this) running = null;
+        sleepAgain();
         super.onDestroy();
+    }
+    private void sleepAgain() {
+        if (awake != null && awake.isHeld()) awake.release();
+        awake = null;
     }
     @Override public IBinder onBind(Intent intent) { return null; }
 }

@@ -27,6 +27,9 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 - A crash waits up to two seconds for a save, a settings file or a picture still being written.
 - A window the graphics driver refuses for a moment (the screen changing mode, another program full screen, the driver starting again) is asked for again, for up to ten seconds; the game ended.
 - A graphics card another program has filled is asked again for three seconds before the game ends, and what the picture can do without (FSR 3's images, a second copy of the frame) is left out where there is no room.
+- Android: a build or copy goes on at full speed with the screen off, can be stopped (what is compiled is kept), and a notification says when it is done.
+- Android: importing saves keeps the ones it replaces, which "Undo the last import" puts back; an import that fails half way changes nothing.
+- Android: the app says why a game that stopped by itself did, waits for a folder still being fetched from cloud storage, says when a file came through short, keeps its screen clear of the system's bars on Android 15, and says so on a device with no file picker.
 - Saves are written on a thread of their own, so the game doesn't stop while the disk takes one. `PARTY_SAVE_THREAD=0` writes them on the game's thread as before.
 - The disc is read on a thread of its own, so a slow disk no longer holds up the picture. `PARTY_DVD_THREAD=0` reads as before.
 - Closing the window, Ctrl+C or signing out lets the game's save in progress finish before the program ends.

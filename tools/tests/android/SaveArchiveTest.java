@@ -65,6 +65,18 @@ public final class SaveArchiveTest {
         check(!Files.exists(other.resolve("qilin/wiiparty/wiiparty.log")) && !Files.exists(other.resolve("qilin/wiiparty/pipelines.cache"))
               && !Files.exists(other.resolve("qilin/wiiparty/captures")), "logs, the pipeline cache and captures are never exported");
         check(!Files.exists(other.resolve("qilin.restoring")), "no staging folder left behind");
+        check(SaveArchive.canUndo(other) && SaveArchive.undo(other) == 1 && read(other.resolve("qilin/wiiparty/nand/save.bin")).equals("older")
+              && read(other.resolve("qilin/miis/RFL_DB.dat")).equals("miis"), "undone, the replaced save is back and the added ones stay");
+        check(SaveArchive.undo(other) == 1 && read(other.resolve("qilin/wiiparty/nand/save.bin")).equals("career"), "undone twice, the imported save is there again");
+
+        // One that fails half way (a folder stands where a file goes) puts back what it had replaced.
+        Path broken = Files.createTempDirectory("saves-broken");
+        put(broken.resolve("qilin/wiiparty/a.bin"), "older");
+        put(broken.resolve("qilin/wiiparty/z.bin/inside"), "folder");
+        check(refused(zip("qilin/wiiparty/a.bin", "new", "qilin/wiiparty/b.bin", "new", "qilin/wiiparty/z.bin", "new"), broken)
+              && read(broken.resolve("qilin/wiiparty/a.bin")).equals("older") && !Files.exists(broken.resolve("qilin/wiiparty/b.bin")),
+              "an import that fails half way changes nothing");
+        check(!SaveArchive.canUndo(broken) && SaveArchive.undo(broken) == 0, "and leaves nothing to undo");
 
         // Anything but an export of this app's is refused, and changes nothing.
         check(refused(zip("../evil.so", "x"), other) && !Files.exists(other.getParent().resolve("evil.so")), "a path out of the folder is refused");
@@ -78,6 +90,7 @@ public final class SaveArchiveTest {
               && SaveArchive.target(other, "qilin//a") == null && SaveArchive.target(other, "qilin/a/") == null,
               "the folder itself, backslashes and empty parts have no target");
         check(SaveArchive.leftOut("qilin/wiiparty/x.log") && SaveArchive.leftOut("qilin/wiiparty/captures/a.png")
+              && SaveArchive.leftOut("qilin/wiiparty/pipelines-10de-2684.bin") && SaveArchive.leftOut("qilin/wiiparty/restore-save.txt")
               && !SaveArchive.leftOut("qilin/wiiparty/nand/save.bin"), "a log or capture in a zip is skipped, not restored");
         check(SaveArchive.restore(new ByteArrayInputStream(zip("qilin/b/save.bin", "s", "qilin/b/b.log", "l")), other) == 1
               && !Files.exists(other.resolve("qilin/b/b.log")), "a zip with a log restores the rest");
