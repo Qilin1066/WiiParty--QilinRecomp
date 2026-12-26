@@ -26,4 +26,6 @@ run TouchLayoutTest
 run LostSourceTest
 run SaveArchiveTest
 run DurableTest
+run ObjectCacheTest
+run CompileRoomTest
 run MessagesTest

@@ -26,6 +26,8 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 - Android: when the game is opened from the recent apps after it was removed, or after an update that needs a new build, the app's own screen comes up and says what to do. An error in Android's own words came up instead.
 - Android: when the device doesn't give the app its shared storage, the app says that your game is on it. It asked for the game again, as if you had never added it.
 - Android: when an SD card or a USB drive is taken out during a copy, the app says in plain words what to do.
+- Android: after an update of the app, only the files the update changed are compiled again, from the first update after this one. Every update built all of the game anew, a thousand files, also when nothing in them had changed. The compiled files (hundreds of MB) stay in the app's own storage for this while the phone has 2 GB free after the build, and make way when a new copy of the game needs the room.
+- Android: the first build is faster on most phones. The app counted 1.5 GB of memory for each compiler, where most of this game's files need less than 300 MB, so many phones compiled only one or two files at a time. Each file now counts by its own size, up to six are compiled at once, and the largest go first.
 
 ## [0.3.1] - 2026-12-25
 

@@ -515,7 +515,7 @@ public final class LauncherActivity extends Activity {
         DeviceBuild.importImage(app, importDestination(app), "disc.importing", temporary -> {
             try {
                 // (The unpacked disc is never larger than a single-layer disc, which this game's is.)
-                if (size > 0) DeviceBuild.makeRoom(app, folder, size + DISC_BYTES, Messages::imageShortfall);
+                if (size > 0) DeviceBuild.makeRoomForCopy(app, folder, size + DISC_BYTES, Messages::imageShortfall);
                 long copied = 0;
                 try (InputStream in = resolver.openInputStream(uri); OutputStream out = new java.io.FileOutputStream(copy)) {
                     if (in == null) throw new IOException("Cannot open the disc image.");
@@ -580,7 +580,7 @@ public final class LauncherActivity extends Activity {
                 DeviceBuild.checkDisc(app, discFolder);
             }
             long size = DocumentTree.size(resolver, uri, files.id);
-            DeviceBuild.makeRoom(app, temporary, size, Messages::spaceShortfall);
+            DeviceBuild.makeRoomForCopy(app, temporary, size, Messages::spaceShortfall);
             if (!filesFolder.delete()) throw new IOException("Cannot prepare the game's copy.");
             long start = copied;
             DocumentTree.copy(resolver, uri, files.id, filesFolder, copied, true, 64L << 20,
