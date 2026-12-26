@@ -655,6 +655,12 @@ void replay_dff(const char* dff_path, unsigned loops, const std::function<void(g
     }
 }
 
+void decode_bytes(const uint8_t* bytes, size_t size) {
+    static Cpu c = rt::new_cpu();
+    size_t used = 0;
+    decode(c, bytes, size, used, false);
+}
+
 int bench_recording(const char* dff_path, unsigned times) {
     const LoadedDff dff = load_dff(dff_path);
     const std::vector<uint8_t>& commands = dff.commands;
@@ -975,10 +981,10 @@ void decode_commands(Cpu& c, const uint8_t* data, size_t size, size_t& used) {
             if (left < 5) return;
             const uint32_t reg = p[1], value = be32(p + 1) & 0xFFFFFFu;
             if (!g_bp_mask_set && !kBpActs[reg]) [[likely]] {  // (on_bp's work for one it doesn't act on, without its call)
-                const uint32_t before = g_bp[reg];
-                g_bp[reg] = (before & 0xFF000000u) | value;
+                // (What a game's material code writes is mostly there already: nothing to do, then, but for the textures' invalidation.)
+                const uint32_t before = g_bp[reg], now = (before & 0xFF000000u) | value;
                 g_bp[0xFE] = 0;
-                gx::bp_written(reg, g_bp[reg], g_bp[reg] != before);
+                if (now != before || reg == 0x66) g_bp[reg] = now, gx::bp_written(reg, now, now != before);
             } else {
                 on_bp(c, reg, value);
             }
@@ -1052,6 +1058,7 @@ std::vector<uint8_t> g_list_bytes_in;
 
 // A list's commands, as the decoder takes them: a command cut off at its end ends it, and a call
 // in it is passed over (the decoder skips it).
+// (Nearly all are primitives, short strips: these first.)
 void ListScan::walk_list(const uint8_t* d, size_t size) {
     for (size_t used = 0; used < size;) {
         const uint8_t op = d[used];
@@ -1062,8 +1069,13 @@ void ListScan::walk_list(const uint8_t* d, size_t size) {
         }
         if (left < h) return;
         size_t n = h;
-        if (op == 0x10) n += 4u * ((d[used + 2] & 0xFu) + 1);
-        else if (op >= 0x80) n += size_t{static_cast<uint32_t>(d[used + 1] << 8 | d[used + 2])} * vertex(op & 7);
+        if (op >= 0x80) {
+            n += size_t{static_cast<uint32_t>(d[used + 1] << 8 | d[used + 2])} * vertex(op & 7);
+        } else if (op == 0x00) {  // (padding: eight at a time)
+            for (uint64_t w; n + 8 <= left && (std::memcpy(&w, d + used + n, 8), w == 0);) n += 8;
+        } else if (op == 0x10) {
+            n += 4u * ((d[used + 2] & 0xFu) + 1);
+        }
         if (left < n) return;
         if (op == 0x08) set_cp(d[used + 1], be32(d + used + 2));
         used += n;
