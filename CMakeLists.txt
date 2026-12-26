@@ -657,7 +657,7 @@ add_test(NAME qilin_fiber_test COMMAND qilin_fiber_test)
 
 add_executable(party_threads_test party/tests/threads_test.cpp party/src/threads.cpp party/src/os.cpp party/src/restart.cpp party/src/priority.cpp
                party/src/rom_font.cpp)
-target_include_directories(party_threads_test PRIVATE party/src)
+target_include_directories(party_threads_test PRIVATE party/src host/include)  # (priority.cpp: phone_cores.hpp)
 target_link_libraries(party_threads_test PRIVATE party_test_game qilin_rt qilin_warnings)
 qilin_tool(party_threads_test)
 add_test(NAME party_threads_test COMMAND party_threads_test)
