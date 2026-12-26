@@ -13,7 +13,8 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 
 ## [Unreleased]
 
-- The game needs a little less of the processor, with the same pictures and sound: models that don't change are prepared once and kept, and the console's matrix routines run faster. Preparing a picture full of Miis takes about half the time (0.5 ms, where it was 1.1 ms).
+- When the graphics driver stops or restarts (a driver update, a graphics card overheating, the PC woken from sleep), the game goes on where it was, each player with the same controller. It ended, and what wasn't saved was lost. If it happens three times within two minutes, the game ends and says why.
+- The game needs a little less of the processor, with the same pictures and sound: models that don't change are prepared once and kept, the console's matrix routines run faster, and the game's drawing commands take a shorter way to the graphics processor. Preparing a picture full of Miis takes about half the time (0.5 ms, where it was 1.1 ms).
 - The first time you start the game, its language is your system's, if your disc has it. It was always English. A language you have chosen stays.
 - Phones and tablets: a new installation pauses the game when a call or another app comes over it. The setting is in the menu, as before.
 - Steam Deck: in game mode the game starts full screen. Its small window was enlarged and blurred.

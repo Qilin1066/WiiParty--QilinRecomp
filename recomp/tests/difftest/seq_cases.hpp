@@ -10,6 +10,8 @@ namespace qilin::seqtest {
 // Case k's caller is at kSeqBase + kCaseStride * k, its callee (if any) kCalleeOffset above.
 constexpr uint32_t kSeqBase = 0x81000000u, kCaseStride = 0x200u, kCalleeOffset = 0x100u;
 constexpr unsigned kMaxWords = 48;
+// Where a pipe program's calls through a register go when it isn't to its callee: a function of the test's own.
+constexpr uint32_t kOther = 0x80F00000u;
 
 struct Case {
     uint32_t start;
@@ -18,9 +20,11 @@ struct Case {
     unsigned callee_count;          // the callee's words (0: none)
     uint32_t callee_words[kMaxWords];
     ::qilin::rt::GuestFn fn;        // the caller, lifted
+    ::qilin::rt::GuestFn callee_fn; // the callee, lifted (null: none)
 };
 extern const Case kCases[];
 extern const unsigned kCaseCount;
-extern const unsigned kPsqFrom;  // the first of the quantised-heavy programs
+extern const unsigned kPsqFrom;   // the first of the quantised-heavy programs
+extern const unsigned kPipeFrom;  // the first of the programs that write to the pipe and call through registers
 
 }  // namespace qilin::seqtest

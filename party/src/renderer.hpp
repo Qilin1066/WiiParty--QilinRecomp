@@ -25,7 +25,7 @@ public:
     // `scale`: the EFB's resolution as a multiple of the console's 640x528 (scale(): lower where the
     // graphics card has no memory for it). `msaa`: set_msaa's.
     Renderer(qilin::host::Gpu& gpu, unsigned scale, unsigned anisotropy = 1, unsigned msaa = 1);
-    ~Renderer();
+    ~Renderer();  // (good on a lost device too: host::DeviceLost, which any call that draws may throw on a thread that asked for it)
     // Tests: whether kept runs are drawn from a copy in the GPU's own memory (otherwise from the mapped buffers).
     bool kept_copied() const;
     Renderer(const Renderer&) = delete;
@@ -90,6 +90,10 @@ public:
     // Write the pipeline cache and the keys met since the last save, now (the
     // program is about to end without its destructors).
     void save_now();
+    // Tests: where the driver's answer is taken for VK_ERROR_DEVICE_LOST: the next work given to the GPU,
+    // the middle of the next frame's draws and copies, or every pipeline made from now on, on any thread.
+    enum class LoseAt : uint8_t { never, submit, middle, pipeline };
+    void lose_device(LoseAt at = LoseAt::submit);
     // Whether draws may use pipelines specialised to their shape (on unless
     // PARTY_UBERSHADER is set); off, everything draws with the ubershader.
     void set_specialization(bool on);

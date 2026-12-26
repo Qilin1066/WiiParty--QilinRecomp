@@ -450,6 +450,8 @@ if(QILIN_HOST)
         set_source_files_properties(party/tests/render_test.cpp party/src/renderer.cpp PROPERTIES COMPILE_OPTIONS -Wno-missing-field-initializers)
     endif()
     add_test(NAME party_render_test COMMAND party_render_test)
+    add_test(NAME party_render_test_lost_device COMMAND party_render_test --lost-device)
+    set_tests_properties(party_render_test_lost_device PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 1500)
     add_test(NAME party_render_test_scaled_copy COMMAND party_render_test --scaled-copy-test)
     set_tests_properties(party_render_test_scaled_copy PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 1500)
     # (25 minutes each: under ASan with lavapipe, CI's sanitizer job, they take many times a plain run.)
@@ -475,7 +477,7 @@ if(QILIN_HOST)
     set(QILIN_GRAPHICS_TEST_ENV "" CACHE STRING "Extra environment for the tests that draw (VAR=value;...)")
     if(QILIN_GRAPHICS_TEST_ENV)
         set_property(TEST qilin_vktest qilin_padtest party_render_test party_render_test_ubershader
-                     party_render_test_specialized party_render_test_full_vertices party_render_test_msaa party_render_test_scaled_copy APPEND PROPERTY ENVIRONMENT ${QILIN_GRAPHICS_TEST_ENV})
+                     party_render_test_specialized party_render_test_full_vertices party_render_test_msaa party_render_test_scaled_copy party_render_test_lost_device APPEND PROPERTY ENVIRONMENT ${QILIN_GRAPHICS_TEST_ENV})
     endif()
 
     # The downloads' launcher, `Play <game>` (Windows: .exe; macOS: the
