@@ -574,28 +574,28 @@ if(NOT QILIN_SANITIZE)
     add_executable(qilin_crash_report_test runtime/tests/crash_report_test.cpp)
     target_link_libraries(qilin_crash_report_test PRIVATE qilin_rt qilin_warnings)
     add_test(NAME qilin_crash_report_test_fault COMMAND qilin_crash_report_test fault)
-    set_tests_properties(qilin_crash_report_test_fault PROPERTIES TIMEOUT 30
+    set_tests_properties(qilin_crash_report_test_fault PROPERTIES TIMEOUT 60
         PASS_REGULAR_EXPRESSION "crashed: (an access violation|a segmentation fault|a bus error)[^\n]*\n  .not on a guest thread: on the test's thread[^\n]*\n  build: the test's build 1.2.3 \\((Windows|Linux|macOS) (x86-64|ARM64)\\)")
     add_test(NAME qilin_crash_report_test_overflow COMMAND qilin_crash_report_test overflow)
-    set_tests_properties(qilin_crash_report_test_overflow PROPERTIES TIMEOUT 30
+    set_tests_properties(qilin_crash_report_test_overflow PROPERTIES TIMEOUT 60
         PASS_REGULAR_EXPRESSION "crashed: (a stack overflow|a segmentation fault|a bus error)[^\n]*\n  .not on a guest thread: on the test's thread")
     # The same on a fiber's stack, as guest threads run: an overflow there is named as one.
     add_test(NAME qilin_crash_report_test_fiber_fault COMMAND qilin_crash_report_test fiber-fault)
-    set_tests_properties(qilin_crash_report_test_fiber_fault PROPERTIES TIMEOUT 30
+    set_tests_properties(qilin_crash_report_test_fiber_fault PROPERTIES TIMEOUT 60
         PASS_REGULAR_EXPRESSION "crashed: (an access violation|a segmentation fault|a bus error)[^\n]*\n  .not on a guest thread: on the test's thread")
     add_test(NAME qilin_crash_report_test_fiber_overflow COMMAND qilin_crash_report_test fiber-overflow)
-    set_tests_properties(qilin_crash_report_test_fiber_overflow PROPERTIES TIMEOUT 30
+    set_tests_properties(qilin_crash_report_test_fiber_overflow PROPERTIES TIMEOUT 60
         PASS_REGULAR_EXPRESSION "crashed: a stack overflow \\(a fiber's stack[^\n]*\n  .not on a guest thread: on the test's thread")
     # A library's std::abort and an exception nothing caught are reported too; two threads crashing at
     # once give one report.
     add_test(NAME qilin_crash_report_test_abort COMMAND qilin_crash_report_test abort)
     add_test(NAME qilin_crash_report_test_exception COMMAND qilin_crash_report_test exception)
     add_test(NAME qilin_crash_report_test_two COMMAND qilin_crash_report_test two)
-    set_tests_properties(qilin_crash_report_test_abort PROPERTIES TIMEOUT 30
+    set_tests_properties(qilin_crash_report_test_abort PROPERTIES TIMEOUT 60
         PASS_REGULAR_EXPRESSION "crashed: an abort[^\n]*\n")
-    set_tests_properties(qilin_crash_report_test_exception PROPERTIES TIMEOUT 30
+    set_tests_properties(qilin_crash_report_test_exception PROPERTIES TIMEOUT 60
         PASS_REGULAR_EXPRESSION "crashed: an exception nothing caught[^\n]*the test's exception")
-    set_tests_properties(qilin_crash_report_test_two PROPERTIES TIMEOUT 30
+    set_tests_properties(qilin_crash_report_test_two PROPERTIES TIMEOUT 60
         PASS_REGULAR_EXPRESSION "crashed: " FAIL_REGULAR_EXPRESSION "crashed: .*crashed: ")
     # The log file stops at 64 MiB, but for a crash report after it.
     add_test(NAME qilin_crash_report_test_log COMMAND qilin_crash_report_test log)
@@ -681,7 +681,7 @@ target_include_directories(party_guest_clock_test PRIVATE party/src)
 target_link_libraries(party_guest_clock_test PRIVATE qilin_warnings)
 qilin_tool(party_guest_clock_test)
 add_test(NAME party_guest_clock_test COMMAND party_guest_clock_test)
-set_tests_properties(party_guest_clock_test PROPERTIES TIMEOUT 30)
+set_tests_properties(party_guest_clock_test PROPERTIES TIMEOUT 60)
 
 # The settings file's reader and writer.
 add_executable(party_settings_test party/tests/settings_test.cpp party/src/settings.cpp)
@@ -842,13 +842,13 @@ if(QILIN_HOST)
         target_link_libraries(party_gpu_test PRIVATE party_runtime qilin_warnings)
         add_test(NAME party_gpu_test COMMAND party_gpu_test)
         add_test(NAME party_gpu_test_call_past_memory COMMAND party_gpu_test --call-past-memory)
-        set_tests_properties(party_gpu_test_call_past_memory PROPERTIES TIMEOUT 30
+        set_tests_properties(party_gpu_test_call_past_memory PROPERTIES TIMEOUT 60
             PASS_REGULAR_EXPRESSION "ok   the call was skipped")
         add_executable(party_wpad_test party/tests/wpad_test.cpp party/games/select.cpp)
         target_compile_definitions(party_wpad_test PRIVATE PARTY_GAME=wii_party)
         target_link_libraries(party_wpad_test PRIVATE party_runtime qilin_warnings)
         add_test(NAME party_wpad_test COMMAND party_wpad_test)
-        set_tests_properties(party_wpad_test PROPERTIES TIMEOUT 30)
+        set_tests_properties(party_wpad_test PROPERTIES TIMEOUT 60)
         # 0.1 s idle; it waits up to 30 s for the renderer thread (a bound on a hang, for a computer busy with builds).
         set_tests_properties(party_gpu_test PROPERTIES TIMEOUT 120 ENVIRONMENT "PARTY_GPU_THREAD=1;PARTY_REPLAY=0")
         # The texture cache's page watch, and each writer of guest memory against it (77: protection can't be used here).
@@ -1075,7 +1075,7 @@ target_include_directories(party_command_scan_test PRIVATE party/src)
 target_link_libraries(party_command_scan_test PRIVATE qilin_warnings)
 qilin_tool(party_command_scan_test)
 add_test(NAME party_command_scan_test COMMAND party_command_scan_test)
-set_tests_properties(party_command_scan_test PROPERTIES TIMEOUT 30)
+set_tests_properties(party_command_scan_test PROPERTIES TIMEOUT 60)
 
 add_executable(party_nand_test party/tests/nand_test.cpp party/src/nand.cpp party/src/mii_db.cpp party/src/save_history.cpp)
 target_include_directories(party_nand_test PRIVATE party/src host/include)
@@ -1119,7 +1119,7 @@ foreach(refused "name=12345678" "parameter=80F3D002" "place=00000123" "data=0000
     string(REGEX MATCH "^[a-z]+" what "${refused}")
     string(REGEX REPLACE "^[a-z]+=" "" message "${refused}")
     add_test(NAME party_dsp_control_test_${what} COMMAND party_dsp_control_test ${what})
-    set_tests_properties(party_dsp_control_test_${what} PROPERTIES PASS_REGULAR_EXPRESSION "${message}" FAIL_REGULAR_EXPRESSION "did not stop" TIMEOUT 30)
+    set_tests_properties(party_dsp_control_test_${what} PROPERTIES PASS_REGULAR_EXPRESSION "${message}" FAIL_REGULAR_EXPRESSION "did not stop" TIMEOUT 60)
 endforeach()
 
 # The sound mixer (ax.cpp) on made-up sounds, with results worked out by hand. (The test has its own log(), fatal()

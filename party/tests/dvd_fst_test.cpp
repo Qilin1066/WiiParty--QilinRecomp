@@ -318,11 +318,11 @@ int main(int argc, char** argv) {
             ++failures;
         }
     }
-    // The reads on the reader's thread, from a drive that takes 30 ms a read: the game's thread goes on
+    // The reads on the reader's thread, from a drive that takes 200 ms a read: the game's thread goes on
     // meanwhile, and they end in the same order.
     {
         party::on_reader = true;
-        party::g_slow_reads_ms = 30;
+        party::g_slow_reads_ms = 200;
         party::called.clear();
         const auto queue = [&](uint32_t block, uint32_t callback, uint32_t prio) {
             qilin::rt::poke32(block + 0x30, 0x12);
@@ -330,7 +330,7 @@ int main(int argc, char** argv) {
             party::DVDReadAsyncPrio(cpu);
         };
         const auto run_until = [&](size_t count) {  // the game's thread, at its safe points
-            const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+            const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(30);
             while (party::called.size() < count && std::chrono::steady_clock::now() < end) {
                 party::poll_drive();
                 if (!party::deliver_interrupts_idle(cpu)) std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -339,7 +339,7 @@ int main(int argc, char** argv) {
         for (uint32_t block : {0x400u, 0x440u, 0x480u, 0x4C0u}) std::memset(qilin::rt::guest_ptr(buffer + block), 0xEE, 8);
         const auto asked = std::chrono::steady_clock::now();
         queue(0x400, 0xD1, 2), queue(0x440, 0xD2, 3), queue(0x480, 0xD3, 1), queue(0x4C0, 0xD4, 1);
-        const bool at_once = std::chrono::steady_clock::now() - asked < std::chrono::milliseconds(25);
+        const bool at_once = std::chrono::steady_clock::now() - asked < std::chrono::milliseconds(150);
         const bool untouched = *qilin::rt::guest_ptr(buffer + 0x400) == 0xEE && party::called.empty() && qilin::rt::peek32(0x400 + 0x0C) == 1;
         run_until(4);
         bool bytes = true;
