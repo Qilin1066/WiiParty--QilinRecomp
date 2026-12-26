@@ -29,6 +29,7 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 - Linux: building the game takes a quarter to a third less time, less memory, and several GB less room. It could need far more than the 3 GB of free space the launcher asks for.
 - Mac: Apple's Metal accepts the game's shader again. It had refused it, and nothing was drawn.
 - Mac: textures seen from far away have the detail the game asks for, and the texture LOD bias setting works. Metal ignored both.
+- A picture the game draws first and then lays over the scene, such as a shadow, can no longer go missing on an NVIDIA graphics card.
 - Android: a phone that goes off just after copying or building no longer leaves half a game that counts as ready. A game that isn't whole is built again, and the old copy goes only once the new one is safely stored.
 - Android: when memory is short and Android ends a part of the build, that part is started again, up to twice, instead of the whole build stopping.
 - Android: a copy or a build that was cut off is told of when you next open the app.
