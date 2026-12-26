@@ -38,6 +38,7 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 - Linux: building the game takes a quarter to a third less time, less memory, and several GB less room. The bundled compiler wrote debug information nobody uses into every compiled file, which made them about ten times as large; Wii Party could need far more than the 3 GB of free space the launcher asks for. The game is built again once after this update.
 - Android: a saves file that was cut off while it was copied is refused, also when the cut lies exactly between two files, and nothing is changed. It was taken for a whole one, and only the saves before the cut came back. A file with a damaged name in it gets the same message.
 - Windows: a file whose name holds half a character (Windows allows it, other programs rarely make one) no longer ends the program when it lies beside a disc, or in the data folder's old place, where it kept the saves from being taken over at every start.
+- After an update the game is compiled again only when the update changed something its code is made of. The downloads also held headers that code never reads, and a change in one of those had all of it compiled anew. After this update it is built once more.
 
 ## [0.3.1] - 2026-12-25
 
