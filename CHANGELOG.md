@@ -58,6 +58,7 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 - Android: graphics work that can wait stays off the phone's fastest cores, which are left to the game.
 - The download has the full licence texts of the Vulkan headers.
 - The screen may turn off, as in other programs, once the game has been paused and untouched for a minute: its menu is open or it waits behind another window. The game kept it lit, on a phone until the battery was empty. The game and its sound wait where they were.
+- Mac: for a `.wbfs`, `.iso`, `.gcz` or `.ciso` image the launcher says what works: convert it to `.rvz` in Dolphin, or extract the disc there. It downloaded Dolphin for its disc tool, which the Mac version doesn't have, and then blamed the internet connection.
 
 ## [0.3.1] - 2026-12-25
 
