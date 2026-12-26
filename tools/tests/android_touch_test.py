@@ -18,6 +18,7 @@ with tempfile.TemporaryDirectory() as tmp:
     # The saves zip: exported, imported over other saves, and foreign or unsafe zips refused (SaveArchive.java).
     subprocess.run([a.javac,'-encoding','UTF-8','-d',tmp,
                     str(root/'tools/player-kit/android/app/src/main/java/io/github/qilin1066/wiiparty/SaveArchive.java'),
+                    str(root/'tools/player-kit/android/app/src/main/java/io/github/qilin1066/wiiparty/WholeZip.java'),
                     str(root/'tools/tests/android/SaveArchiveTest.java')],check=True)
     subprocess.run([a.java,'-cp',tmp,'io.github.qilin1066.wiiparty.SaveArchiveTest'],check=True)
     # The launcher's words for a failed build, copy or disc check (plain Java, no Android).
