@@ -36,6 +36,12 @@
 #include "save_history.hpp"
 #include "mii_editor.hpp"
 
+// A phone or tablet: the menu without what only a computer has (a window, screens to choose, F keys).
+// Defined by hand too, to draw that menu in a test (menu_layout_test.cpp).
+#if (defined(QILIN_IOS) || defined(QILIN_ANDROID)) && !defined(QILIN_MENU_HANDHELD)
+#define QILIN_MENU_HANDHELD 1
+#endif
+
 namespace party {
 
 class Menu {
@@ -93,6 +99,7 @@ public:
     void finish_pending_capture();
 
 private:
+    friend struct MenuLayoutTest;
     void screenshot();                       // F12
     void open_data_folder();
     bool key_bound(const char* name) const;  // a key the player has as a control (then not the program's)
