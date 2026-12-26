@@ -43,6 +43,7 @@
 #include "qilin/host/paths.hpp"
 #include "qilin/host/vulkan.hpp"
 #include "qilin/program_name.hpp"
+#include "qilin/host/driver_ahead.hpp"
 #include "shaders.inc"
 
 #if defined(__linux__) && !defined(__ANDROID__)
@@ -1337,6 +1338,7 @@ Display::Display(const Options& options) : impl_(std::make_unique<Impl>()) {
         d.target = Image::create(d.gpu, options.width, options.height, kFrameFormat,
                                  VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
     } else {
+        driver_ahead::begin();  // (loaded while the window is made)
         // Controllers work whichever window has the focus (the game is often
         // started from a console, which may keep it).
         SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
@@ -1404,6 +1406,7 @@ Display::Display(const Options& options) : impl_(std::make_unique<Impl>()) {
         Uint32 n = 0;
         const char* const* ext = SDL_Vulkan_GetInstanceExtensions(&n);
         if (!ext) die("SDL has no Vulkan surface support here: %s", SDL_GetError());
+        driver_ahead::wait();
         d.gpu = Gpu::create(std::span(ext, n), true, make_sdl_surface, d.window, &d.surface);
 #endif
     }
