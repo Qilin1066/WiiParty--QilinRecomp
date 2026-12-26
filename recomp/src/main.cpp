@@ -534,7 +534,7 @@ std::string cpp_string(std::string_view s) {
     return q + "\"";
 }
 
-const char* native_memory_helper(const Dol& dol, const Function& f) {
+const char* native_helper(const Dol& dol, const Function& f) {
     // Match the instructions as well as the address because the fast paths
     // reproduce each routine's exact register effects.
     static constexpr struct {
@@ -548,6 +548,13 @@ const char* native_memory_helper(const Dol& dol, const Function& f) {
         {{0x800B1750u, 0x800B1BD4u, 0x800071C0u, 0x801C7860u}, 0x1C, "f58f7c8d679971405aab2dad8962c759a9df2175d01e58db592f9ae361e706db", "try_native_strlen"},
         {{0x800B4F1Cu, 0x800B5420u, 0x8000AB14u, 0x801CC890u}, 0x4C, "ab681fe16038d8d49dd2cb6d793333d30bdf07835454dd43af45f03296fe3bcd", "try_native_memcmp"},
         {{0x800B8ECCu, 0x800B9414u, 0x8000E9CCu, 0x801CF62Cu}, 0x40, "24e8c9534c8f394b64dc4a77d2b554b37dffe12239c2edb866851283eac57039", "try_native_strncmp"},
+        // PSMTXCopy, PSMTXTransApply, PSMTXScaleApply, PSMTXMultVec (native_math.hpp)
+        {{0x8014B0C0u}, 0x34, "16a1071dcfbc5fc2775a7b929ee6903ac5ab4d946af9119d57f5c8b823f41df1", "try_native_mtx_copy"},
+        {{0x8014B820u}, 0x4C, "282352ff267e0d5e83043d89188bc46363fe127380a6eb5414487ff0da6072f7", "try_native_mtx_trans_apply"},
+        {{0x8014B8A0u}, 0x58, "a80e661ad837f24fd73ee2aed9890c8bd1d5b8c8236c53c33d4a636a0065c453", "try_native_mtx_scale_apply"},
+        {{0x8014BD70u}, 0x54, "0e86b49668bd9172bfd1256aa2842a4326032efab48cb6b8df58523a63992e78", "try_native_mtx_mult_vec"},
+        // PSMTXConcat, with the address of each build's (0, 1)
+        {{0x8014B100u}, 0xCC, "5ef693f0c3458decc15881ac1c75254e67190a8ff17e6f46d0cd051171e507f8", "try_native_mtx_concat<0x802F58D0u>"},
     };
     for (const auto& routine : routines) {
         if (f.end - f.start == routine.size && std::ranges::find(routine.addresses, f.start) != std::end(routine.addresses) &&
@@ -902,7 +909,7 @@ int cmd_lift(const Args& given) {
         if (chunk.empty() && !a.files) return;
         write(std::format("lifted_{:03}.cpp", files++),
               std::string(kLiftedBanner) + "#include \"functions.hpp\"\n" +
-                  (chunk_has_native ? "#include \"qilin/rt/native_memory.hpp\"\n" : "") +
+                  (chunk_has_native ? "#include \"qilin/rt/native_math.hpp\"\n#include \"qilin/rt/native_memory.hpp\"\n" : "") +
                   "\nnamespace qilin::gen {\nusing namespace ::qilin::rt;\n\n" + chunk + "}  // namespace qilin::gen\n");
         chunk.clear();
         chunk_has_native = false;
@@ -923,7 +930,7 @@ int cmd_lift(const Args& given) {
         input.single_leaf_only = a.leaf_single;  // (single mode as it was, to measure against)
         input.paired_vectors = !a.no_ps_vectors;  // (paired singles as two floats each, to measure against)
         input.callee_regs = callee_regs;         // (--full-sync: nothing known, everything goes back and forth)
-        const char* native = a.full_sync ? nullptr : native_memory_helper(dol, f);
+        const char* native = a.full_sync ? nullptr : native_helper(dol, f);
         if (native) input.native_entry = std::format("    if ({}(c)) return;\n", native);
         const Lifted l = lift(input);
         if (l.ok) {
