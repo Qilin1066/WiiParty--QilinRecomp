@@ -40,6 +40,8 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 - Android: a saves file that was cut off while it was copied is refused, also when the cut lies exactly between two files, and nothing is changed. It was taken for a whole one, and only the saves before the cut came back. A file with a damaged name in it gets the same message.
 - Windows: a file whose name holds half a character (Windows allows it, other programs rarely make one) no longer ends the program when it lies beside a disc, or in the data folder's old place, where it kept the saves from being taken over at every start.
 - After an update the game is compiled again only when the update changed something its code is made of. The downloads also held headers that code never reads, and a change in one of those had all of it compiled anew. After this update it is built once more.
+- Android: the phone's screen is asked for the rate of the game's pictures. A 90 Hz screen can then show each for the same time, and one at 120 Hz needn't refresh twice for each.
+- Android: the graphics work that can wait (compiling pipelines, saving them) stays off the phone's fastest cores, which are left to the game.
 
 ## [0.3.1] - 2026-12-25
 

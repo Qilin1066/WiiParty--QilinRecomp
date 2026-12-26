@@ -246,6 +246,16 @@ void match_retrace_to_display(qilin::host::Display& display) {
     else
         rt::log("retraces at %.3f Hz, matching the display's %.3f Hz refresh", double(num) / double(den), display_hz);
 }
+#if defined(QILIN_ANDROID)
+// Once a second: tells GameActivity the rate the screen is asked to follow (host/pacing.hpp's wished_refresh), when it changed.
+static void wish_refresh(bool between_frames, double own_hz, double game_hz) {
+    static int told = 0;
+    if (const int rate = qilin::host::wished_refresh(between_frames, own_hz, game_hz); rate != told && SDL_SendAndroidMessage(0x8001, rate)) {
+        told = rate;
+        qilin::rt::log("display: asked Android for %d pictures a second (0: as the screen does)", rate);
+    }
+}
+#endif
 }  // namespace
 
 // PARTY_STEP's pause (see below): the retrace waiting for its picture, 0 when written; and that picture's
@@ -1594,6 +1604,10 @@ int main(int argc, char** argv) {
             auto t = std::chrono::steady_clock::now();
             if (t >= next_match) {
                 next_match = t + std::chrono::seconds(1);
+#if defined(QILIN_ANDROID)
+                wish_refresh(settings.frame_rate != party::FrameRate::original,
+                             settings.frame_rate == party::FrameRate::custom ? double(settings.frame_rate_hz) : 0.0, 60);
+#endif
                 match_retrace_to_display(*display);
                 t = std::chrono::steady_clock::now();
             }
