@@ -377,7 +377,7 @@ if(QILIN_HOST)
         qilin_fetch_file(${pin_url} "${QILIN_POST_SOURCES}/${pin_path}" ${pin_hash})
     endforeach()
     add_library(qilin_host STATIC host/src/vulkan.cpp host/src/display.cpp host/src/post.cpp host/src/fsr_constants.cpp
-                host/src/audio.cpp host/src/paths.cpp host/src/image.cpp host/src/capture.cpp host/src/cache_file.cpp host/src/quit_request.cpp
+                host/src/audio.cpp host/src/thread_priority_desktop.cpp host/src/paths.cpp host/src/image.cpp host/src/capture.cpp host/src/cache_file.cpp host/src/quit_request.cpp
                 host/src/screen_dark.cpp
                 host/src/fsr3/fsr3_upscale.cpp host/src/fsr3/fsr3_fg.cpp host/src/fsr3/fsr3_inputs.cpp)
     # (host/src/fsr3: AMD FSR 3's upscaler, frame generation and inputs, which the renderer runs.)
@@ -442,7 +442,7 @@ if(QILIN_HOST)
     # The game's renderer end to end, without the game: GX register writes through
     # the recorder and renderer, the frame read back (skipped without Vulkan 1.3).
     add_executable(party_render_test party/tests/render_test.cpp party/src/recorder.cpp party/src/hud.cpp party/src/texture.cpp party/src/pack_names.cpp
-                   party/src/renderer.cpp party/src/interp.cpp party/src/priority.cpp)
+                   party/src/renderer.cpp party/src/interp.cpp party/src/priority.cpp host/src/thread_priority.cpp)
     target_include_directories(party_render_test PRIVATE party/src)
     target_link_libraries(party_render_test PRIVATE qilin_host qilin_rt qilin_warnings)
     qilin_tool(party_render_test)
@@ -660,7 +660,7 @@ target_link_libraries(qilin_fiber_test PRIVATE qilin_rt qilin_warnings)
 qilin_tool(qilin_fiber_test)
 add_test(NAME qilin_fiber_test COMMAND qilin_fiber_test)
 
-add_executable(party_threads_test party/tests/threads_test.cpp party/src/threads.cpp party/src/os.cpp party/src/restart.cpp party/src/priority.cpp
+add_executable(party_threads_test party/tests/threads_test.cpp party/src/threads.cpp party/src/os.cpp party/src/restart.cpp party/src/priority.cpp host/src/thread_priority.cpp
                party/src/rom_font.cpp)
 target_include_directories(party_threads_test PRIVATE party/src host/include)  # (priority.cpp: phone_cores.hpp)
 target_link_libraries(party_threads_test PRIVATE party_test_game qilin_rt qilin_warnings)
@@ -733,7 +733,7 @@ add_test(NAME party_pack_names_test COMMAND party_pack_names_test)
 # (The recorder's texture packs read and write PNG files through the host layer.)
 if(TARGET qilin_host)
     add_executable(party_enhance_test party/tests/enhance_test.cpp party/src/recorder.cpp party/src/hud.cpp
-                   party/src/enhance.cpp party/src/texture.cpp party/src/pack_names.cpp party/src/priority.cpp)
+                   party/src/enhance.cpp party/src/texture.cpp party/src/pack_names.cpp party/src/priority.cpp host/src/thread_priority.cpp)
     target_include_directories(party_enhance_test PRIVATE party/src host/include)
     target_link_libraries(party_enhance_test PRIVATE qilin_host qilin_rt qilin_warnings)
     qilin_tool(party_enhance_test)
@@ -822,7 +822,7 @@ endif()
 set(party_runtime_sources party/src/save_history.cpp party/src/mii_db.cpp party/src/main.cpp party/src/boot.cpp party/src/os.cpp party/src/nwc24.cpp party/src/dvd.cpp party/src/vi.cpp
     party/src/threads.cpp party/src/sc.cpp party/src/gpu.cpp party/src/video.cpp party/src/wpad.cpp party/src/nand.cpp party/src/hw.cpp party/src/dsp.cpp
     party/src/ax.cpp party/src/recorder.cpp party/src/hud.cpp party/src/enhance.cpp party/src/interp.cpp party/src/mtxtag.cpp party/src/texture.cpp party/src/pack_names.cpp
-    party/src/renderer.cpp party/src/settings.cpp party/src/restart.cpp party/src/profile.cpp party/src/menu.cpp party/src/mii_editor.cpp party/src/priority.cpp
+    party/src/renderer.cpp party/src/settings.cpp party/src/restart.cpp party/src/profile.cpp party/src/menu.cpp party/src/mii_editor.cpp party/src/priority.cpp host/src/thread_priority.cpp
     party/src/motion.cpp party/src/controls.cpp party/src/rom_font.cpp party/src/exec.cpp party/src/modules.cpp party/src/sdk_party.cpp
     party/src/coroutines.cpp)
 if(ANDROID)
@@ -1273,3 +1273,11 @@ target_include_directories(qilin_dvd_fst_test PRIVATE party/src runtime/include 
 target_link_libraries(qilin_dvd_fst_test PRIVATE qilin_warnings)
 qilin_tool(qilin_dvd_fst_test)
 add_test(NAME qilin_dvd_fst_test COMMAND qilin_dvd_fst_test "${CMAKE_CURRENT_BINARY_DIR}/dvd-fst-check-$<CONFIG>")
+
+# The threads a picture waits for, ahead of the rest (thread_priority.hpp).
+add_executable(qilin_thread_priority_test host/tests/thread_priority_test.cpp host/src/thread_priority.cpp)
+target_include_directories(qilin_thread_priority_test PRIVATE host/include)
+target_link_libraries(qilin_thread_priority_test PRIVATE qilin_warnings Threads::Threads ${CMAKE_DL_LIBS})
+add_test(NAME qilin_thread_priority_test COMMAND qilin_thread_priority_test)
+add_test(NAME qilin_thread_priority_off_test COMMAND qilin_thread_priority_test off)
+set_tests_properties(qilin_thread_priority_off_test PROPERTIES ENVIRONMENT "QILIN_PRIORITY=normal")
