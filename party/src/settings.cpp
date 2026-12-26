@@ -607,6 +607,12 @@ bool parse_lines(const std::string& text, Settings& out, std::vector<std::string
                 else if (hz >= kFrameRateLeast && hz <= kFrameRateMost) s.frame_rate = FrameRate::custom, s.frame_rate_hz = hz;
                 else if (pick < 3) s.frame_rate = FrameRate(pick);
                 else return fail("frame_rate is original, display, unlimited or a number of pictures a second from 60 to " + std::to_string(kFrameRateMost));
+            } else if (name == "menu_language") {
+                bool known = v == "system";
+                if (known) s.menu_language = 0;
+                for (unsigned i = 0; i < std::size(kMenuLanguages); ++i)
+                    if (v == kMenuLanguages[i]) s.menu_language = i + 1, known = true;
+                if (!known) return fail("menu_language is system, english, german, french, spanish or italian");
             } else if (name == "menu_size") {
                 if (!number(s.menu_size, kMenuSizeLeast, kMenuSizeMost)) return false;
             } else if (name == "gpu") {
@@ -649,7 +655,7 @@ bool parse_lines(const std::string& text, Settings& out, std::vector<std::string
             } else {
                 return fail("[display] has no '" + name +
                             "' (fullscreen monitor aspect hud hud_placement hud_inset_x hud_inset_y scaling smooth smaa fsr sharpness look scanlines mask internal_scale anisotropy msaa fsr3 fsr3_frame_generation draw_distance texture_lod_bias true_color vsync low_latency frame_rate gpu "
-                            "performance_overlay menu_size variable_refresh texture_dump texture_load window_width window_height window_x window_y "
+                            "performance_overlay menu_size menu_language variable_refresh texture_dump texture_load window_width window_height window_x window_y "
                             "window_maximized pause_unfocused)");
             }
             return true;
@@ -880,6 +886,8 @@ std::string settings_text(const Settings& s) {
         "frame_rate = " + (s.frame_rate == FrameRate::custom ? std::to_string(s.frame_rate_hz) : std::string(kFrameRates[unsigned(s.frame_rate)])) + "\n"
         "# The size of the settings menu, the hints and the frame times: 75 to 200 (percent).\n"
         "menu_size = " + std::to_string(s.menu_size) + "\n"
+        "# The menu's own language: system, english, german, french, spanish or italian.\n"
+        "menu_language = " + std::string(s.menu_language >= 1 && s.menu_language <= std::size(kMenuLanguages) ? kMenuLanguages[s.menu_language - 1] : "system") + "\n"
         "# The graphics device, by name (empty: the best one).\n"
         "gpu = " + q(s.gpu) + "\n"
         "# Frame rate, 1% and 0.1% lows and recent frame times in a corner (F3 switches it).\n"
