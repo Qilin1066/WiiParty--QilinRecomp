@@ -9,6 +9,8 @@ root=$(cd "$(dirname "$0")/../../.." && pwd)
 app=$root/tools/player-kit/android/app
 package=io.github.qilin1066.wiiparty
 [ ! -e "$work" ] || { echo "$0: $work is there already: name a new folder" >&2; exit 2; }
+# (Compiled against a newer platform Path.of passes, and then isn't there on Android 13: File.toPath is.)
+if grep -rn 'Path\.of(' "$app/src/main/java"; then echo "$0: Path.of is Android 14's, and the app runs on 13" >&2; exit 1; fi
 mkdir -p "$work/stubs" "$work/classes"
 # Stand-ins for the two classes Gradle makes.
 printf 'package %s;\nfinal class BuildConfig { static final boolean DEBUG = Boolean.parseBoolean("true"); }\n' $package > "$work/stubs/BuildConfig.java"
@@ -27,5 +29,6 @@ run LostSourceTest
 run SaveArchiveTest
 run DurableTest
 run ObjectCacheTest
+run ObjectKeysTest
 run CompileRoomTest
 run MessagesTest

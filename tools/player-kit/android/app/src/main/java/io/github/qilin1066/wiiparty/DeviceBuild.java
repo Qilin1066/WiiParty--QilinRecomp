@@ -161,25 +161,8 @@ final class DeviceBuild {
             }
         }
         if (!kitComplete(kit)) throw new IOException("The compiler kit is incomplete. Reinstall the app.");
-        writeText(kit.resolve("compiler-id"), compilerId(context, kit));
+        ObjectKeys.writeId(tool(context, "qilin_clang").toPath(), kit);
         writeText(marker, version);
-    }
-
-    // What the compiled files depend on besides themselves: the compiler, and every header it may read,
-    // by their contents (an app update that brings the same ones keeps the files).
-    private static String compilerId(Context context, Path kit) throws IOException {
-        List<String> parts = new ArrayList<>(List.of(ObjectCache.digest(tool(context, "qilin_clang").toPath())));
-        for (String folder : List.of("include", "clang/include", "sysroot/usr/include")) {
-            List<Path> headers;
-            try (Stream<Path> found = Files.walk(kit.resolve(folder))) {
-                headers = found.filter(Files::isRegularFile).sorted().collect(Collectors.toList());
-            }
-            for (Path header : headers) {
-                parts.add(kit.relativize(header).toString());
-                parts.add(ObjectCache.digest(header));
-            }
-        }
-        return ObjectCache.key(parts);
     }
 
     static synchronized void appendLog(Context context, String text) throws IOException {
@@ -512,36 +495,21 @@ final class DeviceBuild {
 
     // Every source compiled, several at once (CompileRoom), the largest first, so that none is left running alone
     // at the end; the objects in the sources' order. Those an earlier build kept are taken as they are: each is
-    // known by its source, the generated headers, the flags and the compiler, so a build that was stopped goes on
+    // known by all it was made from (ObjectKeys), so a build that was stopped goes on
     // where it was, and an app update compiles only what it changed. A compiler killed for memory with others
     // running has its file compiled again after them, alone; any other failure names its file. (The self-test
     // keeps nothing: cache is null.)
     private static List<String> compileAll(Context context, Path stage, Path kit, Path generated, List<Path> sources,
-                                           List<String> base, List<String> flags, ObjectCache cache, Consumer<String> progress)
+                                           List<String> base, ObjectCache cache, Consumer<String> progress)
             throws IOException, InterruptedException {
         String[] objects = new String[sources.size()], keys = new String[sources.size()];
         List<Integer> order = new ArrayList<>();
-        List<String> common = new ArrayList<>(flags);
-        if (cache != null) {
-            common.add(readText(kit.resolve("compiler-id")));
-            List<Path> headers;
-            try (Stream<Path> entries = Files.walk(generated)) {
-                headers = entries.filter(file -> Files.isRegularFile(file) && !file.toString().endsWith(".cpp")).sorted()
-                    .collect(Collectors.toList());
-            }
-            for (Path header : headers) {
-                common.add(generated.relativize(header).toString());
-                common.add(ObjectCache.digest(header));
-            }
-        }
+        ObjectKeys known = cache == null ? null : new ObjectKeys(base.subList(2, base.size()), kit, generated);
         for (int i = 0; i < sources.size(); ++i) {
             if (Thread.interrupted()) throw new InterruptedException();
             objects[i] = stage.resolve("chunk-" + i + ".o").toString();
-            if (cache != null) {
-                List<String> parts = new ArrayList<>(common);
-                parts.add(generated.relativize(sources.get(i)).toString());
-                parts.add(ObjectCache.digest(sources.get(i)));
-                keys[i] = ObjectCache.key(parts);
+            if (known != null) {
+                keys[i] = known.key(sources.get(i));
                 Path kept = cache.find(keys[i]);
                 if (kept != null) {
                     objects[i] = kept.toString();
@@ -568,7 +536,7 @@ final class DeviceBuild {
             for (int index : order) {
                 tasks.add(pool.submit(() -> {
                     if (!failures.isEmpty()) return null;  // another file failed for good: stop early
-                    Path source = sources.get(index), object = Path.of(objects[index]);
+                    Path source = sources.get(index), object = new File(objects[index]).toPath();
                     int taken = room.enter(source.toFile().length());
                     boolean killed = false;
                     try {
@@ -606,7 +574,7 @@ final class DeviceBuild {
             appendLog(context, "\n" + retry.size() + " compilers were stopped for memory: compiling them one at a time\n");
             for (int index : retry) {
                 progress.accept("Compiling " + (finished.get() + 1) + " of " + sources.size() + " files (low on memory, one at a time)…");
-                Path object = Path.of(objects[index]);
+                Path object = new File(objects[index]).toPath();
                 CompileFailure failure = compileOne(context, stage, generated, base, sources.get(index), object);
                 if (failure != null) {
                     failures.add(failure);
@@ -637,17 +605,15 @@ final class DeviceBuild {
         if (sources.size() < 2) throw new IOException("The recompiler did not generate game code.");
         String clang = tool(context, "qilin_clang").getPath();
         Path include = kit.resolve("sysroot/usr/include");
-        List<String> flags = new ArrayList<>(List.of("--target=" + PLATFORM,
+        List<String> base = new ArrayList<>(List.of(clang, "clang", "--target=" + PLATFORM,
             "-std=c++23", "-O2", "-DNDEBUG", "-fPIC", "-ffp-contract=off", "-w", "-nostdinc"));
-        flags.addAll(DeviceRecipe.compilerFlags());
-        List<String> base = new ArrayList<>(List.of(clang, "clang"));
-        base.addAll(flags);
+        base.addAll(DeviceRecipe.compilerFlags());
         base.addAll(List.of(
             "-isystem", include.resolve("c++/v1").toString(),
             "-isystem", kit.resolve("clang/include").toString(),
             "-isystem", include.resolve(TRIPLE).toString(), "-isystem", include.toString(),
             "-I", kit.resolve("include").toString(), "-I", generated.toString()));
-        List<String> objectFiles = compileAll(context, stage, kit, generated, sources, base, flags, cache, progress);
+        List<String> objectFiles = compileAll(context, stage, kit, generated, sources, base, cache, progress);
         progress.accept("Linking the game runtime…");
         Path abiLib = kit.resolve("sysroot/usr/lib").resolve(TRIPLE);
         Path apiLib = abiLib.resolve("33");
