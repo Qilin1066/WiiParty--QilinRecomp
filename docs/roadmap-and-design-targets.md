@@ -79,7 +79,6 @@ Known and wanted, not done yet, with what each takes:
 
 - **A lost graphics device made again while the game runs.** Now it is named in the log and the game ends in order. Everything the renderer holds (images, pipelines, uploads) would have to be made again from the console's memory, and tested with a loss brought about on purpose.
 - **Touch controls on iPad**, and the touch buttons moved to places of the player's own. Android has the overlay, its size and its strength; the iPad's needs the same layout in the app there, with the pointer and the tablet's motion.
-- **The menu and the Android app's screens in the player's language.** Their phrases are written in the code now: moved to tables first, then translated.
 - **Zip, 7z and other archives as a disc.** The disc reader and the launcher's file filter have to learn them together.
 - **At most 30 pictures a second while a phone is hot** (from the system's thermal state), and **a game's files removed from the Android app** without its saves.
 - **Brightness, contrast, gamma and an aid for colour blindness** in the last pass over the picture; **night mode, mono and balance** before the sound queue.
