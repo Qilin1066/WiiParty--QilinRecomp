@@ -34,7 +34,7 @@ public final class LauncherActivity extends Activity {
     private static final long DISC_BYTES = 4699979776L;  // a single-layer Wii disc
     private static final String NOT_A_DISC = "This folder isn't a whole extracted disc: it needs sys/main.dol, sys/boot.bin, "
         + "sys/fst.bin and files (or the DATA folder holding them). Extract the entire disc with Dolphin.";
-    private Button play, choose, log, image, saves, restore, stop;
+    private Button play, choose, log, image, saves, restore, remove, stop;
     private boolean resumed;
     private TextView status;
     // A copy, build or self-test runs on its own thread and can outlast this screen (Android
@@ -229,6 +229,12 @@ public final class LauncherActivity extends Activity {
             if (SaveArchive.canUndo(getFilesDir().toPath())) ask.setNeutralButton("Undo the last import", (d, w) -> undoImport());
             ask.show();
         });
+        remove = new Button(this); remove.setText("Remove the game from this device…"); remove.setAllCaps(false); view.addView(remove);
+        remove.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle("Remove the game?")
+            .setMessage("The disc's copy and the build are taken off this device. A game still open is closed. The saves are kept: "
+                + "choose the disc again to play on where you were.")
+            .setPositiveButton("Remove", (d, w) -> removeGame())
+            .setNegativeButton("Cancel", null).show());
         android.widget.ScrollView scroll = new android.widget.ScrollView(this);
         scroll.addView(view); setContentView(scroll);
         // Android 15 draws apps under the status bar, the navigation bar and a camera's cut-out.
@@ -328,13 +334,14 @@ public final class LauncherActivity extends Activity {
         // app to the background, where Android may stop it part way.
         if (busy) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        choose.setEnabled(!busy); log.setEnabled(!busy); saves.setEnabled(!busy); restore.setEnabled(!busy);
+        choose.setEnabled(!busy); log.setEnabled(!busy); saves.setEnabled(!busy); restore.setEnabled(!busy); remove.setEnabled(!busy);
         if (image != null) image.setEnabled(!busy);
         stop.setVisibility(busy && work != null ? android.view.View.VISIBLE : android.view.View.GONE);
         stop.setText(building ? "Stop build" : "Cancel copy");
         stop.setEnabled(!stopping);
         if (busy) { play.setEnabled(false); status.setText(busyStatus); return; }
         boolean supported = hasVulkan13(), imported = complete(gameFolder(this));
+        remove.setVisibility(imported ? android.view.View.VISIBLE : android.view.View.GONE);
         boolean ready = imported && DeviceBuild.ready(this), away = !imported && storageAway();
         if (away) { choose.setEnabled(false); if (image != null) image.setEnabled(false); }
         status.setText(!supported ? "This device needs a Vulkan 1.3 driver to play."
@@ -342,6 +349,20 @@ public final class LauncherActivity extends Activity {
         choose.setText(imported ? "Change game folder" : "Choose game folder");
         play.setText(DeviceBuild.installed(this) && !ready ? "Build game" : "Play");
         play.setEnabled(supported && imported);
+    }
+    private void removeGame() {
+        if (busy) return;
+        start("Removing the game…");
+        Context app = getApplicationContext();
+        new Thread(() -> {
+            try {
+                if (!DeviceBuild.endGameProcess(app)) throw new IOException("The game is still closing. Try again in a moment.");
+                DeviceBuild.removeGame(app, importDestination(app));
+                finished(null, null);
+            } catch (Exception e) {
+                finished("Could not remove the game", Messages.errorText(e));
+            }
+        }, "game-remove").start();
     }
     private void buildGame() {
         if (busy) return;
@@ -517,7 +538,8 @@ public final class LauncherActivity extends Activity {
                 // (The unpacked disc is never larger than a single-layer disc, which this game's is.)
                 if (size > 0) DeviceBuild.makeRoomForCopy(app, folder, size + DISC_BYTES, Messages::imageShortfall);
                 long copied = 0;
-                try (InputStream in = resolver.openInputStream(uri); OutputStream out = new java.io.FileOutputStream(copy)) {
+                try (InputStream in = DiscStart.checked(resolver.openInputStream(uri), "Wii Party", "SUP");
+                     OutputStream out = new java.io.FileOutputStream(copy)) {
                     if (in == null) throw new IOException("Cannot open the disc image.");
                     byte[] buffer = new byte[1 << 20];
                     for (int n; (n = in.read(buffer)) != -1;) {

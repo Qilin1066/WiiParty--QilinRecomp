@@ -80,6 +80,8 @@ write_game_txt() {
         printf 'identify={qilin} identify {input} --json --build {game:build}\n'
         printf 'build_time=about 10 minutes on a fast 8-core PC, half an hour or more on a slower one\n'
         printf 'compile_memory_mb=600\nbuild_space_mb=3072\ncache_mb=2048\nrun_args={input}\n'
+        # "Save crash report" once the game stopped with an error, with its newest F9 capture (its data folder's).
+        printf 'crash_report=1\ncrash_captures=captures\n'
         printf 'compiler=%s\n' "$3"
         if [ -n "${4:-}" ]; then printf 'compiler_args=%s\n' "$4"; fi
     } | game_txt_ends > "$kit_folder/game.txt"

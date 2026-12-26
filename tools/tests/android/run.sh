@@ -32,3 +32,4 @@ run ObjectCacheTest
 run ObjectKeysTest
 run CompileRoomTest
 run MessagesTest
+run DiscStartTest
