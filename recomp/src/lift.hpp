@@ -60,6 +60,7 @@ struct LiftInput {
     std::string native_entry;                           // optional guarded C++ path before the lifted body
     bool single_leaf_only = false;                      // single mode for leaf functions only, as before v0.23 (to measure against)
     bool paired_vectors = true;                         // single mode with paired-single work keeps each FPR as one vector (cpu.hpp, ps::V)
+    bool pipe_runs = true;                              // stores known to be the write-gather pipe's go into it straight, a run of them at once (cpu.hpp, pipe_at)
     std::function<bool(uint32_t)> is_function;          // a known function start (tail and call targets)
     // A target in another module (rel.hpp's layout), which may not be built into the same program: called
     // and tail-called through the dispatcher by its address, never by name.
