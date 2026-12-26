@@ -589,7 +589,7 @@ struct Renderer::Impl {
     VkShaderModule gx_frag_ms, gx_frag_depth_ms, gx_frag_stages_ms[16];
     // The depth before the shader (gx::kDepthEarly), one sample and multisampled: the ubershader's,
     // specialised to a shape by its constants.
-    VkShaderModule gx_frag_early, gx_frag_early_cover;
+    VkShaderModule gx_frag_early, gx_frag_early_ms, gx_frag_early_cover;
     VkDescriptorSetLayout states_layout, textures_layout, copy_set_layout;
     VkPipelineLayout gx_layout, clear_layout, copy_layout;
     std::map<PipelineKey, VkPipeline> pipelines;  // the ubershader's (main thread)
@@ -1029,6 +1029,7 @@ struct Renderer::Impl {
         for (unsigned i = 0; i < 16; ++i) gx_frag_stages_ms[i] = centroid(kStages[i].code, kStages[i].bytes);
         gx_frag_cover = centroid(kGxFragCoverage, sizeof kGxFragCoverage);
         gx_frag_early = module(gpu.device, kGxFragEarlyZ, sizeof kGxFragEarlyZ);
+        gx_frag_early_ms = centroid(kGxFragEarlyZ, sizeof kGxFragEarlyZ);
         gx_frag_early_cover = centroid(kGxFragEarlyZCoverage, sizeof kGxFragEarlyZCoverage);
         static constexpr struct {
             const uint32_t* code;
@@ -1292,7 +1293,7 @@ struct Renderer::Impl {
         // the test for each sample (gx.frag's COVERAGE): a cut-out's edges smoothed as a polygon's,
         // the TEV still run once a pixel. Z-texture depth writers (rare) keep the plain test.
         const bool early = k.depth_out == gx::kDepthEarly;  // (only ever with a test that can fail)
-        const bool cover = n > 1 && k.depth_out != gx::kDepthFromShader &&
+        const bool cover = n > 1 && k.depth_out != gx::kDepthFromShader && (k.depth_out == 0 || early_cover()) &&
                            (early || !shape || !gx::alpha_test_always_passes((*shape)[gx::kShapeWords - 1]));
         if (cover) {
             values[kCount] = n;
@@ -1300,7 +1301,7 @@ struct Renderer::Impl {
             info = shape ? VkSpecializationInfo{kCount + 1, entries, sizeof values, values} : VkSpecializationInfo{1, entries + kCount, sizeof values, values};
         }
         const unsigned stages = shape ? (((*shape)[0] >> 10) & 15) : 0;  // (less one)
-        const VkShaderModule fs = early ? cover ? gx_frag_early_cover : gx_frag_early
+        const VkShaderModule fs = early ? cover ? gx_frag_early_cover : n > 1 ? gx_frag_early_ms : gx_frag_early
                                   : cover ? shape && stages < kCoverStages ? gx_frag_cover_stages[stages] : gx_frag_cover
                                   : n > 1 ? shape ? gx_frag_stages_ms[stages] : k.depth_out ? gx_frag_depth_ms : gx_frag_ms
                                   : shape ? gx_frag_stages[stages] : k.depth_out ? gx_frag_depth : gx_frag;
@@ -3732,7 +3733,7 @@ struct Renderer::Impl {
         for (VkShaderModule m : gx_frag_stages) vkDestroyShaderModule(gpu.device, m, nullptr);
         vkDestroyShaderModule(gpu.device, gx_frag_cover, nullptr);
         for (VkShaderModule m : gx_frag_cover_stages) vkDestroyShaderModule(gpu.device, m, nullptr);
-        for (VkShaderModule m : {gx_frag_ms, gx_frag_depth_ms, gx_frag_early, gx_frag_early_cover}) vkDestroyShaderModule(gpu.device, m, nullptr);
+        for (VkShaderModule m : {gx_frag_ms, gx_frag_depth_ms, gx_frag_early, gx_frag_early_ms, gx_frag_early_cover}) vkDestroyShaderModule(gpu.device, m, nullptr);
         for (VkShaderModule m : gx_frag_stages_ms) vkDestroyShaderModule(gpu.device, m, nullptr);
         if (timestamps) vkDestroyQueryPool(gpu.device, timestamps, nullptr);
         efb.destroy(gpu);
@@ -3768,6 +3769,14 @@ void Renderer::set_fsr3(Fsr3 mode, bool frame_generation, float sharpness) {
 }
 void Renderer::finished(std::unique_ptr<gx::Frame> frame) { impl_->finished(std::move(frame)); }
 EfbTraffic Renderer::efb_traffic() const { return impl_->traffic; }
+bool Renderer::early_cover() {
+#if defined(__APPLE__)
+    return false;
+#else
+    static const bool on = [] { const char* e = std::getenv("PARTY_EARLY_COVER"); return !e || std::strcmp(e, "0") != 0; }();
+    return on;
+#endif
+}
 unsigned Renderer::msaa() const { return impl_->wanted_samples; }
 unsigned Renderer::max_msaa() const { return impl_->max_samples; }
 void Renderer::save_now() {
