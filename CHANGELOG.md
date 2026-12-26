@@ -40,6 +40,7 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 - Android: the screen is asked for the rate of the game's pictures. A 90 Hz screen can then show each for the same time.
 - Android: graphics work that can wait stays off the phone's fastest cores, which are left to the game.
 - The download has the full licence texts of the Vulkan headers.
+- The screen may turn off, as in other programs, once the game has been paused and untouched for a minute: its menu is open or it waits behind another window. The game kept it lit, on a phone until the battery was empty. The game and its sound wait where they were.
 
 ## [0.3.1] - 2026-12-25
 
