@@ -177,6 +177,13 @@ struct Buffer {
     void* mapped = nullptr;
     VkDeviceSize size = 0;
     static Buffer host_visible(const Gpu& gpu, VkDeviceSize size, VkBufferUsageFlags usage);
+    // The same in the GPU's own memory where the CPU can write there and there is room, else as host_visible: for
+    // a small buffer written once, in order, and read by many shaders. (Slow to read back, and a graphics card
+    // may have only 256 MB of such memory: nothing large.)
+    // A rule that goes with it: images that are drawn into have memory of their own (Image::make, `drawn_into`).
+    // After buffers were allocated in this kind of memory, NVIDIA's 581.80 loses what is drawn into an image
+    // bound into an older block. (qilin_vktest checks it.)
+    static Buffer host_visible_local(const Gpu& gpu, VkDeviceSize size, VkBufferUsageFlags usage);
     // For reading back on the CPU: host-cached memory where the device has it (reads from write-combined
     // memory, which host_visible may give, are many times slower), coherent either way.
     static Buffer host_readable(const Gpu& gpu, VkDeviceSize size, VkBufferUsageFlags usage);
