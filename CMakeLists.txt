@@ -349,9 +349,8 @@ if(QILIN_HOST)
     # theirs: the same commit (v1.93.0), its core and its SDL3 and Vulkan
     # backends, fetched and pinned. Its Vulkan backend loads its functions
     # through volk (no prototypes).
-    FetchContent_Declare(imgui
-        URL https://github.com/ocornut/imgui/archive/c1aaac65e896a45f81f47a4d68f9959e0f86c859.tar.gz
-        URL_HASH SHA256=b3d8f99838bb3ff05e14185562345f85e00c032da4d8fc277608d7898d847114)
+    qilin_declare_archive(imgui https://github.com/ocornut/imgui/archive/c1aaac65e896a45f81f47a4d68f9959e0f86c859.tar.gz
+        b3d8f99838bb3ff05e14185562345f85e00c032da4d8fc277608d7898d847114)
     FetchContent_MakeAvailable(imgui)
     add_library(qilin_imgui STATIC
         ${imgui_SOURCE_DIR}/imgui.cpp ${imgui_SOURCE_DIR}/imgui_draw.cpp ${imgui_SOURCE_DIR}/imgui_tables.cpp

@@ -30,7 +30,7 @@ jobs:
           java-version: '17'
       - name: Compile and test the app's Java
         run: |
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-35' 'build-tools;35.0.0' > /dev/null
+          bash tools/retry.sh "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-35' 'build-tools;35.0.0' > /dev/null
           # SDL's own classes, at the release CMakeLists.txt pins.
           tag="$(sed -nE 's/.*libsdl-org\/SDL GIT_TAG (release-[0-9.]+) .*/\1/p' CMakeLists.txt)"
           work="$RUNNER_TEMP/java" && mkdir -p "$work"
@@ -59,7 +59,7 @@ jobs:
       - name: The NDK, ninja and ccache
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build ccache
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION" > /dev/null
+          bash tools/retry.sh "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION" > /dev/null
       - name: Cache compiled files
         uses: actions/cache@v4
         with:
