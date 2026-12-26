@@ -164,6 +164,8 @@ struct Buffer {
     // For reading back on the CPU: host-cached memory where the device has it (reads from write-combined
     // memory, which host_visible may give, are many times slower), coherent either way.
     static Buffer host_readable(const Gpu& gpu, VkDeviceSize size, VkBufferUsageFlags usage);
+    // One in the GPU's own memory, not mapped; empty where there is no room for it (tests: refused as Image::try_create's are).
+    static Buffer try_local(const Gpu& gpu, VkDeviceSize size, VkBufferUsageFlags usage);
     void destroy(const Gpu& gpu);
 };
 struct Image {
