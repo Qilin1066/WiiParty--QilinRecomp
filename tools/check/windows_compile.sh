@@ -17,7 +17,7 @@ mkdir -p "$out"
 cxx="x86_64-w64-mingw32-g++-posix -std=c++23 -O2 -Wall -Wextra -Wpedantic -Wshadow -Werror -static"
 inc="-Iruntime/include -Ihost/include -Iparty/src"
 games="party/games/SUPE01.cpp party/games/all.cpp party/games/select.cpp -DPARTY_GAME=wii_party"
-$cxx $inc -o "$out/threads_test.exe" party/tests/threads_test.cpp party/src/threads.cpp party/src/os.cpp party/src/restart.cpp party/src/priority.cpp $games runtime/src/*.cpp
+$cxx $inc -o "$out/threads_test.exe" party/tests/threads_test.cpp party/src/threads.cpp party/src/os.cpp party/src/restart.cpp party/src/priority.cpp host/src/thread_priority.cpp $games runtime/src/*.cpp
 $cxx $inc -o "$out/settings_test.exe" party/tests/settings_test.cpp party/src/settings.cpp $games runtime/src/*.cpp
 echo "Windows build of the runtime, thread model and settings: ok ($out)"
 
