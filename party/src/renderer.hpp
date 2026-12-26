@@ -26,6 +26,8 @@ public:
     // graphics card has no memory for it). `msaa`: set_msaa's.
     Renderer(qilin::host::Gpu& gpu, unsigned scale, unsigned anisotropy = 1, unsigned msaa = 1);
     ~Renderer();
+    // Tests: whether kept runs are drawn from a copy in the GPU's own memory (otherwise from the mapped buffers).
+    bool kept_copied() const;
     Renderer(const Renderer&) = delete;
     Renderer& operator=(const Renderer&) = delete;
 
