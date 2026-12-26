@@ -34,6 +34,7 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 - Android: when an SD card or a USB drive is taken out during a copy, the app says in plain words what to do.
 - Android: after an update of the app, only the files the update changed are compiled again, from the first update after this one. Every update built all of the game anew, a thousand files, also when nothing in them had changed. The compiled files (hundreds of MB) stay in the app's own storage for this while the phone has 2 GB free after the build, and make way when a new copy of the game needs the room.
 - Android: the first build is faster on most phones. The app counted 1.5 GB of memory for each compiler, where most of this game's files need less than 300 MB, so many phones compiled only one or two files at a time. Each file now counts by its own size, up to six are compiled at once, and the largest go first.
+- Linux: building the game takes a quarter to a third less time, less memory, and several GB less room. The bundled compiler wrote debug information nobody uses into every compiled file, which made them about ten times as large; Wii Party could need far more than the 3 GB of free space the launcher asks for. The game is built again once after this update.
 
 ## [0.3.1] - 2026-12-25
 
