@@ -13,6 +13,7 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 
 ## [Unreleased]
 
+- Choosing the folder of an extracted disc: when another program (a virus scanner, a cloud folder) holds its sys/boot.bin, the message says so. It called the file missing or damaged.
 - The launcher's download line and building time are wholly in German, French, Spanish and Italian: the time left and the seconds were in English.
 - "The image is damaged" is said only when the image is. A full drive or a folder that can't be written to is named for what it is.
 - Windows: with a very long folder path, the launcher finds the files of a disc's folder, on a network drive too.

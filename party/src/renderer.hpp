@@ -13,6 +13,13 @@ namespace party {
 
 inline constexpr VkImageLayout kXfbLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 
+// The EFB's passes since the renderer was made: how many, and the bytes of the EFB's colour and depth
+// they read from memory as they began and wrote back as they ended (calculated from the passes'
+// areas: what a GPU that draws in tiles moves, but for its own compression).
+struct EfbTraffic {
+    uint64_t frames = 0, passes = 0, read = 0, written = 0;
+};
+
 class Renderer {
 public:
     // `scale`: the EFB's resolution as a multiple of the console's 640x528 (scale(): lower where the
@@ -73,6 +80,7 @@ public:
     // matrices with this one's), else given back to the recorder.
     void finished(std::unique_ptr<gx::Frame> frame);
     unsigned max_msaa() const;  // the device's most (1: none)
+    EfbTraffic efb_traffic() const;  // (the thread that renders)
     // Write the pipeline cache and the keys met since the last save, now (the
     // program is about to end without its destructors).
     void save_now();
