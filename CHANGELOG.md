@@ -13,6 +13,8 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 
 ## [Unreleased]
 
+- Skip the gamma calculation when copying a picture at gamma 1.0.
+
 - An interrupted save restoration can finish after its staged file has been moved.
 - Android: choose where each touch control sits before playing.
 - On iPad, Low Power Mode can reduce optional frames.
