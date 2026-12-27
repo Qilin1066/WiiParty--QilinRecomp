@@ -13,6 +13,10 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 
 ## [Unreleased]
 
+- An interrupted save restoration can finish after its staged file has been moved.
+- Android: choose where each touch control sits before playing.
+- On iPad, Low Power Mode can reduce optional frames.
+
 - Sound: "Sound off" in the settings, and a key or button of your choice for it (Controls page).
 - Sound for one ear, unequal ears or a quiet evening: the same sound on both sides (mono), a balance, and a night mode that makes loud moments quieter and quiet ones louder. All are off until you choose them.
 - Display page: brightness, contrast, gamma and saturation, and a help for colour blindness in three kinds. Untouched, the picture is exactly as before.
