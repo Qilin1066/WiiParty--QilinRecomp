@@ -181,6 +181,17 @@ void decode_c14(const uint8_t* src, uint32_t w, uint32_t h, const uint8_t* tlut,
     }
 }
 
+#if defined(__aarch64__) || defined(_M_ARM64)
+constexpr auto kCmprRowOrder = [] {
+    std::array<std::array<uint8_t, 16>, 256> order{};
+    for (unsigned indices = 0; indices < order.size(); ++indices)
+        for (unsigned pixel = 0; pixel < 4; ++pixel)
+            for (unsigned channel = 0; channel < 4; ++channel)
+                order[indices][4 * pixel + channel] = uint8_t(4 * ((indices >> (6 - 2 * pixel)) & 3) + channel);
+    return order;
+}();
+#endif
+
 void decode_cmpr(const uint8_t* src, uint32_t w, uint32_t h, uint8_t* out) {
     static_assert(std::endian::native == std::endian::little);
     constexpr uint32_t kAlpha = 0xFF000000u;
@@ -217,13 +228,32 @@ void decode_cmpr(const uint8_t* src, uint32_t w, uint32_t h, uint8_t* out) {
             colors[2] = colors[3] | kAlpha;
         }
         if constexpr (Full) rows = columns = 4;
+#if defined(__aarch64__) || defined(_M_ARM64)
+        const uint8x16_t table = vld1q_u8(reinterpret_cast<const uint8_t*>(colors));
+#elif defined(__x86_64__) || defined(_M_X64)
+        // An index's two bits as masks choose by exclusive or: low takes colour 0 to 1, high 0 to 2, both on to 3.
+        const __m128i first = _mm_set1_epi32(int(colors[0])), low_turns = _mm_set1_epi32(int(colors[0] ^ colors[1])),
+                      high_turns = _mm_set1_epi32(int(colors[0] ^ colors[2])),
+                      both_turn = _mm_set1_epi32(int(colors[0] ^ colors[1] ^ colors[2] ^ colors[3]));
+        const __m128i low_bit = _mm_setr_epi32(0x40, 0x10, 0x04, 0x01), high_bit = _mm_setr_epi32(0x80, 0x20, 0x08, 0x02);
+#endif
         for (unsigned y = 0; y < rows; ++y) {
             uint8_t* row_dst = dst + y * pitch;
             const unsigned indices = block[4 + y];
             if (columns == 4) {
+#if defined(__aarch64__) || defined(_M_ARM64)
+                vst1q_u8(row_dst, vqtbl1q_u8(table, vld1q_u8(kCmprRowOrder[indices].data())));
+#elif defined(__x86_64__) || defined(_M_X64)
+                const __m128i v = _mm_set1_epi32(int(indices));
+                const __m128i low = _mm_cmpeq_epi32(_mm_and_si128(v, low_bit), low_bit), high = _mm_cmpeq_epi32(_mm_and_si128(v, high_bit), high_bit);
+                const __m128i turned = _mm_xor_si128(_mm_xor_si128(_mm_and_si128(low, low_turns), _mm_and_si128(high, high_turns)),
+                                                     _mm_and_si128(_mm_and_si128(low, high), both_turn));
+                _mm_storeu_si128(reinterpret_cast<__m128i*>(row_dst), _mm_xor_si128(first, turned));
+#else
                 const uint32_t row[] = {colors[indices >> 6], colors[(indices >> 4) & 3],
                                         colors[(indices >> 2) & 3], colors[indices & 3]};
                 std::memcpy(row_dst, row, sizeof row);
+#endif
             } else {
                 for (unsigned x = 0; x < columns; ++x)
                     std::memcpy(row_dst + x * 4, &colors[(indices >> (6 - 2 * x)) & 3], 4);
