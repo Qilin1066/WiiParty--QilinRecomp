@@ -13,6 +13,26 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 
 ## [Unreleased]
 
+- Sound: "Sound off" in the settings, and a key or button of your choice for it (Controls page).
+- Sound for one ear, unequal ears or a quiet evening: the same sound on both sides (mono), a balance, and a night mode that makes loud moments quieter and quiet ones louder. All are off until you choose them.
+- Display page: brightness, contrast, gamma and saturation, and a help for colour blindness in three kinds. Untouched, the picture is exactly as before.
+- Three presets on the Display page: Light, Balanced and Best. "Least delay" sets what makes your presses show soonest.
+- "Test the controllers" on the Controls page shows what each controller sends, and its battery.
+- F3 says whether the graphics card or the processor holds the frame rate back.
+- Pictures between the game's frames come evenly on displays of 90, 144 or 165 Hz. A graphics card that can't manage all of them draws fewer, evenly spaced, before it gives them up.
+- Phones and tablets that get hot or save their battery leave out the pictures between the game's frames. Without a controller, an Android phone's own motor gives the rumble.
+- If the drive or network folder with the game's files goes away, the game waits, says so, and goes on when it is back.
+- A screenshot with little graphics memory left is left out; it could end the game.
+- Settings cut short by a power cut or a full disk come back as they were at the last good start.
+- A key or stick that hangs as the settings menu closes no longer keeps all others from working.
+- Full screen moved to another display takes that display's refresh rate.
+- Rumble: a controller that is taken away while it rumbles stops, and short knocks are no longer lost.
+- The open settings menu asks much less of the graphics card while nothing changes.
+- New shaders are saved as the settings menu opens and at the end, less often in play, and the window closes at once when you quit.
+- Graphics memory of AMD FSR, SMAA and the pictures between frames is given back a few seconds after you switch them off.
+- Texture packs: PNG files are read by a faster way. Screenshots and dumped textures no longer hold up the game.
+- A troubleshooting page (docs/troubleshooting.md): what the launcher's and the game's messages mean and what helps.
+
 ## [0.4.0] - 2026-12-27
 
 - The settings menu and the hint at the start call Back and Start by the names on your controller: View and Menu, or Create and Options, instead of an Xbox 360 controller's.
