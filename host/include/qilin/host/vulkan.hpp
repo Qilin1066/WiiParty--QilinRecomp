@@ -13,6 +13,7 @@
 #include <vulkan/vulkan_beta.h>  // VK_KHR_portability_subset
 #endif
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <span>
@@ -229,6 +230,21 @@ ImageMemoryCounts image_memory_counts();
 // (and an execution and memory dependency on all earlier work on the queue).
 void transition(VkCommandBuffer cmd, VkImage image, VkImageLayout from, VkImageLayout to,
                 VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT);
+// The synchronization2 barrier of one layout change.
+VkImageMemoryBarrier2 image_barrier(VkImage image, VkImageLayout from, VkImageLayout to,
+                                    VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT);
+// Layout changes gathered and made in one command (Double Dash's). Each barrier command is a stop of its own for the
+// GPU, and `transition` waits for all earlier work and holds back all later work; here each image names
+// the stages that touched it last (NONE: nothing in flight does) and those that use it next.
+class ImageBarriers {
+public:
+    void add(VkImage image, VkImageLayout from, VkImageLayout to, VkPipelineStageFlags2 after, VkPipelineStageFlags2 before);
+    void flush(VkCommandBuffer cmd);  // (nothing gathered: no command)
+
+private:
+    std::array<VkImageMemoryBarrier2, 6> barriers_;
+    uint32_t count_ = 0;
+};
 bool is_depth(VkFormat format);
 // A 4-byte-a-pixel colour image in TRANSFER_SRC_OPTIMAL layout, read back as
 // its bytes, row by row with no padding (F9's capture). Waits for the GPU:

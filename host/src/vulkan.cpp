@@ -1074,7 +1074,7 @@ void Image::destroy(const Gpu& gpu) {
     *this = {};
 }
 
-void transition(VkCommandBuffer cmd, VkImage image, VkImageLayout from, VkImageLayout to, VkImageAspectFlags aspect) {
+VkImageMemoryBarrier2 image_barrier(VkImage image, VkImageLayout from, VkImageLayout to, VkImageAspectFlags aspect) {
     VkImageMemoryBarrier2 b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
     b.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
     b.srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT;
@@ -1086,11 +1086,66 @@ void transition(VkCommandBuffer cmd, VkImage image, VkImageLayout from, VkImageL
     b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     b.image = image;
     b.subresourceRange = {aspect, 0, VK_REMAINING_MIP_LEVELS, 0, 1};
+    return b;
+}
+
+void ImageBarriers::add(VkImage image, VkImageLayout from, VkImageLayout to, VkPipelineStageFlags2 after, VkPipelineStageFlags2 before) {
+    if (count_ == barriers_.size()) die("too many layout changes in one command");
+    VkImageMemoryBarrier2& b = barriers_[count_++] = image_barrier(image, from, to);
+    b.srcStageMask = after, b.dstStageMask = before;
+    // (What an image is discarded from has no writes to wait for, and a stage of none takes no access.)
+    if (after == VK_PIPELINE_STAGE_2_NONE || from == VK_IMAGE_LAYOUT_UNDEFINED) b.srcAccessMask = VK_ACCESS_2_NONE;
+    if (before == VK_PIPELINE_STAGE_2_NONE) b.dstAccessMask = VK_ACCESS_2_NONE;
+}
+void ImageBarriers::flush(VkCommandBuffer cmd) {
+    if (!count_) return;
+    VkDependencyInfo d{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+    d.imageMemoryBarrierCount = count_;
+    d.pImageMemoryBarriers = barriers_.data();
+    vkCmdPipelineBarrier2(cmd, &d);
+    count_ = 0;
+}
+
+void transition(VkCommandBuffer cmd, VkImage image, VkImageLayout from, VkImageLayout to, VkImageAspectFlags aspect) {
+    const VkImageMemoryBarrier2 b = image_barrier(image, from, to, aspect);
     VkDependencyInfo d{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
     d.imageMemoryBarrierCount = 1;
     d.pImageMemoryBarriers = &b;
     vkCmdPipelineBarrier2(cmd, &d);
 }
+
+namespace {
+// Memory the CPU reads (cached where there is some) for a copy of an image; none while the graphics card or the
+// computer has none left: a screenshot then fails, and the game goes on.
+Buffer try_read_back(const Gpu& gpu, VkDeviceSize size) {
+    Buffer b;
+    b.size = size;
+    VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+    bci.size = size;
+    bci.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    VkResult r = vkCreateBuffer(gpu.device, &bci, nullptr, &b.buffer);
+    if (r == VK_SUCCESS) {
+        VkMemoryRequirements req;
+        vkGetBufferMemoryRequirements(gpu.device, b.buffer, &req);
+        VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+        mai.allocationSize = req.size;
+        constexpr VkMemoryPropertyFlags kCoherent = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+        r = VK_ERROR_OUT_OF_HOST_MEMORY;
+        for (const VkMemoryPropertyFlags want : {kCoherent | VK_MEMORY_PROPERTY_HOST_CACHED_BIT, kCoherent})
+            for (uint32_t i = 0; i < gpu.memory.memoryTypeCount && out_of_memory(r); ++i) {
+                if (!(req.memoryTypeBits & (1u << i)) || (gpu.memory.memoryTypes[i].propertyFlags & want) != want) continue;
+                mai.memoryTypeIndex = i;
+                r = vkAllocateMemory(gpu.device, &mai, nullptr, &b.memory);
+            }
+        if (r == VK_SUCCESS) r = vkBindBufferMemory(gpu.device, b.buffer, b.memory, 0);
+        if (r == VK_SUCCESS) r = vkMapMemory(gpu.device, b.memory, 0, VK_WHOLE_SIZE, 0, &b.mapped);
+        if (r == VK_SUCCESS) return b;
+    }
+    b.destroy(gpu);
+    if (!out_of_memory(r) && r != VK_ERROR_MEMORY_MAP_FAILED) check(r, "a picture's read-back");
+    return {};
+}
+}  // namespace
 
 std::vector<uint8_t> read_image(const Gpu& gpu, const Image& image, VkImageLayout source_layout) {
     if (!image.image || image.width == 0 || image.height == 0) return {};
@@ -1099,7 +1154,8 @@ std::vector<uint8_t> read_image(const Gpu& gpu, const Image& image, VkImageLayou
         image.format != VK_FORMAT_R8G8B8A8_SRGB && image.format != VK_FORMAT_B8G8R8A8_SRGB && image.format != VK_FORMAT_A2B10G10R10_UNORM_PACK32 &&
         image.format != VK_FORMAT_A2R10G10B10_UNORM_PACK32)
         return {};
-    Buffer out = Buffer::host_visible(gpu, VkDeviceSize{image.width} * image.height * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+    Buffer out = try_read_back(gpu, VkDeviceSize{image.width} * image.height * 4);
+    if (!out.mapped) return {};
     VkCommandPoolCreateInfo pci{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
     pci.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
     pci.queueFamilyIndex = gpu.family;
