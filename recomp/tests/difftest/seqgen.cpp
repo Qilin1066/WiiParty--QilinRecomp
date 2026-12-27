@@ -270,9 +270,13 @@ std::vector<uint32_t> make_callee() {
     std::vector<uint32_t> w;
     const bool framed = below(2) == 0, multiple = framed && below(4) == 0;
     const unsigned saved = 14 + below(3);
+    // Keep the row that saves r25-r31 outside random stack stores (including dcbz).
+    // Those registers keep test addresses in mapped memory even after a nested call.
+    const int32_t frame_size = multiple ? 4096 : 96;
+    const int32_t row_offset = 3072;
     if (framed) {
-        w.push_back(d_form(37, 1, 1, -96));                                     // stwu r1, -96(r1)
-        w.push_back(multiple ? d_form(47, 14, 1, 16) : d_form(36, saved, 1, 88));  // stmw r14, 16(r1) / stw rN, 88(r1)
+        w.push_back(d_form(37, 1, 1, -frame_size));                                     // stwu r1, -96(r1)
+        w.push_back(multiple ? d_form(47, 14, 1, row_offset) : d_form(36, saved, 1, 88));  // stmw r14 / stw rN
     }
     const unsigned n = 1 + below(10);
     for (unsigned k = 0; k < n; ++k) {
@@ -284,8 +288,8 @@ std::vector<uint32_t> make_callee() {
         w.insert(w.begin() + at + (framed ? 2 : 0), bc(cond_bo(), below(32), static_cast<int32_t>(over) + 1));
     }
     if (framed) {
-        w.push_back(multiple ? d_form(46, 14, 1, 16) : d_form(32, saved, 1, 88));  // lmw r14, 16(r1) / lwz rN, 88(r1)
-        w.push_back(d_form(14, 1, 1, 96));                                      // addi r1, r1, 96
+        w.push_back(multiple ? d_form(46, 14, 1, row_offset) : d_form(32, saved, 1, 88));  // lmw r14 / lwz rN
+        w.push_back(d_form(14, 1, 1, frame_size));                                      // addi r1, r1, 96
     }
     w.push_back(kBlr);
     return w;
