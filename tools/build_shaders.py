@@ -72,6 +72,7 @@ SHADERS = [
 HOST_SHADERS = [
     ("present.vert", "kPresentVert", []),
     ("plain.frag", "kPlainFrag", []),
+    ("flat.frag", "kFlatFrag", []),
     ("crt.frag", "kCrtFrag", []),
 ]
 # SMAA's three passes, each a vertex and a fragment shader from the one source; FSR's two.
@@ -81,6 +82,7 @@ POST_SHADERS = [
 ] + [
     ("fsr.comp", "kFsrEasu", ["-DEASU"]),
     ("fsr.comp", "kFsrRcas", ["-DRCAS"]),
+    ("fsr.comp", "kFsrRcasDraw", ["-DRCAS", "-DDRAW", "-S", "frag"]),
 ]
 # FSR 3's motion vectors: the scene's draws again (renderer.cpp, draw_motion).
 FSR3_SHADERS = [

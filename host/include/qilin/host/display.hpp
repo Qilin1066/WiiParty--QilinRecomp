@@ -142,6 +142,8 @@ public:
     // Show the last picture again (for a menu over a paused game). Not
     // counted in frame_times().
     void present_again();
+    // Waits up to `ms` for an event: at once when a key, the mouse or the window has one, within 8 ms of a controller's.
+    void rest(unsigned ms);
     // The time until the next new picture isn't a frame time (the game stood still on purpose: a scripted
     // pause). Not counted in frame_times().
     void skip_frame_time();
@@ -163,6 +165,11 @@ public:
     // Headless: the last frame presented, as RGBA8 at the target's size.
     std::vector<uint8_t> read_back();
     const std::string& device_name() const;
+    // The program's pipeline cache (the renderer's, kept on disk), for the window's own pipelines made from
+    // now on: some phones' drivers keep none themselves and compiled SMAA's and FSR's again at every start.
+    // Null again before the cache is destroyed.
+    void set_pipeline_cache(VkPipelineCache cache);
+    VkPipelineCache pipeline_cache() const;
     // FSR 1 needs compute shaders on the queue that draws.
     bool fsr_available() const;
 
