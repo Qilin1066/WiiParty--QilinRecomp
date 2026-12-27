@@ -25,7 +25,6 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 - A screenshot with little graphics memory left is left out; it could end the game.
 - Settings cut short by a power cut or a full disk come back as they were at the last good start.
 - A key or stick that hangs as the settings menu closes no longer keeps all others from working.
-- Full screen moved to another display takes that display's refresh rate.
 - Rumble: a controller that is taken away while it rumbles stops, and short knocks are no longer lost.
 - The open settings menu asks much less of the graphics card while nothing changes.
 - New shaders are saved as the settings menu opens and at the end, less often in play, and the window closes at once when you quit.

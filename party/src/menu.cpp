@@ -280,7 +280,7 @@ bool Menu::handle(const void* event) {
     const SDL_Event& e = *static_cast<const SDL_Event*>(event);
     if (e.type == SDL_EVENT_LOCALE_CHANGED && s_.menu_language == 0) qilin::text::choose_language(0);
     if (!ok_) return false;
-    if (e.type != SDL_EVENT_partyPAD_SENSOR_UPDATE && e.type != SDL_EVENT_JOYSTICK_UPDATE_COMPLETE && e.type != SDL_EVENT_partyPAD_UPDATE_COMPLETE)
+    if (e.type != SDL_EVENT_GAMEPAD_SENSOR_UPDATE && e.type != SDL_EVENT_JOYSTICK_UPDATE_COMPLETE && e.type != SDL_EVENT_GAMEPAD_UPDATE_COMPLETE)
         active_ms_ = SDL_GetTicks();
     const bool lost_focus = e.type == SDL_EVENT_WINDOW_FOCUS_LOST || e.type == SDL_EVENT_WILL_ENTER_BACKGROUND ||
                             e.type == SDL_EVENT_DID_ENTER_BACKGROUND;

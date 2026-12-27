@@ -236,7 +236,6 @@ uint32_t Controls::controls_held(uint32_t pad_buttons, const host::Display* disp
 
 void Controls::release_all(host::Display* display) {
     wait_release_ = true, waiting_since_.reset();
-    analog_wait_since_.reset();
     {
         std::lock_guard lock(g_input_lock);
         for (auto& samples : g_real_samples) samples.clear();

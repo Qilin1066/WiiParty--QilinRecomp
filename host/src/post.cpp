@@ -13,6 +13,7 @@
 
 #include "fsr_constants.hpp"
 #include "post_shaders.inc"
+#include "qilin/program_name.hpp"
 #include "shaders.inc"
 
 namespace qilin::host {
@@ -328,7 +329,7 @@ Post::Result Post::prepare(VkImageView source, uint32_t w, uint32_t h, bool smaa
         if (!made) {
             for (Image& im : smaa_images_) im.destroy(gpu);
             smaa_refused_ = kAskAgain;
-            if (!std::exchange(smaa_refusal_said_, true)) note("no graphics memory for SMAA at %ux%u: the picture is shown without it", w, h);
+            if (!std::exchange(smaa_refusal_said_, true)) say_line("no graphics memory for SMAA at %ux%u: the picture is shown without it", w, h);
             return prepare(source, w, h, false, fsr, out_w, out_h, sharpness, target, still, colours);
         }
         smaa_refusal_said_ = false;
@@ -348,7 +349,7 @@ Post::Result Post::prepare(VkImageView source, uint32_t w, uint32_t h, bool smaa
         if (!sized(fsr_images_[0], true, out_w, out_h, kFormat, usage) || !sized(fsr_images_[1], !draws, out_w, out_h, kFormat, usage)) {
             for (Image& im : fsr_images_) im.destroy(gpu);  // no graphics memory for them: without FSR
             fsr_refused_ = kAskAgain;
-            if (!std::exchange(fsr_refusal_said_, true)) note("no graphics memory for FSR 1 at %ux%u: the picture is shown without it", out_w, out_h);
+            if (!std::exchange(fsr_refusal_said_, true)) say_line("no graphics memory for FSR 1 at %ux%u: the picture is shown without it", out_w, out_h);
             return prepare(source, w, h, smaa, false, out_w, out_h, sharpness, target, still, colours);
         }
         fsr_refusal_said_ = false;

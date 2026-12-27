@@ -1839,14 +1839,14 @@ int main(int argc, char** argv) {
         // Every second: the retrace rate follows the display (it may have moved, or changed mode).
         if (display) {
             static auto next_match = std::chrono::steady_clock::time_point{};
-            static bool spared = false;  // (a hot phone, or its battery mode)
+            static bool eased = false;  // (a hot phone, or its battery mode)
             auto t = std::chrono::steady_clock::now();
             if (t >= next_match) {
                 next_match = t + std::chrono::seconds(1);
                 (void)party::phone::look();
-                if (const bool now_spared = party::phone::hot() || party::phone::saving(); now_spared != spared) {
-                    spared = now_spared;
-                    rt::log("the device %s", spared ? "is hot or saves its battery: fewer pictures between the game's frames, for now" : "has cooled down");
+                if (const bool now_spared = party::phone::hot() || party::phone::saving(); now_spared != eased) {
+                    eased = now_spared;
+                    rt::log("the device %s", eased ? "is hot or saves its battery: fewer pictures between the game's frames, for now" : "has cooled down");
                 }
 #if defined(QILIN_ANDROID)
                 wish_refresh(settings.frame_rate != party::FrameRate::original,
