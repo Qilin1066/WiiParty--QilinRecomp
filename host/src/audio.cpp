@@ -20,6 +20,7 @@
 namespace qilin::host {
 
 namespace {
+AudioShape unpack_shape(uint32_t bits) { return {(bits & 256) != 0, (bits & 512) != 0, int(bits & 255) - 100}; }
 // SDL counts its subsystems' users without a lock: the settings menu lists the devices (main thread)
 // while the sound thread may reopen its device, each starting and stopping SDL's audio.
 std::mutex g_audio_subsystem;
@@ -196,6 +197,9 @@ void AudioOut::adopt_shared_stream(SDL_AudioStream* stream) {
     pause_faded_.store(paused_, std::memory_order_relaxed);
     dry_.store(false, std::memory_order_relaxed);
     transitions_.set_rate(rate_);
+    shaper_.set_rate(rate_);
+    applied_shape_ = shape_.load(std::memory_order_relaxed);
+    shaper_.jump(unpack_shape(applied_shape_));
     gain_ramp_.set_rate(rate_);
     gain_ramp_.jump(gain_.load(std::memory_order_relaxed));  // (no callback yet: nothing sounding)
     discontinuity_ = false;
@@ -342,8 +346,12 @@ void AudioOut::feed(SDL_AudioStream* stream, int bytes) {
     if (bytes <= 0) return;
     const size_t frames = (static_cast<size_t>(bytes) + 3) / 4;
     callbacks_.fetch_add(1, std::memory_order_relaxed);
+    if (const uint32_t shape = shape_.load(std::memory_order_relaxed); shape != applied_shape_) {
+        applied_shape_ = shape;
+        shaper_.set(unpack_shape(shape));
+    }
     // SDL copies the span before returning and the stream lock keeps it valid.
-    if (!discontinuity_ && transitions_.steady_sound() && gain_ramp_.unity() && pause_ramp_.unity()) {
+    if (!discontinuity_ && transitions_.steady_sound() && shaper_.idle() && gain_ramp_.unity() && pause_ramp_.unity()) {
         if (const int16_t* samples = queue_.try_take_contiguous(frames)) {
             transitions_.remember_last_pair(samples + 2 * frames - 2);
             if (!SDL_PutAudioStreamData(stream, band_limit_.process(samples, frames, 2), static_cast<int>(frames * 4))) mark_failed("cannot queue samples");
@@ -361,6 +369,7 @@ void AudioOut::feed(SDL_AudioStream* stream, int bytes) {
     // runs on through the gap rather than keeping old sound for when it ends.
     transitions_.process(feeding_.data(), n, frames, discontinuity_);
     discontinuity_ = false;
+    shaper_.process(feeding_.data(), frames);
     gain_ramp_.process(feeding_.data(), frames);
     pause_ramp_.process(feeding_.data(), frames);  // (a pause's or a close's fade)
     if (pause_ramp_.now() == 0.0f) pause_faded_.store(true, std::memory_order_relaxed);
@@ -455,6 +464,7 @@ void AudioOut::push(const int16_t* lr, size_t frames, unsigned rate) {
             queue_.resample(rate_, rate);
             rate_ = rate;
             transitions_.retime(rate_);
+            shaper_.set_rate(rate_);
             gain_ramp_.set_rate(rate_);
             pause_ramp_.set_rate(rate_);
             band_limit_.set(rate_, device_rate_);
@@ -500,6 +510,10 @@ void AudioOut::hold_for_dry_moments(std::chrono::steady_clock::time_point now, d
     set_device_period(device_period_ms_);
     say_line("sound: %s: %.0f ms queued ahead now",
                  more ? "the queue keeps running dry, so more is held" : "no gap for a while, so less is held again", target_ms_);
+}
+
+void AudioOut::set_shape(const AudioShape& s) {
+    shape_.store(uint32_t(std::clamp(s.balance, -100, 100) + 100) | (s.mono ? 256u : 0u) | (s.night ? 512u : 0u), std::memory_order_relaxed);
 }
 
 void AudioOut::set_volume(unsigned percent, bool muted) {
