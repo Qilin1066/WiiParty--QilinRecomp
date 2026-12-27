@@ -13,6 +13,7 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 
 ## [Unreleased]
 
+- Load PNG images with short repeating patterns faster.
 - Skip the gamma calculation when copying a picture at gamma 1.0.
 
 - An interrupted save restoration can finish after its staged file has been moved.
