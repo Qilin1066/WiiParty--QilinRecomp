@@ -64,6 +64,10 @@ bool unlimited();
 // gives 2): the blend spans them all. At one, the phase reached 1 halfway and the motion froze.
 double phase(uint64_t arrived_ns, uint64_t now_ns, unsigned ticks = 1);
 
+// The same for between_clock.hpp: the n above, or 0 where the display's rate isn't a whole multiple.
+unsigned steps();
+inline constexpr double kGameTickNs = 1e9 / 60.0;  // the retrace's 60 a second
+
 // ---- blending (renderer.cpp)
 
 // A model's matrix in two frames (three rows of four), taken apart so that what turns

@@ -106,7 +106,7 @@ private:
     bool wait_release_ = false;
     // Every button let go but a stick or trigger still off centre: since when (unset: not so). One that
     // rests there (drift, a trigger resting at mid-range) stops holding the gate after a moment.
-    std::optional<std::chrono::steady_clock::time_point> analog_wait_since_;
+    std::optional<std::chrono::steady_clock::time_point> waiting_since_;
     bool focused_ = true;  // the window had the input focus at the last update
     int scene_ = -1;       // the game's scene at the last update (logged as it changes)
     std::array<Player, 4> players_;

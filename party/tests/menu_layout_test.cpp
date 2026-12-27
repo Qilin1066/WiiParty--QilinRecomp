@@ -41,6 +41,10 @@ std::vector<Display::Controller> Display::controllers() const { return {{"a", "X
 const std::vector<std::string>& Display::refused_pads() { return impl_->refused; }
 void Display::reset_player_order() {}
 bool Display::focused() const { return true; }
+VkPipelineCache Display::pipeline_cache() const { return VK_NULL_HANDLE; }
+bool Display::pad_connected(int place) const { return place == 0; }
+uint32_t Display::player_controller_instance(int) const { return 0; }
+std::string Display::player_controller_name(int) const { return "DualSense Edge Wireless Controller"; }
 bool Display::cursor_hidden() const { return false; }
 bool Display::fsr_available() const { return true; }
 std::vector<std::string> Display::monitors() const { return {"DELL U2723QE", "LG TV"}; }
@@ -49,6 +53,7 @@ bool Display::fullscreen() const { return true; }
 void Display::set_fullscreen(bool) {}
 void Display::set_picture(const Picture&) {}
 const Picture& Display::picture() const { return impl_->picture; }
+PadState Display::pad_state(int) const { return {}; }
 WiiRemoteState Display::wii_remote(int) const { return {}; }
 void Display::rumble(bool) {}
 void Display::set_rumble_strength(unsigned) {}

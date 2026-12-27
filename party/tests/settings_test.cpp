@@ -32,6 +32,8 @@ bool same(const party::Settings& a, const party::Settings& b) {
         a.anisotropy != b.anisotropy || a.msaa != b.msaa || a.fsr3 != b.fsr3 || a.fsr3_frame_generation != b.fsr3_frame_generation || a.draw_distance != b.draw_distance || a.lod_bias != b.lod_bias || a.true_color != b.true_color || a.vsync != b.vsync || a.low_latency != b.low_latency || a.gpu != b.gpu || a.rumble != b.rumble || a.second_player != b.second_player || a.speaker != b.speaker || a.speaker_spread != b.speaker_spread ||
         a.controller1 != b.controller1 || a.controller2 != b.controller2 || a.stick_threshold != b.stick_threshold ||
         a.trigger_threshold != b.trigger_threshold || a.pointer_deadzone != b.pointer_deadzone || a.rumble_strength != b.rumble_strength ||
+        a.brightness != b.brightness || a.contrast != b.contrast || a.gamma != b.gamma || a.saturation != b.saturation ||
+        a.colour_aid != b.colour_aid || a.colour_aid_strength != b.colour_aid_strength || a.muted != b.muted || a.mono != b.mono || a.balance != b.balance || a.night_mode != b.night_mode ||
         a.volume != b.volume || a.mute_unfocused != b.mute_unfocused || a.language != b.language || a.widescreen != b.widescreen || a.sound != b.sound ||
         a.aspect_w != b.aspect_w || a.aspect_h != b.aspect_h || a.aspect_auto != b.aspect_auto || a.hud != b.hud || a.sound_device != b.sound_device || a.sound_latency_ms != b.sound_latency_ms || a.hud_placement != b.hud_placement || a.hud_inset_x != b.hud_inset_x || a.hud_inset_y != b.hud_inset_y || a.frame_rate != b.frame_rate || a.menu_size != b.menu_size || a.menu_language != b.menu_language ||
         a.window_width != b.window_width || a.window_height != b.window_height || a.window_x != b.window_x || a.window_y != b.window_y ||
@@ -283,7 +285,8 @@ int main() {
         s.vsync = false, s.gpu = "AMD Radeon RX 6600", s.rumble = false, s.second_player = 2, s.speaker = false, s.speaker_spread = false, s.language = 3, s.widescreen = false, s.sound = 0;
         s.controller1 = "guid:n:70616431:0", s.controller2 = "guid:n:70616432:0";
         s.stick_threshold = 20, s.trigger_threshold = 30, s.pointer_deadzone = 10, s.rumble_strength = 45;
-        s.volume = 65, s.mute_unfocused = true;
+        s.volume = 65, s.mute_unfocused = true, s.muted = true, s.mono = true, s.balance = -35, s.night_mode = true;
+        s.brightness = 110, s.contrast = 90, s.gamma = 120, s.saturation = 80, s.colour_aid = 2, s.colour_aid_strength = 60;
         s.window_width = 1920, s.window_height = 1080, s.window_x = -1820, s.window_y = 40, s.window_maximized = true;
         s.pause_unfocused = true, s.pause_on_disconnect = true, s.pause_asleep = false;
         s.smaa = true, s.fsr = true, s.sharpness = 35;
@@ -616,6 +619,24 @@ int main() {
                   return party::parse_settings(std::string(std::istreambuf_iterator<char>(in), {}), reread, e) && same(reread, kept);
               }(),
               "and wiiparty.ini is written back clean");
+        // A file the power cut left empty or full of zeros: the last good start's settings are back.
+        for (const std::string& lost : {std::string{}, std::string(300, '\0')}) {
+            check(same(party::load_settings(dir), kept) && std::filesystem::exists(dir / "wiiparty.ini.last"), "a good start keeps a copy of the settings");
+            { std::ofstream(dir / "wiiparty.ini", std::ios::binary) << lost; }
+            problems.clear();
+            check(same(party::load_settings(dir, &problems), kept) && problems.size() == 1, "a damaged settings file: the last good one is back, and said");
+            check(same(party::load_settings(dir), kept) && std::filesystem::exists(dir / "wiiparty.ini.damaged") == !lost.empty(),
+                  "in the file too, the damaged one kept unless it was empty");
+        }
+        // Cut short in the middle of a line: the same, for the lines after it are gone.
+        {
+            std::ifstream in(dir / "wiiparty.ini", std::ios::binary);
+            const std::string whole((std::istreambuf_iterator<char>(in)), {});
+            in.close();
+            { std::ofstream(dir / "wiiparty.ini", std::ios::binary | std::ios::trunc) << whole.substr(0, whole.size() / 2 - (whole[whole.size() / 2 - 1] == '\n')); }
+            problems.clear();
+            check(same(party::load_settings(dir, &problems), kept) && problems.size() == 1, "a settings file cut short: the last good one is back, and said");
+        }
         // A folder nothing can be written in (here: "inside" a file): the defaults, and the game goes on.
         { std::ofstream(dir / "not-a-folder") << "x"; }
         problems.clear();

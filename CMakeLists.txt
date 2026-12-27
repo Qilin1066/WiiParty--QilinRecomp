@@ -377,7 +377,7 @@ if(QILIN_HOST)
         qilin_fetch_file(${pin_url} "${QILIN_POST_SOURCES}/${pin_path}" ${pin_hash})
     endforeach()
     add_library(qilin_host STATIC host/src/vulkan.cpp host/src/display.cpp host/src/post.cpp host/src/fsr_constants.cpp
-                host/src/audio.cpp host/src/thread_priority_desktop.cpp host/src/paths.cpp host/src/image.cpp host/src/capture.cpp host/src/cache_file.cpp host/src/quit_request.cpp
+                host/src/audio.cpp host/src/thread_priority_desktop.cpp host/src/paths.cpp host/src/image.cpp host/src/png_read.cpp host/src/png_write.cpp host/src/capture.cpp host/src/cache_file.cpp host/src/quit_request.cpp
                 host/src/screen_dark.cpp
                 host/src/fsr3/fsr3_upscale.cpp host/src/fsr3/fsr3_fg.cpp host/src/fsr3/fsr3_inputs.cpp)
     # (host/src/fsr3: AMD FSR 3's upscaler, frame generation and inputs, which the renderer runs.)
@@ -386,6 +386,12 @@ if(QILIN_HOST)
     if(QILIN_IOS)
         target_sources(qilin_host PRIVATE host/src/ios.cpp host/src/moltenvk.cpp)
     endif()
+    # The PNG reader and writer, against SDL's.
+    add_executable(qilin_image_test host/tests/image_test.cpp)
+    target_link_libraries(qilin_image_test PRIVATE qilin_host SDL3::SDL3-static qilin_warnings)
+    qilin_tool(qilin_image_test)
+    add_test(NAME qilin_image_test COMMAND qilin_image_test)
+    set_tests_properties(qilin_image_test PROPERTIES TIMEOUT 60)
     # Vulkan structures are written {sType} with the rest zeroed: that's the idiom, not a mistake.
     # (On the sources, so it comes after -Wextra on the command line.)
     if(NOT MSVC)
@@ -450,6 +456,8 @@ if(QILIN_HOST)
         set_source_files_properties(party/tests/render_test.cpp party/src/renderer.cpp PROPERTIES COMPILE_OPTIONS -Wno-missing-field-initializers)
     endif()
     add_test(NAME party_render_test COMMAND party_render_test)
+    add_test(NAME party_render_test_fsr3 COMMAND party_render_test --fsr3-test)
+    set_tests_properties(party_render_test_fsr3 PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
     add_test(NAME party_render_test_lost_device COMMAND party_render_test --lost-device)
     set_tests_properties(party_render_test_lost_device PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 1500)
     add_test(NAME party_render_test_scaled_copy COMMAND party_render_test --scaled-copy-test)
@@ -480,7 +488,7 @@ if(QILIN_HOST)
     set(QILIN_GRAPHICS_TEST_ENV "" CACHE STRING "Extra environment for the tests that draw (VAR=value;...)")
     if(QILIN_GRAPHICS_TEST_ENV)
         set_property(TEST qilin_vktest qilin_padtest party_render_test party_render_test_ubershader
-                     party_render_test_specialized party_render_test_full_vertices party_render_test_msaa party_no_dual_source_test party_render_test_scaled_copy party_render_test_lost_device APPEND PROPERTY ENVIRONMENT ${QILIN_GRAPHICS_TEST_ENV})
+                     party_render_test_specialized party_render_test_full_vertices party_render_test_msaa party_no_dual_source_test party_render_test_scaled_copy party_render_test_lost_device party_render_test_fsr3 APPEND PROPERTY ENVIRONMENT ${QILIN_GRAPHICS_TEST_ENV})
     endif()
 
     # The downloads' launcher, `Play <game>` (Windows: .exe; macOS: the
@@ -618,7 +626,7 @@ add_test(NAME qilin_fine_condition_test COMMAND qilin_fine_condition_test)
 set_tests_properties(qilin_fine_condition_test PROPERTIES TIMEOUT 60)
 # A capture's files, the PNG and tar writers (capture.cpp), read back by an independent reading of
 # each format (from Ridge Racer 7's and Mario Kart: Double Dash!!'s).
-add_executable(qilin_capture_test host/tests/capture_test.cpp host/src/capture.cpp)
+add_executable(qilin_capture_test host/tests/capture_test.cpp host/src/capture.cpp host/src/png_write.cpp)
 target_include_directories(qilin_capture_test PRIVATE host/include)
 target_link_libraries(qilin_capture_test PRIVATE qilin_warnings)
 qilin_tool(qilin_capture_test)
@@ -821,7 +829,7 @@ endif()
 # that says which game it is (party/games/select.cpp, -DRP_GAME=<name>).
 set(party_runtime_sources party/src/save_history.cpp party/src/mii_db.cpp party/src/main.cpp party/src/boot.cpp party/src/os.cpp party/src/nwc24.cpp party/src/dvd.cpp party/src/vi.cpp
     party/src/threads.cpp party/src/sc.cpp party/src/gpu.cpp party/src/video.cpp party/src/wpad.cpp party/src/nand.cpp party/src/hw.cpp party/src/dsp.cpp
-    party/src/ax.cpp party/src/recorder.cpp party/src/hud.cpp party/src/enhance.cpp party/src/interp.cpp party/src/mtxtag.cpp party/src/texture.cpp party/src/pack_names.cpp
+    party/src/ax.cpp party/src/recorder.cpp party/src/hud.cpp party/src/enhance.cpp party/src/interp.cpp party/src/mtxtag.cpp party/src/phone.cpp party/src/texture.cpp party/src/pack_names.cpp
     party/src/renderer.cpp party/src/settings.cpp party/src/restart.cpp party/src/profile.cpp party/src/menu.cpp party/src/mii_editor.cpp party/src/priority.cpp host/src/thread_priority.cpp
     party/src/motion.cpp party/src/controls.cpp party/src/rom_font.cpp party/src/exec.cpp party/src/modules.cpp party/src/sdk_party.cpp
     party/src/coroutines.cpp)

@@ -38,6 +38,7 @@ public final class GameActivity extends SDLActivity {
     static native void nativeResumed(boolean resumed);
     static native int nativeUiState();
     static native void nativeSettings();
+    static native void nativeSaving(boolean saving);
     private TouchControls controls;
     private Button settings;
     private boolean touch;
@@ -75,6 +76,7 @@ public final class GameActivity extends SDLActivity {
         }
     };
     private final Runnable refresh = new Runnable() {
+        private int passes;
         @Override public void run() {
             if (controls == null || isFinishing()) return;
             int state=nativeUiState();
@@ -83,6 +85,11 @@ public final class GameActivity extends SDLActivity {
             String caption=open ? "Close" : "Settings";
             if (!caption.contentEquals(settings.getText())) settings.setText(caption);
             handler.postDelayed(this,33);
+            // The phone's battery saver, looked at each second: the game leaves out pictures it can do without.
+            if (passes++ % 30 == 0) {
+                android.os.PowerManager power=getSystemService(android.os.PowerManager.class);
+                nativeSaving(power != null && power.isPowerSaveMode());
+            }
         }
     };
     @Override protected void onCreate(Bundle state) {

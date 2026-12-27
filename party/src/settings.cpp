@@ -27,19 +27,21 @@ constexpr const char* kControlNames[kControlCount] = {
     "up", "down", "left", "right", "one", "two", "a", "plus", "minus", "home",
     "b", "c", "z", "stick_up", "stick_down", "stick_left", "stick_right",
     "swing_left", "swing_right", "swing_up", "swing_down", "thrust", "nunchuk_thrust", "flick", "shake",
-    "twist_left", "twist_right", "tilt_forward", "tilt_back", "sideways", "recentre"};
+    "twist_left", "twist_right", "tilt_forward", "tilt_back", "sideways", "recentre", "mute"};
 constexpr const char* kControlLabels[kControlCount] = {
     "Up", "Down", "Left", "Right", "1", "2", "A", "+", "-", "Home",
     "B (trigger)", "Nunchuk C", "Nunchuk Z", "Nunchuk stick up", "Nunchuk stick down", "Nunchuk stick left", "Nunchuk stick right",
     "Swing left", "Swing right", "Swing up (bowl, underhand)", "Swing down (overhead)", "Thrust (punch, cue)",
     "Nunchuk thrust (left punch)", "Flick up (pull, jump)", "Shake", "Twist left", "Twist right",
     "Tilt forward (lean on)", "Tilt back (guard up)",
-    "Hold sideways (switch)", "Point at the middle"};
+    "Hold sideways (switch)", "Point at the middle",
+    "Sound off or on"};
 struct PadName {
     const char* name;   // in the file
     const char* label;  // in the menu
     uint32_t bit;
 };
+constexpr const char* kColourAids[] = {"off", "protan", "deutan", "tritan"};
 constexpr PadName kPadNames[] = {
     {"Up", "Pad Up", host::kPadUp},       {"Down", "Pad Down", host::kPadDown},  {"Left", "Pad Left", host::kPadLeft},
     {"Right", "Pad Right", host::kPadRight}, {"A", "Pad A", host::kPadA},           {"B", "Pad B", host::kPadB},
@@ -289,6 +291,9 @@ static bool read_legacy_preset(Settings& s, const std::string& name) {
         // No SMAA (a full-screen pass of three, each reading the picture again) and no FSR (two more).
         s.scale = 1, s.anisotropy = 1, s.msaa = 1, s.vsync = true, s.smaa = false, s.fsr = false;
         s.true_color = name == "low-end";  // original: the console's 18-bit colour and its dither; low-end: 24 bits (no cost)
+    } else if (name == "balanced") {  // twice the console's, for most computers
+        s.scale = 2, s.anisotropy = 4, s.msaa = 4, s.vsync = true, s.smaa = false, s.fsr = false;
+        s.true_color = true;
     } else if (name == "desktop") {  // a desktop GPU: 3x (1920x1584 frame buffer), 16x anisotropic, 4x MSAA
         s.scale = 0, s.anisotropy = 16, s.msaa = 4, s.vsync = true;  // scale: auto (the screen's height)
         s.true_color = true;
@@ -304,7 +309,7 @@ void apply_preset(Settings& s, const std::string& name) {
     s.fsr3 = Fsr3::off;
     s.fsr3_frame_generation = false;
     s.aspect_w = s.aspect_h = 0;
-    s.aspect_auto = desktop;
+    s.aspect_auto = name != "low-end";
     s.frame_rate = desktop ? FrameRate::display : FrameRate::original;
 }
 
@@ -314,12 +319,21 @@ void reset_picture(Settings& s) {
     s.hud = d.hud, s.hud_placement = d.hud_placement, s.hud_inset_x = d.hud_inset_x, s.hud_inset_y = d.hud_inset_y;
     s.scaling = d.scaling, s.smooth = d.smooth, s.smaa = d.smaa, s.fsr = d.fsr, s.sharpness = d.sharpness;
     s.look = d.look, s.scanlines = d.scanlines, s.mask = d.mask;
+    s.brightness = d.brightness, s.contrast = d.contrast, s.gamma = d.gamma, s.saturation = d.saturation;
+    s.colour_aid = d.colour_aid, s.colour_aid_strength = d.colour_aid_strength;
     s.scale = d.scale, s.anisotropy = d.anisotropy, s.msaa = d.msaa;
     s.fsr3 = d.fsr3, s.fsr3_frame_generation = d.fsr3_frame_generation;
     s.draw_distance = d.draw_distance, s.lod_bias = d.lod_bias, s.true_color = d.true_color;
     s.vsync = d.vsync, s.low_latency = d.low_latency, s.variable_refresh = d.variable_refresh;
     s.frame_rate = d.frame_rate, s.frame_rate_hz = d.frame_rate_hz;
     s.texture_load = d.texture_load;
+}
+
+void least_delay(Settings& s) {
+    s.vsync = false;
+    s.low_latency = true;               // (for when vsync is put back)
+    s.frame_rate = FrameRate::original;  // (pictures between the frames come a frame later)
+    s.fsr3_frame_generation = false;
 }
 
 host::Picture picture_of(const Settings& s) {
@@ -332,6 +346,8 @@ host::Picture picture_of(const Settings& s) {
     p.look = s.look;
     p.scanlines = float(s.scanlines) / 100.0f;
     p.mask = float(s.mask) / 100.0f;
+    p.brightness = uint8_t(s.brightness), p.contrast = uint8_t(s.contrast), p.gamma = uint8_t(s.gamma), p.saturation = uint8_t(s.saturation);
+    p.colour_aid = host::ColourAid(std::min(s.colour_aid, 3u)), p.colour_aid_strength = uint8_t(s.colour_aid_strength);
     p.vsync = s.vsync;
     p.low_latency = s.low_latency;
     p.match_refresh = false;  // the game's fullscreen setting uses the desktop mode
@@ -548,6 +564,21 @@ bool parse_lines(const std::string& text, Settings& out, std::vector<std::string
                 else return fail("look is plain or crt");
             } else if (name == "scanlines") {
                 if (!number(s.scanlines, 0, 100)) return false;
+            } else if (name == "brightness") {
+                if (!number(s.brightness, 50, 150)) return false;
+            } else if (name == "contrast") {
+                if (!number(s.contrast, 50, 150)) return false;
+            } else if (name == "gamma") {
+                if (!number(s.gamma, 50, 200)) return false;
+            } else if (name == "saturation") {
+                if (!number(s.saturation, 0, 200)) return false;
+            } else if (name == "colour_aid") {
+                unsigned k = 0;
+                while (k < std::size(kColourAids) && v != kColourAids[k]) ++k;
+                if (k == std::size(kColourAids)) return fail("\"" + value + "\" isn't a colour_aid: off, protan, deutan or tritan");
+                s.colour_aid = k;
+            } else if (name == "colour_aid_strength") {
+                if (!number(s.colour_aid_strength, 0, 100)) return false;
             } else if (name == "mask") {
                 if (!number(s.mask, 0, 100)) return false;
             } else if (name == "internal_scale") {
@@ -654,7 +685,7 @@ bool parse_lines(const std::string& text, Settings& out, std::vector<std::string
                 if (!boolean(s.pause_unfocused)) return false;
             } else {
                 return fail("[display] has no '" + name +
-                            "' (fullscreen monitor aspect hud hud_placement hud_inset_x hud_inset_y scaling smooth smaa fsr sharpness look scanlines mask internal_scale anisotropy msaa fsr3 fsr3_frame_generation draw_distance texture_lod_bias true_color vsync low_latency frame_rate gpu "
+                            "' (fullscreen monitor aspect hud hud_placement hud_inset_x hud_inset_y scaling smooth smaa fsr sharpness look scanlines mask brightness contrast gamma saturation colour_aid colour_aid_strength internal_scale anisotropy msaa fsr3 fsr3_frame_generation draw_distance texture_lod_bias true_color vsync low_latency frame_rate gpu "
                             "performance_overlay menu_size menu_language variable_refresh texture_dump texture_load window_width window_height window_x window_y "
                             "window_maximized pause_unfocused)");
             }
@@ -695,6 +726,18 @@ bool parse_lines(const std::string& text, Settings& out, std::vector<std::string
         if (name == "pointer_deadzone") { if (!number(s.pointer_deadzone, 0, 95)) return false; return true; }
         if (name == "rumble_strength") { if (!number(s.rumble_strength, 0, 100)) return false; return true; }
         if (name == "volume") { if (!number(s.volume, 0, 100)) return false; return true; }
+        if (name == "muted") { if (!boolean(s.muted)) return false; return true; }
+        if (name == "mono") { if (!boolean(s.mono)) return false; return true; }
+        if (name == "night_mode") { if (!boolean(s.night_mode)) return false; return true; }
+        if (name == "balance") {
+            const bool left = v.starts_with('-');
+            unsigned x = 0;
+            ok = v.size() > (left ? 1u : 0u) && v.size() <= 4;
+            for (size_t k = left ? 1 : 0; k < v.size(); ++k) ok = ok && std::isdigit(static_cast<unsigned char>(v[k])), x = x * 10 + unsigned(v[k] - '0');
+            if (!ok || x > 100) return fail("balance is a whole number from -100 (left only) to 100 (right only)");
+            s.balance = left ? -int(x) : int(x);
+            return true;
+        }
         if (name == "mute_unfocused") { if (!boolean(s.mute_unfocused)) return false; return true; }
         if (name == "pause_on_disconnect") { if (!boolean(s.pause_on_disconnect)) return false; return true; }
         if (name == "pause_asleep") { if (!boolean(s.pause_asleep)) return false; return true; }
@@ -851,6 +894,15 @@ std::string settings_text(const Settings& s) {
         "look = " + (s.look == host::Look::crt ? "crt" : "plain") + "\n"
         "scanlines = " + std::to_string(s.scanlines) + "\n"
         "mask = " + std::to_string(s.mask) + "\n"
+        "# The picture's colours in percent, 100 the game's own: brightness and contrast 50 to 150, gamma 50 to 200\n"
+        "# (higher: lighter shadows), saturation 0 to 200. colour_aid: off, or protan, deutan or tritan for weak red,\n"
+        "# green or blue; its strength 0 to 100.\n"
+        "brightness = " + std::to_string(s.brightness) + "\n"
+        "contrast = " + std::to_string(s.contrast) + "\n"
+        "gamma = " + std::to_string(s.gamma) + "\n"
+        "saturation = " + std::to_string(s.saturation) + "\n"
+        "colour_aid = " + kColourAids[std::min(s.colour_aid, 3u)] + "\n"
+        "colour_aid_strength = " + std::to_string(s.colour_aid_strength) + "\n"
         "# The game's resolution, as a multiple of the Wii's 640x528: 1 to 8, or auto (the smallest that fills\n"
         "# the screen line for line). Higher is sharper and needs a faster GPU: the GPU's work grows with the\n"
         "# square (8x is 64 times 1x's pixels). PARTY_SCALE in the environment overrides it.\n"
@@ -926,6 +978,12 @@ std::string settings_text(const Settings& s) {
         "# Playback volume and optional muting while another window has focus.\n"
         "volume = " + std::to_string(s.volume) + "\n"
         "mute_unfocused = " + b(s.mute_unfocused) + "\n"
+        "# No sound, the volume kept (the control \"mute\" switches it). mono: the same in both ears. balance: -100 (left\n"
+        "# only) to 100 (right only). night_mode: loud moments quieter and quiet ones louder.\n"
+        "muted = " + b(s.muted) + "\n"
+        "mono = " + b(s.mono) + "\n"
+        "balance = " + std::to_string(s.balance) + "\n"
+        "night_mode = " + b(s.night_mode) + "\n"
         "# Open the settings menu (pausing the game) when a controller that was playing is disconnected.\n"
         "pause_on_disconnect = " + b(s.pause_on_disconnect) + "\n"
         "# The settings menu opens, pausing the game, when the computer has slept (a laptop's lid opened again).\n"
@@ -1021,6 +1079,16 @@ std::map<std::string, std::string> setting_lines(const Settings& s) {
     }
     return out;
 }
+// Nothing in it, or zeros: the power went as it was written, or the disk lost it. (UTF-16 has zeros too, by twos.)
+bool damaged_text(std::string_view text) {
+    if (text.starts_with("\xff\xfe") || text.starts_with("\xfe\xff")) return false;
+    return text.find_first_not_of(" \t\r\n") == text.npos || text.find(std::string_view("\0\0\0\0", 4)) != text.npos;
+}
+// The start of the last good copy, broken off in a line: the disk was full, or the power went.
+bool torn_text(std::string_view text, std::string_view good) {
+    return good.size() > text.size() && !text.ends_with('\n') && good.starts_with(text);
+}
+std::filesystem::path beside(std::filesystem::path file, const char* ending) { return file += ending; }
 }  // namespace
 
 std::vector<std::string> changed_settings(const Settings& s) {
@@ -1100,7 +1168,25 @@ Settings load_settings(const std::filesystem::path& folder, std::vector<std::str
         Settings s;
         std::string error;
         seen(file, text);
+        // Damaged: every setting was at its default, the controls too. The file as the last good start
+        // read it instead (kept below), the damaged one beside it.
+        const std::filesystem::path last = beside(file, ".last");
+        if (std::string good; damaged_text(text) || !text.ends_with('\n')) {
+            bool none = false;
+            if (qilin::settings_io::read_text(last, good, none) && !damaged_text(good) && (damaged_text(text) || torn_text(text, good)) && parse_settings(good, s, error)) {
+                if (!text.empty()) (void)qilin::rt::write_file_atomically(beside(file, ".damaged"), text);
+                (void)save_settings(folder, s);
+                qilin::rt::log("settings: %s was damaged (empty, zeros or cut short): the last good start's are back", qilin::utf8_path(file).c_str());
+                if (problems) problems->push_back(qilin::utf8_path(file.filename()) + " was damaged: your settings are back as they were at the last good start.");
+                return s;
+            }
+            s = {}, error.clear();
+        }
         if (parse_settings(text, s, error)) {
+            if (std::string kept; !damaged_text(text)) {
+                bool none = false;
+                if (!qilin::settings_io::read_text(last, kept, none) || kept != text) (void)qilin::rt::write_file_atomically(last, text);
+            }
             qilin::rt::log("settings: read %s", qilin::utf8_path(file).c_str());
             return s;
         }

@@ -530,7 +530,10 @@ void WPADRead(Cpu& c) {
 
 // ---- rumble
 void WPADControlMotor(Cpu& c) {  // (chan, cmd): 1 on, 0 off
-    if (here(c.r[3])) g_rumble[c.r[3]].store(g_motor_enabled && c.r[4] == 1, std::memory_order_relaxed);
+    if (!here(c.r[3])) return;
+    const bool on = g_motor_enabled && c.r[4] == 1;
+    if (on) g_rumble_knock[c.r[3]].store(true, std::memory_order_release);
+    g_rumble[c.r[3]].store(on, std::memory_order_relaxed);
 }
 void WPADEnableMotor(Cpu& c) {
     g_motor_enabled = c.r[3] != 0;

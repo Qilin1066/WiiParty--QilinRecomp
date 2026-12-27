@@ -440,6 +440,25 @@ int main(int argc, char** argv) {
         ++failures;
     }
 
+    // The disc's whole folder away for a moment (a drive pulled and put back): the read waits for it.
+    {
+        party::g_open_files.close_all();
+        std::error_code moved;
+        fs::rename(folder/"files", folder/"away", moved);
+        bool said = false;
+        std::thread back([&] {
+            for (int i = 0; i < 400 && !said; ++i) said = party::disc_folder_away(), std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            std::error_code ec;
+            fs::rename(folder/"away", folder/"files", ec);
+        });
+        bool read = false;
+        try { read = party::read_file(cpu, 0x12, buffer, 8, 0) == 8; } catch (const std::runtime_error&) {}
+        back.join();
+        if (moved || !read || !said || party::disc_folder_away() || std::memcmp(qilin::rt::guest_ptr(buffer), "BBBBBBBB", 8) != 0) {
+            std::fprintf(stderr, "FAIL a read did not wait for the disc's folder to come back\n");
+            ++failures;
+        }
+    }
     // A file shorter than the disc says (an extraction cut short) stops at once, not after the
     // 6.3 s of tries meant for a drive that stopped answering.
     {

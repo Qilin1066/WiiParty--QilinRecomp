@@ -50,6 +50,8 @@ public:
     void discard_held();
     const interp::Blender::Counts& pairing() const;
     double between_gpu_ms() const;
+    // Since the start: the graphics card's time for the pictures between, and how many of them were timed.
+    void between_gpu(uint64_t& ns, uint64_t& timed) const;
     // The EFB's resolution drawn at: the constructor's, or less where the graphics card hadn't the memory for it.
     unsigned scale() const;
     // The latest external frame buffer copied to `address` (in
@@ -86,10 +88,19 @@ public:
     // matrices with this one's), else given back to the recorder.
     void finished(std::unique_ptr<gx::Frame> frame);
     unsigned max_msaa() const;  // the device's most (1: none)
+    // Whether FSR 3 holds its GPU memory: made and in use, or turned off under five seconds ago
+    // (then given back; made again when it's turned on).
+    bool fsr3_holding() const;
+    // Whether the pictures between frames hold theirs: given back after ten seconds of frames without any.
+    bool between_holding() const;
     EfbTraffic efb_traffic() const;  // (the thread that renders)
     // Write the pipeline cache and the keys met since the last save, now (the
     // program is about to end without its destructors).
     void save_now();
+    // The same behind the game's back, when there is something new: as the settings menu opens.
+    void save_soon();
+    // The pipelines' cache, for the window's own (host::Display::set_pipeline_cache).
+    VkPipelineCache pipeline_cache() const;
     // Tests: where the driver's answer is taken for VK_ERROR_DEVICE_LOST: the next work given to the GPU,
     // the middle of the next frame's draws and copies, or every pipeline made from now on, on any thread.
     enum class LoseAt : uint8_t { never, submit, middle, pipeline };

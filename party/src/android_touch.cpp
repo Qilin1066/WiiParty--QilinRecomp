@@ -5,6 +5,8 @@
 #include <cstdint>
 #if defined(QILIN_ANDROID)
 #include <jni.h>
+
+#include "phone.hpp"
 #endif
 
 namespace party::android_touch {
@@ -74,6 +76,9 @@ JNIEXPORT jint JNICALL Java_io_github_qilin1066_wiiparty_GameActivity_nativeUiSt
 }
 JNIEXPORT void JNICALL Java_io_github_qilin1066_wiiparty_GameActivity_nativeSettings(JNIEnv*, jclass) {
     party::android_touch::request_menu();
+}
+JNIEXPORT void JNICALL Java_io_github_qilin1066_wiiparty_GameActivity_nativeSaving(JNIEnv*, jclass, jboolean saving) {
+    party::phone::set_saving(saving);
 }
 }
 #endif

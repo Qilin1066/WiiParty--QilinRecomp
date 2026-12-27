@@ -56,6 +56,8 @@ public:
     // Open and showing: the main loop shows the paused picture under it
     // (present_again) and gives the game no input.
     bool is_open() const { return open_; }
+    // Open, and nothing pressed or moved for a while: it is drawn a few times a second until something is.
+    bool resting() const;
     // The window closed with the menu open: its changes kept, as closing the menu keeps them.
     void save_if_open() {
         if (open_) save(), (void)mii_save_pending();
@@ -112,6 +114,7 @@ private:
     void save();  // the settings, with the window's full screen as it is now
     void draw_menu();
     void controls_page();
+    void test_controllers();
     void display_page();
     void game_page();
     void draw_hint();
@@ -136,6 +139,7 @@ private:
     qilin::host::Display& display_;
     Settings& s_;
     std::filesystem::path folder_;
+    uint64_t active_ms_ = 0;  // the open menu's last input
     bool ok_ = false, opening_ = false, open_ = false, quit_ = false, close_asked_ = false;
     bool focus_next_ = false;  // focus the settings window at the next draw (each visit's first)
     bool sdl_backend_ = false, vulkan_backend_ = false;

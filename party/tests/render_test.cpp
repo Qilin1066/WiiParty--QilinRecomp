@@ -507,6 +507,38 @@ void copy_filter(Target& t, Gx& g) {
               std::to_string(c) + " " + std::to_string(d) + " (255 191 63 0)");
 }
 
+// --fsr3-test: FSR 3 turned off gives its GPU memory back once it has stayed off for 300 frames (it
+// kept it for the rest of the run), and turned on again draws as before. (A process of its own: the
+// texture cache is the process's, and a renderer made after another meets its textures.)
+void fsr3_release(host::Gpu& gpu) {
+    Target t(gpu, 2);  // (native FSR 3 needs twice the console's resolution)
+    Gx g;
+    g.setup();
+    auto frame = [&](uint8_t r) {
+        quad(g, 0, 0, 640, 528, -0.5f, r, 40, 90);
+        return t.finish(g);
+    };
+    t.renderer.set_fsr3(party::Fsr3::native, false, 0.8f);
+    auto px = frame(200);
+    if (!t.renderer.fsr3_holding()) {
+        std::puts("render_test: FSR 3 isn't on this device: its release isn't checked");
+        return;
+    }
+    check(near(at(px, 320, 264), 200, 40, 90), "FSR 3 on: the quad drawn (" + rgb(at(px, 320, 264)) + ")");
+    t.renderer.set_fsr3(party::Fsr3::off, false, 0.8f);
+    for (int i = 0; i < 299; ++i) frame(100);
+    check(t.renderer.fsr3_holding(), "FSR 3 just turned off keeps its memory (turned on again soon, nothing to make again)");
+    px = frame(120);
+    check(!t.renderer.fsr3_holding(), "FSR 3 off for 300 frames: its GPU memory given back");
+    check(near(at(px, 320, 264), 120, 40, 90), "the frame it was given back in drawn (" + rgb(at(px, 320, 264)) + ")");
+    t.renderer.set_fsr3(party::Fsr3::native, false, 0.8f);
+    px = frame(60);
+    check(t.renderer.fsr3_holding() && near(at(px, 320, 264), 60, 40, 90),
+          "FSR 3 on again: made again, the quad drawn (" + rgb(at(px, 320, 264)) + ")");
+    t.renderer.set_fsr3(party::Fsr3::off, false, 0.8f);
+    frame(0);
+}
+
 void scaled_copy_filter(host::Gpu& gpu) {
     Target t(gpu, 2);
     Gx g;
@@ -1163,6 +1195,12 @@ void replay_changes(Target& t, Gx& g) {
     check(t.between(0.5f).empty(), "resuming interpolation never blends across a gap in history");
     frame(0.8f, true);
     check(!t.between(0.5f).empty(), "the next consecutive frame resumes interpolation");
+    // Pictures between turned off for ten seconds of frames: their memory is given back, and asked for again.
+    const auto before = t.between(0.5f);
+    for (int i = 0; i < 601; ++i) frame(0.8f, false);
+    check(!t.renderer.between_holding(), "no pictures between frames for 600 frames: their GPU memory given back");
+    frame(0.6f, true), frame(0.8f, true);
+    check(!before.empty() && t.between(0.5f) == before && t.renderer.between_holding(), "a picture between is the same after its images went and came back");
     t.renderer.discard_held();
     check(!t.renderer.held() && t.between(0.5f).empty(), "a mode change clears replay before a new frame arrives");
     frame(1.0f, true), frame(1.2f, true);
@@ -3365,6 +3403,11 @@ int main(int argc, char** argv) {
     std::printf("device: %s (logic ops %s, wide lines %s, large points %s)\n", gpu.name.c_str(), gpu.logic_op ? "yes" : "no",
                 gpu.wide_lines ? "yes" : "no", gpu.large_points ? "yes" : "no");
     gx::set_rendering(true);
+    if (argc >= 2 && std::strcmp(argv[1], "--fsr3-test") == 0) {
+        fsr3_release(gpu);
+        gpu.destroy();
+        return g_failures ? 1 : 0;
+    }
     if (argc >= 2 && std::strcmp(argv[1], "--lost-device") == 0) {
         lost_device(gpu);
         gpu.destroy();

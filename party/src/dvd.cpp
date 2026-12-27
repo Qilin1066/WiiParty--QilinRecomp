@@ -389,6 +389,11 @@ void read_following(uint64_t at, uint8_t* out, uint32_t count) {
     }
 }
 
+std::atomic<bool> g_folder_away{false};  // a read waits for the disc's folder (disc_folder_away)
+bool files_folder_gone() {
+    std::error_code ec;
+    return !g_files_folder.empty() && !std::filesystem::is_directory(g_files_folder, ec);
+}
 bool file_missing(const std::filesystem::path& path) {
     std::error_code ec;
     const auto status = std::filesystem::status(path, ec);
@@ -481,6 +486,17 @@ bool read_bytes(const Read& r, uint8_t* out, std::string& failure) {
                 length, offset, e.path.c_str(), r.prio, r.async ? "asynchronous" : "its thread waits", double(open_ns) / 1e6,
                 opened ? "" : " (kept open)", double(read_ns) / 1e6, static_cast<unsigned long long>(reads),
                 static_cast<unsigned long long>(g_open_files.opens()), static_cast<unsigned long long>(g_open_files.reopens()));
+    // The whole folder gone (a USB drive pulled, a network share away): the game waits for it, as the
+    // console waits for its disc, however long that is; the window goes on and says so (disc_folder_away).
+    const auto wait_for_folder = [&] {
+        while (!ok && files_folder_gone()) {
+            if (!g_folder_away.exchange(true)) rt::log("DVD: %s can't be reached: the game waits for it", qilin::utf8_path(g_files_folder).c_str());
+            while (files_folder_gone()) std::this_thread::sleep_for(std::chrono::milliseconds(250));
+            ok = read(why);
+        }
+        if (g_folder_away.exchange(false)) rt::log("DVD: the disc's folder is back");
+    };
+    wait_for_folder();
     if (!ok && file_missing(host)) {
         // Development, with part of a disc: PARTY_DEV_MISSING_FILES=<list> reads a missing file
         // as zeros and adds its name to the list (once), to find what a scene needs.
@@ -519,6 +535,7 @@ bool read_bytes(const Read& r, uint8_t* out, std::string& failure) {
         rt::log("DVD read of %u bytes at %u from %s failed (%s): trying again", length, offset, qilin::utf8_path(host).c_str(), why);
         std::this_thread::sleep_for(std::chrono::milliseconds(100u << attempt));  // 0.1 s, then twice as long: 6.3 s in all
         ok = read(why);
+        wait_for_folder();
     }
     if (!ok) failure = "DVD read from " + qilin::utf8_path(host) + ": " + why + " (the folder was removed, or the drive it is on stopped answering)";
     return ok;
@@ -978,6 +995,8 @@ const Hle kReplacements[] = {
 };
 
 }  // namespace
+
+bool disc_folder_away() { return g_folder_away.load(std::memory_order_relaxed); }
 
 std::span<const rt::Provided> dvd_replacements() {
     static const auto list = [] {

@@ -11,8 +11,12 @@
 #include <utility>
 #include <vector>
 
+#include "between_clock.hpp"
+#include "gpu_load.hpp"
 #include "hud.hpp"
 #include "interp.hpp"
+#include "phone.hpp"
+#include "tuning.hpp"
 
 // Only the Blender is exercised: no matrix-loader replacement is installed.
 namespace party::mtxtag {
@@ -438,6 +442,176 @@ void spinning_wheel() {
     check(sized, "a spinning wheel keeps its size between frames");
     check(smallest < 0.5f, "blended entry by entry, the wheel would have shrunk to under half");
 }
+struct Watched {
+    double worst = 0;       // the largest difference between a step of the game's time and the display's own, in ticks
+    double off = 0;         // the steps' usual difference (root mean square)
+    unsigned repeated = 0;  // pictures at the same moment as the one before
+    unsigned own = 0;       // pictures that are a frame itself (nothing drawn)
+    unsigned pictures = 0;
+};
+Watched watch(double hz, double jitter_ms, unsigned steps) {
+    constexpr double tick = 1001.0 / 60000.0 * 1e9;
+    const double refresh = steps ? tick / steps : 1e9 / hz;
+    interp::BetweenClock clock;
+    interp::SeenAt seen_at;
+    Watched w;
+    uint32_t random = 1;
+    const auto finished = [&](int64_t n) {
+        random = random * 1664525u + 1013904223u;
+        return 1e9 + double(n) * tick + (double(random >> 16) / 65535.0 * 2 - 1) * jitter_ms * 1e6;
+    };
+    int64_t newest = -1;
+    double next = finished(0), before = 0;
+    for (unsigned k = 0; k < unsigned(60 * hz); ++k) {
+        const double vblank = 1e9 + double(k) * refresh + 0.3e6;
+        while (next <= vblank) clock.frame(uint64_t(next), tick), next = finished(++newest + 1);
+        if (newest < 0) continue;
+        const uint64_t seen = seen_at(uint64_t(vblank + refresh), uint64_t(refresh));
+        const double phase = clock.phase(uint64_t(vblank), seen, tick, steps), shown = double(newest) + phase;
+        if (k > unsigned(hz)) {  // (settled within a second)
+            const double off = std::fabs(shown - before - refresh / tick);
+            w.worst = std::max(w.worst, off), w.off += off * off, ++w.pictures;
+            w.repeated += shown - before < 1e-6, w.own += phase == 1.0;
+        }
+        before = shown;
+    }
+    w.off = std::sqrt(w.off / w.pictures);
+    return w;
+}
+void even_pictures() {
+    char text[160];
+    const auto say = [&](double hz, const Watched& w) {
+        std::snprintf(text, sizeof text, "%.0f Hz: steps off by %.3f of a tick usually, %.3f at worst; %u of %u repeated", hz, w.off, w.worst, w.repeated, w.pictures);
+        return text;
+    };
+    for (const double hz : {90.0, 100.0, 144.0, 165.0}) {
+        const Watched still = watch(hz, 0, 0), lively = watch(hz, 1.5, 0);
+        check(still.worst < 0.02 && still.repeated == 0, say(hz, still));
+        check(lively.off < 0.05 && lively.repeated < lively.pictures / 200, say(hz, lively));
+    }
+    for (const unsigned n : {2u, 3u, 4u}) {
+        const Watched w = watch(59.94 * n, 0.2, n), lively = watch(59.94 * n, 1.5, n);
+        check(w.worst < 1e-6 && w.repeated == 0 && w.own >= w.pictures / n - 1, say(59.94 * n, w));
+        check(lively.repeated < lively.pictures / 200, say(59.94 * n, lively));  // (found one look late in some ticks)
+    }
+    // The loop twice round between two vblanks, then not at all: each picture still has a refresh of its own.
+    interp::SeenAt seen;
+    const uint64_t p = 7'000'000;
+    check(seen(100 * p, p) == 100 * p && seen(100 * p, p) == 101 * p && seen(102 * p, p) == 102 * p && seen(102 * p + 9, p) == 103 * p && seen(120 * p, p) == 120 * p,
+          "pictures queued for the display are seen one a vblank");
+    // A machine that manages every second frame: the pictures move evenly over both ticks.
+    for (const unsigned n : {0u, 2u}) {
+        interp::BetweenClock half;
+        const double tick = 1e9 / 60, refresh = n ? tick / 2 : 1e9 / 144;
+        double next = 1e9, before = 0, worst = 0;
+        int newest = -1;
+        for (int i = 0; i < 1000; ++i) {
+            const double look = 1e9 + i * refresh + 3e5;
+            while (next <= look) half.frame(uint64_t(next), tick), next += 2 * tick, ++newest;
+            const double shown = newest + half.phase(uint64_t(look), uint64_t(look + refresh), tick, n);
+            if (i > 300) worst = std::max(worst, std::fabs(shown - before - refresh / (2 * tick)));
+            before = shown;
+        }
+        check(worst < 0.02, "a machine that manages every second frame moves evenly");
+    }
+    // A game slower than its rate, and a stop: the newest frame's tick never lies long before it.
+    interp::BetweenClock slow;
+    const double tick = 1e9 / 60;
+    uint64_t at = 1'000'000'000;
+    for (int i = 0; i < 100; ++i) slow.frame(at += 21'000'000, tick);
+    check(slow.phase(at, at, tick, 0) < 0.35, "a game at 48 frames a second: a new frame starts near the one before it");
+    slow.frame(at += 900'000'000, tick);
+    check(slow.phase(at, at, tick, 0) < 0.02, "after a stop the beat starts afresh");
+    check(interp::whole_refreshes(240, 120) == 2 && interp::whole_refreshes(144, 100) == 0 && interp::whole_refreshes(143.98, 72) == 2 && interp::whole_refreshes(0, 60) == 0,
+          "which rates are every few refreshes");
+    uint64_t present = 50 * p + 6'900'000;  // on a vblank, nearly
+    for (int i = 0; i < 200; ++i) present = interp::off_the_vblank(present + 2 * p + 1'000, 0, p);
+    const uint64_t in = present % p;
+    check(in > p / 8 && in < p * 3 / 8, "presents every second refresh settle well inside one");
+}
+// The steps a busy graphics card takes back and gives again (gpu_load.hpp).
+void gpu_load() {
+    using party::GpuLoad;
+    using Change = GpuLoad::Change;
+    // `n` seconds alike: the first change, and how many seconds it took.
+    const auto run = [](GpuLoad& g, unsigned n, unsigned frames, double gpu_ms, bool between, unsigned* took = nullptr, double hz = 60) {
+        for (unsigned i = 1; i <= n; ++i) {
+            GpuLoad::Second s;
+            s.frames = frames, s.gpu_ms = gpu_ms, s.field_hz = 60, s.picture_hz = hz, s.between = between && !g.off();
+            if (const Change c = g.second(s); c != Change::none) {
+                if (took) *took = i;
+                return c;
+            }
+        }
+        return Change::none;
+    };
+    {
+        GpuLoad g;
+        check(run(g, 600, 60, 15.0, true) == Change::none, "a GPU that keeps up loses nothing");
+        check(run(g, 600, 40, 9.0, true) == Change::none, "a game slowed by the processor loses no picture");
+        check(run(g, 600, 30, 20.0, true) == Change::none, "a scene that runs at 30 loses nothing on a GPU that manages 30");
+        check(run(g, 600, 0, 0.0, true) == Change::none, "a second without a frame (a load, a pause) counts for nothing");
+        check(run(g, 9, 35, 25.0, true) == Change::none, "a short slow stretch changes nothing");
+        check(run(g, 60, 35, 25.0, false) == Change::none, "without pictures between there is nothing to give up");
+    }
+    {
+        GpuLoad g;
+        unsigned took = 0;
+        check(run(g, 60, 35, 25.0, true, &took) == Change::drop && took == 10 && g.off(), "a card too slow for the game: no pictures between, after ten seconds");
+        check(run(g, 600, 60, 10.0, true, nullptr, 120) == Change::none, "no taking back what would only just fit");
+        check(run(g, 60, 60, 5.0, true, &took, 120) == Change::restore && took == 30 && !g.off(), "with room, they are back");
+        run(g, 60, 35, 25.0, true);
+        check(g.off() && run(g, 600, 60, 3.0, true) == Change::none, "given up again, they stay so: no switching to and fro");
+        g.reset();
+        check(!g.off(), "a setting chosen starts afresh");
+    }
+    {   // Pictures between by their cost: a frame of 8 ms and pictures of 4 ms on a 240 Hz display (20 ms for a tick of 16.7).
+        GpuLoad g;
+        double own = 8;
+        const auto play = [&](unsigned n, unsigned* took = nullptr) {
+            for (unsigned i = 1; i <= n; ++i) {
+                GpuLoad::Second s;
+                const double asked = 240.0 / g.share() / 60 - 1, fit = std::min(asked, (16.6 - own) / 4);
+                s.frames = 60, s.picture_hz = 240, s.between = !g.off(), s.picture_ms = 4;
+                s.gpu_ms = s.between ? own + fit * 4 : own, s.pictures = s.between ? unsigned(60 * (1 + fit)) : 60;
+                if (const Change c = g.second(s); c != Change::none) {
+                    if (took) *took = i;
+                    return c;
+                }
+            }
+            return Change::none;
+        };
+        unsigned took = 0;
+        check(play(60, &took) == Change::fewer && took == GpuLoad::kRaggedSeconds && g.share() == 2, "pictures that come when they are done: every second refresh, evenly");
+        check(play(600) == Change::none && !g.off(), "which fits, and stays");
+        own = 1;
+        check(play(60) == Change::none, "all of them are not tried where they wouldn't fit with room to spare");
+        own = 0.3;
+        check(play(60, &took) == Change::more && took == 30 && g.share() == 1, "with that room, all again");
+        own = 8;
+        check(play(60) == Change::fewer && g.share() == 2, "too much again");
+        own = 0.3;
+        check(play(600) == Change::none, "it stays so");
+        own = 14;
+        check(play(60) == Change::drop && g.off(), "a frame that leaves no room for any: none");
+        g.reset();
+        check(g.share() == 1, "a setting chosen starts afresh here too");
+    }
+}
+// A phone that is hot or saves its battery, and what the overlay says holds the pictures back.
+void ease_off_and_limits() {
+    namespace phone = party::phone;
+    check(!phone::hot_after(false, 2) && phone::hot_after(false, 3) && phone::hot_after(true, 2) && !phone::hot_after(true, 1),
+          "hot from severe on, cool again from light down");
+    check(phone::fewer_pictures(false, true, 90, 60) && phone::fewer_pictures(true, false, 120, 60) && phone::fewer_pictures(true, false, 0, 60) &&
+              !phone::fewer_pictures(true, false, 90, 60) && !phone::fewer_pictures(false, false, 120, 60),
+          "pictures between are left out in a battery mode, and on a hot phone unless they are few");
+    using party::Limit, party::what_limits;
+    check(what_limits(60, 60, 16, 5, 5) == Limit::none && what_limits(0, 60, 16, 5, 5) == Limit::none, "at the game's rate nothing holds it back");
+    check(what_limits(40, 60, 24, 5, 5) == Limit::graphics, "a card at work all the second is the limit");
+    check(what_limits(40, 60, 5, 24, 5) == Limit::processor && what_limits(40, 60, 5, 5, 24) == Limit::processor, "or either of the processor's threads");
+    check(what_limits(30, 60, 10, 10, 10) == Limit::none, "a scene that runs at half the rate has no limit");
+}
 }  // namespace
 
 // Nothing moved since the frame before (a paused scene): no pictures between, the frame is shown
@@ -462,6 +636,9 @@ void still_frames() {
 }
 
 int main() {
+    even_pictures();
+    gpu_load();
+    ease_off_and_limits();
     widened_interpolation();
     independent_views();
     texture_materials();

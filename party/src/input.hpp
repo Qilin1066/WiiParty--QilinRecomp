@@ -87,5 +87,13 @@ inline void publish_real_motion(const std::array<RemoteInput, kRemotes>& input,
 
 // Whether the guest wants each remote to rumble.
 inline std::array<std::atomic<bool>, kRemotes> g_rumble{};
+// A knock begun since the main thread last looked: one the game ended again before that is felt all the same.
+inline std::array<std::atomic<bool>, kRemotes> g_rumble_knock{};
+inline bool rumble_wanted(size_t remote) {
+    const bool knock = g_rumble_knock[remote].exchange(false, std::memory_order_acq_rel);
+    return g_rumble[remote].load(std::memory_order_relaxed) || knock;
+}
+// The player's mute control was pressed (controls.cpp; the main loop takes it).
+inline std::atomic<bool> g_mute_request{false};
 
 }  // namespace party

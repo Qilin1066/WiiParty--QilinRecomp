@@ -11,6 +11,7 @@
 
 #include "game.hpp"
 #include "input.hpp"
+#include "phone.hpp"
 #include "qilin/host/display.hpp"
 #include "qilin/rt/options.hpp"
 #include "qilin/rt/system.hpp"
@@ -234,7 +235,7 @@ uint32_t Controls::controls_held(uint32_t pad_buttons, const host::Display* disp
 }
 
 void Controls::release_all(host::Display* display) {
-    wait_release_ = true;
+    wait_release_ = true, waiting_since_.reset();
     analog_wait_since_.reset();
     {
         std::lock_guard lock(g_input_lock);
@@ -259,7 +260,8 @@ void Controls::release_all(host::Display* display) {
     for (Player& p : players_) {
         p.wind[0] = p.wind[1] = {};
     }
-    if (display) display->rumble(false);
+    for (auto& knock : g_rumble_knock) knock.store(false, std::memory_order_relaxed);
+    if (display) display->rumble(false), phone::rumble(false, 0);
 }
 
 void Controls::update(const Settings& s, host::Display* display, double seconds) {
@@ -537,6 +539,7 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
         for (const Point& p : points_[i])
             if (seconds >= p.at && seconds < p.at + 0.2) pl.point_x = p.x, pl.point_y = p.y;
         if (!pl.real && !wait_release_) r.turn = {ps.right_y * motion::kPi, 0, -ps.right_x * motion::kPi};
+        if (pressed & bit(kCtlMute)) g_mute_request.store(true, std::memory_order_relaxed);
         if (pressed & bit(kCtlRecentre)) {
             pl.point_x = pl.point_y = 0;
             pl.wheel_twist = 0;
@@ -616,22 +619,20 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
         pl.held_before = held;
     }
     if (wait_release_) {
-        // The buttons must be let go. A stick or trigger still off centre holds the gate too, but
-        // only for 1.5 s of wall time after the last button is let go (the game may be paused, so
-        // not game time): one that rests off centre (drift past the threshold, a trigger resting
-        // at mid-range) would otherwise keep every control from the game until the menu reopened.
+        // What was held as the menu closed (or as the focus came back) must be let go first. But a worn stick or
+        // trigger never rests, and a key or button may hang: after 1.5 s of wall time (the game's own may stand
+        // still) what is held counts as it is, where every control was kept from the game for good.
         using clock = std::chrono::steady_clock;
-        constexpr auto kAnalogWait = std::chrono::milliseconds(1500);
-        bool open = focused && !any_held;
-        if (!open || !analog_held) {
-            analog_wait_since_.reset();
-        } else {
-            const clock::time_point now = clock::now();
-            if (!analog_wait_since_) analog_wait_since_ = now;
-            open = now - *analog_wait_since_ >= kAnalogWait;
-            if (open) rt::log("controls: a stick or trigger still rests off centre after the menu: the game reads it again");
+        if (!focused) {
+            waiting_since_.reset();
+        } else if (!any_held && !analog_held) {
+            wait_release_ = false;
+        } else if (const clock::time_point now = clock::now(); !waiting_since_) {
+            waiting_since_ = now;
+        } else if (now - *waiting_since_ >= std::chrono::milliseconds(1500)) {
+            wait_release_ = false;
+            rt::log("controls: something is still held after the menu: the game reads it as it is");
         }
-        if (open) wait_release_ = false, analog_wait_since_.reset();
     }
     {
         std::lock_guard lock(g_input_lock);
@@ -639,10 +640,12 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
     }
     if (display) {
         if (place[0] == -1) {
-            display->rumble(s.rumble && g_rumble[0].load(std::memory_order_relaxed));
+            const bool on = rumble_wanted(0) && s.rumble;
+            display->rumble(on);
+            phone::rumble(on && display->controllers().empty(), s.rumble_strength);  // (a phone's own motor, without a controller)
         } else {
             for (size_t i = 0; i < kRemotes; ++i)
-                if (place[i] >= 0) display->rumble_pad(place[i], s.rumble && g_rumble[i].load(std::memory_order_relaxed));
+                if (place[i] >= 0) display->rumble_pad(place[i], rumble_wanted(i) && s.rumble);
         }
     }
 }
