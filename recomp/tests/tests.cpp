@@ -1822,6 +1822,52 @@ void test_lift() {
     CHECK(itail.ok && itail.code.contains("c.hooks->call(c, ctr & ~3u); return;"));
     const Lifted chain = lifted(0x80003180);  // falls into the next entry point
     CHECK(chain.ok && chain.code.contains("fn_80003184(c); return;"));
+    // The same with the row followed (lift_input, lifted): both stores, one test, no call. Not into code that isn't lifted.
+    const Lifted row = lift(lift_input(cfg, fs.at(0x80003180), [](uint32_t) { return true; }));
+    CHECK(row.ok && row.code.contains("if (is_slow_n(r11 - 8u, 8u)) [[unlikely]] {") && !row.code.contains("fn_80003184"));
+    CHECK(row.code.contains("write32_stack(m, r11 - 8u, r14);") && row.code.contains("write32_stack(m, r11 - 4u, r15);"));
+    CHECK(lift(lift_input(cfg, fs.at(0x80003180), [](uint32_t a) { return a != 0x80003184u; })).code == chain.code);
+    // Calls of a row done in place: of either entry, but not where the row isn't lifted code. LR is set as by the call.
+    const Lifted saves = lift(lift_input(cfg, fs.at(0x80003100), [](uint32_t) { return true; }));
+    CHECK(saves.ok && !saves.code.contains("fn_80003180(c)") && !saves.code.contains("fn_80003184(c)") && saves.code.contains("fn_80003140(c)"));
+    CHECK(saves.code.contains("write32(m, r11 - 8u, r14);\n    write32(m, r11 - 4u, r15);\n    } else {"));
+    CHECK(lift(lift_input(cfg, fs.at(0x80003100), [](uint32_t a) { return a != 0x80003184u; })).code.contains("fn_80003180(c)"));
+    LiftInput frame;  // addi r11,r1,32; bl _savegpr_30; blr: through the stack pointer, so no test; with a nop for the addi, one
+    frame.start = 0x80003000;
+    frame.insns = {{0x80003000, ppc::decode(0x39610020u)}, {0x80003004, ppc::decode(0x48000FFDu)}, {0x80003008, ppc::decode(0x4E800020u)}};
+    frame.is_function = [](uint32_t a) { return a == 0x80004000u; };
+    LiftInput no_frame = frame;
+    no_frame.insns[0].second = ppc::decode(0x60000000u);
+    for (LiftInput* in : {&frame, &no_frame})
+        calls_in_place(*in, [](uint32_t, bool& is_row) { return is_row = true, std::vector<ppc::Insn>{ppc::decode(0x93CBFFF8u), ppc::decode(0x93EBFFFCu)}; });
+    const std::string framed = lift(frame).code;
+    CHECK(framed.contains("lr = 0x80003008u;\n    write32_stack(m, r11 - 8u, r30);\n    write32_stack(m, r11 - 4u, r31);") && !framed.contains("is_slow_n("));
+    CHECK(lift(no_frame).code.contains("if (is_slow_n(r11 - 8u, 8u)) [[unlikely]] {"));
+    // A small function done in place (leaf_body): cmpwi r3,0; beqlr; bne +8; li r3,1; lwz r3,4(r3); blr.
+    std::vector<std::pair<uint32_t, ppc::Insn>> small;
+    for (const uint32_t w : {0x2C030000u, 0x4D820020u, 0x40820008u, 0x38600001u, 0x80630004u, 0x4E800020u})
+        small.emplace_back(0x80004000u + 4 * static_cast<uint32_t>(small.size()), ppc::decode(w));
+    const std::vector<ppc::Insn> body = leaf_body(0x80004000u, small);
+    CHECK(body.size() == 6 && body[1].word == 0x41820010u && body[2].word == 0x40820008u && body[5].word == 0x60000000u);
+    LiftInput leaf_call = no_frame;
+    leaf_call.insns = {{0x80003000, ppc::decode(0x48001001u)}, {0x80003004, ppc::decode(0x4E800020u)}};
+    leaf_call.not_calls.clear(), leaf_call.joins.clear(), leaf_call.rows.clear();
+    calls_in_place(leaf_call, [&body](uint32_t, bool&) { return body; });
+    const std::string in_place = lift(leaf_call).code;
+    CHECK(in_place.contains("lr = 0x80003004u;") && in_place.contains("goto L_00100014;") && in_place.contains("L_00100014:\n") && !in_place.contains("fn_80004000"));
+    // Not one that loops, calls, writes LR, traps or has more than 20 instructions.
+    for (const uint32_t w : {0x4082FFF8u, 0x48000101u, 0x7C6803A6u, 0x7FE00008u}) {
+        auto other = small;
+        other[3].second = ppc::decode(w);
+        CHECK(leaf_body(0x80004000u, other).empty());
+    }
+    small.assign(22, {0, ppc::decode(0x38630001u)});
+    for (size_t k = 0; k < small.size(); ++k) small[k].first = 0x80004000u + 4 * static_cast<uint32_t>(k);
+    small.back().second = ppc::decode(0x4E800020u);
+    CHECK(leaf_body(0x80004000u, small).empty());
+    small.erase(small.begin()), small[0].first = 0x80004000u;
+    for (size_t k = 0; k < small.size(); ++k) small[k].first = 0x80004000u + 4 * static_cast<uint32_t>(k);
+    CHECK(leaf_body(0x80004000u, small).size() == 21);
     // Floating point: ps0 locals, single-precision results in both halves.
     LiftInput fp;
     fp.start = 0x80003000;
@@ -2576,6 +2622,35 @@ void test_cfg_switches() {
             c.code.push_back(w);
         CHECK(proven_two(run_switch(c), 0x800032F0, 0x800032F8));
     }
+    // A loop around a switch whose table's upper half was set before it, in a register that held another address
+    // until then: found, unless a path that skips the lis comes to the loop too. The same with the lis above an
+    // earlier branch over it, where both ways to the loop hold it.
+    for (const int shape : {0, 1, 2}) {
+        const auto f = run_switch({{{0x80003260, shape == 2 ? 0x3CA08000u : 0x3CA08001u},  // lis r5,0x8001 (2: 0x8000)
+                                    {0x80003264, shape == 2 ? 0x60000000u : 0x38A50010u},  // addi r5,r5,0x10
+                                    {0x80003268, 0x2C850000},                              // cmpwi cr1,r5,0
+                                    {0x8000326C, shape ? P::bc(0x8000326C, 12, 6, shape == 1 ? 0x80003274 : 0x800032AC) : 0x60000000u},
+                                    {0x80003270, shape == 2 ? 0x60000000u : 0x3CA08000u},  // lis r5,0x8000
+                                    {0x80003274, 0x28030001},                              // cmplwi r3,1 (the loop's head)
+                                    {0x80003278, P::bc(0x80003278, 12, 1, 0x800032A0)},    // bgt default
+                                    {0x8000327C, 0x5460103A},                              // slwi r0,r3,2
+                                    {0x80003280, 0x38855040},                              // addi r4,r5,0x5040
+                                    {0x80003284, 0x7C04002E},                              // lwzx r0,r4,r0
+                                    {0x80003288, 0x7C0903A6},                              // mtctr r0
+                                    {0x8000328C, 0x4E800420},                              // bctr
+                                    {0x80003290, P::li(3, 0)},
+                                    {0x80003294, P::b(0x80003294, 0x800032A0)},
+                                    {0x80003298, P::li(3, 1)},
+                                    {0x8000329C, 0x60000000},
+                                    {0x800032A0, 0x2C060000},                            // cmpwi r6,0
+                                    {0x800032A4, P::bc(0x800032A4, 12, 0, 0x80003274)},  // blt, to the loop's head
+                                    {0x800032A8, 0x4E800020},
+                                    {0x800032AC, 0x3CC08001},                            // lis r6,0x8001
+                                    {0x800032B0, P::b(0x800032B0, 0x80003274)},
+                                    {0x800032B4, 0x3CA08001}, {0x800032B8, 0x4E800020}},  // (another value of r5, past it all)
+                                   {0x80003290, 0x80003298}});
+        CHECK(shape == 1 ? f && f->jtabs.empty() : proven_two(f, 0x80003290, 0x80003298));
+    }
     // The GameCube SDK's shape (GXSetVtxDescv): the table's whole address in a
     // register set before a loop that is entered by a jump to its condition
     // at the foot, so nothing on the straight line above the switch defines it.
@@ -2720,6 +2795,23 @@ void test_cfg_switches() {
         c.code.push_back({0x80003294, 0x3A730008});  // r19 steps by 8: not 4 * r24
         const auto f = run_switch(c);
         CHECK(f && f->jtabs.empty());
+    }
+    {
+        // The scaled index made from the other before the loop (slwi r19,r24,2), both counting down.
+        SwitchCase down{loop_scaled, {0x80003284, 0x8000328C}};
+        down.code.push_back({0x80003260, P::li(24, 5)});
+        down.code.push_back({0x80003264, 0x5713103A});  // slwi r19,r24,2
+        down.code.push_back({0x80003290, 0x3B18FFFF});  // addi r24,r24,-1
+        down.code.push_back({0x80003294, 0x3A73FFFC});  // addi r19,r19,-4
+        CHECK(proven_two(run_switch(down), 0x80003284, 0x8000328C));
+        SwitchCase apart = down;
+        apart.code.push_back({0x80003290, 0x3B180001});  // one up, the other down
+        const auto f = run_switch(apart);
+        CHECK(f && f->jtabs.empty());
+        SwitchCase other = down;
+        other.code.push_back({0x80003264, 0x56F3103A});  // slwi r19,r23,2: four times another register
+        const auto g = run_switch(other);
+        CHECK(g && g->jtabs.empty());
     }
 }
 
