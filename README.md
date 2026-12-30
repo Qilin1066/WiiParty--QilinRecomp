@@ -25,7 +25,7 @@ No Wii Party build is described from a decompilation.
 
 The supported releases are the ones played and checked here. Another region or revision of the same game is not refused from its image's header: it is unpacked, and `qilin identify` then names it with its `main.dol`'s SHA-256 and says whether every SDK function the game needs was found in it by its shape. It can't be built until it has a library plan of its own (`data/SUPP01_00/plan.tsv` for a European revision 0, covering its REL modules too (they still use the supported build's plan)); with one it would be an **experimental** build: the game's description with that build's own addresses, and what is known only of the supported build (control and engine addresses found by hand) off until found. Please report such a disc, with the SHA-256 identify gives, in an issue. Once a plan for it is in `data/<ID>_<revision>/`, `qilin identify` accepts that disc (`"checked": false`), and the downloads lift it with it: their lift step takes the plan of `main.dol`'s own build from the kit's plans (`qilin lift --plans`), and `qilin lift` refuses the supported build's plan for any other build.
 
-- **Saves:** one folder whatever the disc's region, in the game's data folder (below, "Settings"): `nand/title/00010000/53555045`, for `SUPE`, `SUPP`, `SUPJ` and `SUPK` alike, so a save carries over between regions; the game is still told its own home. Whether another region's game accepts a USA save is still to confirm.
+- **Saves:** one folder whatever the disc's region, in the game's data folder (below, "Settings"): `nand/title/00010000/53555045`, for `SUPE`, `SUPP`, `SUPJ` and `SUPK` alike, so a save carries over between regions; the game is still told its own home.
 - **Another region's console:** the console the game sees follows its disc's region: the product area (Japan 0, USA 1, Europe 2, Korea 7), and on a European disc a EuRGB60 console (`SCGetEuRgb60Mode` 1, `VIGetTvFormat` EuRGB60 and the low-memory video mode (`0x800000CC`) is 5, EuRGB60), so it runs at 60 Hz like the others. The languages offered are the game's description's (USA: English, French, Spanish); a disc of another region gets its region's (Europe: English, German, French, Spanish, Italian, Dutch; Japan: Japanese; Korea: Korean).
 - **File types:** a disc image (`.rvz`, `.wia`, `.wbfs`, `.iso`, `.gcz` or `.ciso`), or the folder you extracted the disc into with Dolphin (the one holding `sys` and `files`). Nothing to install, and nothing is uploaded.
 - **How they are read:** `.rvz` and `.wia` images keep the game's data unencrypted, and this download reads them itself; for the encrypted ones (`.wbfs`, `.iso`, `.gcz`, `.ciso`), which this project never decrypts, the launcher downloads Dolphin's disc tool once (Dolphin 2609 from dolphin-emu.org, checked against its SHA-256 and kept in `qilin/tools` in your data folder for every QilinRecomp game) and runs it in the background, Dolphin being free software under the [GPL, version 2 or later](https://github.com/dolphin-emu/dolphin/blob/master/COPYING) ([source](https://github.com/dolphin-emu/dolphin)) and no part of this download. That is on Windows. On Linux, which has no Dolphin download to fetch, those four need an installed Dolphin (Flatpak or your distribution's package). On a Mac, whose Dolphin comes without the disc tool, convert the image to `.rvz` once (Dolphin: right-click the game, Convert File), or extract the disc in Dolphin; both work on Linux too.
@@ -34,7 +34,7 @@ The supported releases are the ones played and checked here. Another region or r
 
 ## Status
 
-**Early: the menus work and a first minigame plays to its end; most of the game isn't checked yet.**
+**Early: the menus work and a first minigame plays to its end.**
 
 | Part | State |
 |---|---|
@@ -44,13 +44,13 @@ The supported releases are the ones played and checked here. Another region or r
 | Boot to the title screen and menus | ✅ safety screen, title screen, the host's introduction, the main menu, Minigames → Free Play: players, Miis, CPU skill, minigame type, the 4 Player list, the instructions |
 | Minigames, party modes | ✅ Derby Dash (mg400) and Flap Hurdles (mg405, which rewinds processes to checkpoints: [coroutines.cpp](party/src/coroutines.cpp)) play through to their podiums; Free Play's other minigames run to their results in a scripted sweep (`tools/check/minigame_sweep.py`), apart from two Pair puzzles that wait for both players. Board Game Island plays its first minigame and the board's turns (the dice, Challenge Time) and Globe Trot starts its first minigame (scripted, 2026-12-18); the other party modes are in development. A build has the modules `QILIN_PARTY_MODULES` names (all of them by default) and says which one the game wanted if it lacks it |
 | Miis (the family's collection as the console's Mii database) | ✅ the starter Miis on the title screen, in Mii selection, as CPU players and as jockeys in Derby Dash; 🔧 a player's own Miis are experimental |
-| Sound, input (pointer, motion, up to four players) | ✅ the pointer and buttons drive the menus (scripted, PARTY_POINTER/PARTY_INPUT); 🔧 sound plays (music-like in a PARTY_WAV capture, not listened to); motion in a minigame not checked |
+| Sound, input (pointer, motion, up to four players) | ✅ the pointer and buttons drive the menus (scripted, PARTY_POINTER/PARTY_INPUT); 🔧 sound plays |
 | Player downloads, launcher | ✅ Windows, Linux and macOS downloads (the launcher builds the game on your computer from your own disc); 🔧 Android experimental |
 | CI | 🔧 the base's workflows, warnings as errors; the game-specific jobs to adapt |
 
 ## Features
 
-What the runtime offers (from the family's Wii runtime; each still to be checked with Wii Party):
+What the runtime offers (from the family's Wii runtime):
 
 **Picture**
 

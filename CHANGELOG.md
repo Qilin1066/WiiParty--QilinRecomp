@@ -13,39 +13,33 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 
 ## [Unreleased]
 
+- This update builds the whole game once more, as at the first start; your saves and settings stay as they are.
 - A data folder deep in others on Windows (some 150 characters and more) no longer keeps every save after the first from being written.
 - "Restore and restart" in the middle of a save lets the game finish it first.
-- Closing the window over the settings menu in full screen keeps full screen for the next start.
-- With an unlimited frame rate, a graphics card at full work no longer loses its pictures between the game's frames while the game is on time, nor in a scene that runs at 30.
-- The notice that the game waits for its files comes back after another one took its place.
-- "Test the controllers": every button can be tried without the menu answering to it. Hold B (Circle) for a second to end the test. A full battery on the cable no longer reads as charging.
-- Light, Balanced and Best leave vsync as you set it.
-- Android: a touch control can no longer be put under the Settings button, and that button is in your language.
+- Putting an earlier save back that was cut off (a power cut, say) is finished at the next start.
 - Android: uninstalling the app offers to keep your saves.
-
-- Load PNG images with short repeating patterns faster.
-- Skip the gamma calculation when copying a picture at gamma 1.0.
-
-- An interrupted save restoration can finish after its staged file has been moved.
-- Android: choose where each touch control sits before playing.
-- On iPad, Low Power Mode can reduce optional frames.
-
+- Settings cut short by a power cut or a full disk come back as they were at the last good start.
+- If the drive or network folder with the game's files goes away, the game waits, says so, and goes on when it is back.
+- A screenshot with little graphics memory left is left out; it could end the game.
+- A short lack of memory while the compiled shaders are saved no longer ends the game.
+- A key or stick that hangs as the settings menu closes no longer keeps all others from working.
+- Rumble: a controller that is taken away while it rumbles stops, and short knocks are no longer lost.
+- Closing the window over the settings menu in full screen keeps full screen for the next start.
+- Android: the Settings button over the game is in your language.
+- Pictures between the game's frames come evenly on displays of 90, 144 or 165 Hz. A graphics card that can't manage all of them draws fewer, evenly spaced, before it gives them up.
+- Phones and tablets that get hot or save their battery (on an iPad: Low Power Mode) leave out the pictures between the game's frames.
 - Sound: "Sound off" in the settings, and a key or button of your choice for it (Controls page).
 - Sound for one ear, unequal ears or a quiet evening: the same sound on both sides (mono), a balance, and a night mode that makes loud moments quieter and quiet ones louder. All are off until you choose them.
 - Display page: brightness, contrast, gamma and saturation, and a help for colour blindness in three kinds. Untouched, the picture is exactly as before.
-- Three presets on the Display page: Light, Balanced and Best. "Least delay" sets what makes your presses show soonest.
-- "Test the controllers" on the Controls page shows what each controller sends, and its battery.
+- Three presets on the Display page: Light, Balanced and Best. They leave vsync as you set it. "Least delay" sets what makes your presses show soonest.
+- "Test the controllers" on the Controls page shows what each controller sends, and its battery. Every button can be tried: the controllers leave the menu alone meanwhile, and B (Circle) held for a second ends the test.
 - F3 says whether the graphics card or the processor holds the frame rate back.
-- Pictures between the game's frames come evenly on displays of 90, 144 or 165 Hz. A graphics card that can't manage all of them draws fewer, evenly spaced, before it gives them up.
-- Phones and tablets that get hot or save their battery leave out the pictures between the game's frames. Android: the phone itself can rumble while you play by touch (off unless you choose it).
-- If the drive or network folder with the game's files goes away, the game waits, says so, and goes on when it is back.
-- A screenshot with little graphics memory left is left out; it could end the game.
-- Settings cut short by a power cut or a full disk come back as they were at the last good start.
-- A key or stick that hangs as the settings menu closes no longer keeps all others from working.
-- Rumble: a controller that is taken away while it rumbles stops, and short knocks are no longer lost.
+- Android: choose where each touch control sits before playing.
+- Android: the phone itself can rumble while you play by touch (off unless you choose it).
 - The open settings menu asks much less of the graphics card while nothing changes.
 - New shaders are saved as the settings menu opens and at the end, less often in play, and the window closes at once when you quit.
 - Graphics memory of AMD FSR, SMAA and the pictures between frames is given back a few seconds after you switch them off.
+- A little less work for the graphics card where the game copies its picture; the picture is the same.
 - Texture packs: PNG files are read by a faster way. Screenshots and dumped textures no longer hold up the game.
 - A troubleshooting page (docs/troubleshooting.md): what the launcher's and the game's messages mean and what helps.
 
