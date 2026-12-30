@@ -16,7 +16,6 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 - This update builds the whole game once more, as at the first start; your saves and settings stay as they are.
 - A data folder deep in others on Windows (some 150 characters and more) no longer keeps every save after the first from being written.
 - "Restore and restart" in the middle of a save lets the game finish it first.
-- Putting an earlier save back that was cut off (a power cut, say) is finished at the next start.
 - Android: uninstalling the app offers to keep your saves.
 - Settings cut short by a power cut or a full disk come back as they were at the last good start.
 - If the drive or network folder with the game's files goes away, the game waits, says so, and goes on when it is back.
