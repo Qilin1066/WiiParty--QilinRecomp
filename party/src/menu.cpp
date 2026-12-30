@@ -784,11 +784,14 @@ void Menu::draw_menu() {
 // What each player's controller sends now: its buttons, sticks, triggers and battery.
 void Menu::test_controllers() {
     // While it is open the controllers don't work the menu (testing_pads_, in tick and handle): every button can be
-    // tried. The keyboard, the mouse and touch still do; on a controller B held for a second ends it.
-    const uint32_t held = display_.buttons_for_menu();
-    if (!(held & host::kPadB)) test_b_since_ = 0;
-    else if (!test_b_since_) test_b_since_ = SDL_GetTicks();
-    if (tested_pads_ && test_b_since_ && SDL_GetTicks() - test_b_since_ >= 1000) ImGui::SetNextItemOpen(false);
+    // tried. The keyboard, the mouse and touch still do; on a controller B held for a second ends it,
+    // once it is let go: still held, the menu would take it as its own B.
+    if (display_.buttons_for_menu() & host::kPadB) {
+        if (!test_b_since_) test_b_since_ = SDL_GetTicks();
+    } else {
+        if (tested_pads_ && test_b_since_ && SDL_GetTicks() - test_b_since_ >= 1000) ImGui::SetNextItemOpen(false);
+        test_b_since_ = 0;
+    }
     if (!ImGui::TreeNode("Test the controllers")) return;
     testing_pads_ = true;
     ImGui::TextDisabled("Every button can be tried here. Hold B for a second to end the test.");
