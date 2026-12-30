@@ -641,7 +641,7 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
         if (place[0] == -1) {
             const bool on = rumble_wanted(0) && s.rumble;
             display->rumble(on);
-            phone::rumble(on && display->controllers().empty(), s.rumble_strength);  // (a phone's own motor, without a controller)
+            phone::rumble(on && focused && display->controllers().empty(), s.rumble_strength);  // (a phone's own motor, without a controller)
         } else {
             for (size_t i = 0; i < kRemotes; ++i)
                 if (place[i] >= 0) display->rumble_pad(place[i], rumble_wanted(i) && s.rumble);
