@@ -13,6 +13,16 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 
 ## [Unreleased]
 
+- A data folder deep in others on Windows (some 150 characters and more) no longer keeps every save after the first from being written.
+- "Restore and restart" in the middle of a save lets the game finish it first.
+- Closing the window over the settings menu in full screen keeps full screen for the next start.
+- With an unlimited frame rate, a graphics card at full work no longer loses its pictures between the game's frames while the game is on time.
+- "Test the controllers": every button can be tried without the menu answering to it. Hold B for a second to end the test. A full battery on the cable no longer reads as charging.
+- Light, Balanced and Best leave vsync as you set it.
+- Android: the phone no longer goes on buzzing while another app has the focus.
+- Android: a touch control can no longer be put under the Settings button, and that button is in your language.
+- Android: uninstalling the app offers to keep your saves.
+
 - Load PNG images with short repeating patterns faster.
 - Skip the gamma calculation when copying a picture at gamma 1.0.
 
