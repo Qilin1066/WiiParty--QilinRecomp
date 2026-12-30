@@ -545,7 +545,8 @@ int main(int argc, char** argv) {
     party::now_ticks += party::kTimerHz;
     check(call("NANDCreate", path) == 0, "a file is made");
     std::this_thread::sleep_for(std::chrono::milliseconds(600));
-    check(party::save_under_way(std::chrono::milliseconds(500)), "a save half made stays under way while the game's clock stands still");
+    check(party::save_under_way(std::chrono::milliseconds(500)) == threaded(),  // (the other runs are a replay's, which keeps no such time)
+          "a save half made stays under way while the game's clock stands still");
     party::now_ticks += party::kTimerHz;
     check(!party::save_under_way(std::chrono::milliseconds(500)), "and is over half a second of the game's time after its last change");
     check(party::finish_saves(), "nothing is left to write at the end");
