@@ -58,6 +58,8 @@ void io_wait(rt::Cpu&, uint64_t ticks) { waited += ticks; }
 bool replay() { return !threaded(); }
 void add_timer_source(std::function<void()> poll, std::function<uint64_t()>, bool) { poll_saves = std::move(poll); }
 void wake_idle() {}
+uint64_t now_ticks = 0;  // the guest's clock, moved by the test
+uint64_t time_base() { return now_ticks; }
 bool guest_can_wait() { return threaded(); }
 void wait_on(rt::Cpu& c, uint32_t) {  // the scheduler with every thread asleep: what is due, delivered
     ++slept;
@@ -538,6 +540,14 @@ int main(int argc, char** argv) {
                   call("NANDClose", reader) == 0, "and the reader still has the old one");
     }
     if (threaded()) check(slept > 0, "a close on the save thread puts the caller to sleep, not the game");
+    // A save is under way for a while of the game's own time: with the game parked (a menu over it) it stays so, however long.
+    std::strcpy(reinterpret_cast<char*>(rt::guest_ptr(path)), "/tmp/half.dat");
+    party::now_ticks += party::kTimerHz;
+    check(call("NANDCreate", path) == 0, "a file is made");
+    std::this_thread::sleep_for(std::chrono::milliseconds(600));
+    check(party::save_under_way(std::chrono::milliseconds(500)), "a save half made stays under way while the game's clock stands still");
+    party::now_ticks += party::kTimerHz;
+    check(!party::save_under_way(std::chrono::milliseconds(500)), "and is over half a second of the game's time after its last change");
     check(party::finish_saves(), "nothing is left to write at the end");
     std::error_code ec;
     for (fs::recursive_directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec))

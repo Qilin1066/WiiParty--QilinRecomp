@@ -476,9 +476,13 @@ static void watch_gpu_load(const party::Settings& s, double display_hz, unsigned
     if (option == "0" || !(window || option == "1") || s.frame_rate == party::FrameRate::original) return;
     party::GpuLoad::Second second;
     second.frames = frames, second.gpu_ms = gpu_ms, second.pictures = pictures, second.picture_ms = picture_ms;
-    // (Unlimited is as many as the card can draw: there is no telling how many it would be; taken as twice.)
+    // (Unlimited is as many as the card can draw, always at work: there is no telling how many it would be, so only a
+    // late game says that it is too much.)
+    if (s.frame_rate == party::FrameRate::unlimited) second.pictures = 0;
+    // (With vsync, a number of the player's own above the display's rate shows the display's.)
+    const double own_hz = s.vsync && display_hz > 0 ? std::min(double(s.frame_rate_hz), display_hz) : double(s.frame_rate_hz);
     second.picture_hz = s.frame_rate == party::FrameRate::display ? std::max(display_hz, 60.0)
-                        : s.frame_rate == party::FrameRate::custom ? double(s.frame_rate_hz) : 120.0;
+                        : s.frame_rate == party::FrameRate::custom ? own_hz : 120.0;
     second.between = !g_gpu_load.off() && !(s.fsr3_frame_generation && s.fsr3 != party::Fsr3::off) && party::interp::between_frames();
     const Change c = g_gpu_load.second(second);
     if (c == Change::none) return;
@@ -1354,9 +1358,10 @@ int main(int argc, char** argv) {
 #endif
     int joined_pads = 0;                         // pause_on_disconnect: the controllers playing at the last pass
     const auto close_now = [&](const char* why) {
+        // (The menu's changes were lost when the window closed over it. Before it is hidden, which ends full screen.)
+        if (menu) menu->save_if_open();
         put_window_away(display.get());
         rt::log("%s", why);
-        if (menu) menu->save_if_open();  // (the menu's changes were lost when the window closed over it)
         if (menu) menu->finish_pending_capture();
         party::before_exit();
         std::fflush(nullptr);

@@ -302,7 +302,7 @@ bool Menu::handle(const void* event) {
         (e.gbutton.button == SDL_GAMEPAD_BUTTON_BACK || e.gbutton.button == SDL_GAMEPAD_BUTTON_START)) {
         pad_shortcut = menu_shortcut_.button(e.gbutton.which, e.gbutton.button == SDL_GAMEPAD_BUTTON_START,
                                              e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN, open_,
-                                             display_.focused() && !peek_ && !preview_input_.waiting() && capture_ < 0 && !wait_release_,
+                                             display_.focused() && !peek_ && !preview_input_.waiting() && capture_ < 0 && !wait_release_ && !testing_pads_,
                                              SDL_GetTicks());
     }
     if (capture_ >= 0 && lost_focus) {
@@ -413,7 +413,7 @@ void Menu::toggle() {
 void Menu::close() {
     if (open_) save(), (void)mii_save_pending();
     if (open_) ImGui::SetWindowFocus(nullptr);
-    open_ = opening_ = peek_ = false;
+    open_ = opening_ = peek_ = testing_pads_ = false;
     preview_input_.clear();
     capture_ = -1;
     drawn_ = false;
@@ -479,6 +479,7 @@ void Menu::tick() {
         display_.rumble(on);
         if (!on) rumble_until_ = 0;
     }
+    restart_when_saved();
     if (opening_ && game_parked()) {
         opening_ = false, open_ = true, hint_ = false;
         active_ms_ = SDL_GetTicks();
@@ -525,7 +526,7 @@ void Menu::tick() {
         qilin::text::name_buttons();
         ImGui_ImplVulkan_NewFrame();
         ImGui_ImplSDL3_NewFrame();
-        if (!display_.focused() || peek_ || preview_input_.waiting())
+        if (!display_.focused() || peek_ || preview_input_.waiting() || testing_pads_)
             ImGui::GetIO().BackendFlags &= ~ImGuiBackendFlags_HasGamepad;
         ImGui::NewFrame();
         if (!peek_) draw_menu();
@@ -718,6 +719,7 @@ void Menu::draw_hint() {
 }
 
 void Menu::draw_menu() {
+    tested_pads_ = std::exchange(testing_pads_, false);  // (test_controllers says so again)
     ImVec2 at, size;
     usable_area(static_cast<SDL_Window*>(display_.sdl_window()), at, size);
     ImGui::SetNextWindowPos(at);
@@ -780,7 +782,15 @@ void Menu::draw_menu() {
 
 // What each player's controller sends now: its buttons, sticks, triggers and battery.
 void Menu::test_controllers() {
+    // While it is open the controllers don't work the menu (testing_pads_, in tick and handle): every button can be
+    // tried. The keyboard, the mouse and touch still do; on a controller B held for a second ends it.
+    const uint32_t held = display_.buttons_for_menu();
+    if (!(held & host::kPadB)) test_b_since_ = 0;
+    else if (!test_b_since_) test_b_since_ = SDL_GetTicks();
+    if (tested_pads_ && test_b_since_ && SDL_GetTicks() - test_b_since_ >= 1000) ImGui::SetNextItemOpen(false);
     if (!ImGui::TreeNode("Test the controllers")) return;
+    testing_pads_ = true;
+    ImGui::TextDisabled("Every button can be tried here. Hold B for a second to end the test.");
     static constexpr const char* kPlaces[] = {"Player one controller", "Player two controller", "Player three controller", "Player four controller"};
     bool any = false;
     for (int p = 0; p < 4; ++p) {
@@ -792,8 +802,8 @@ void Menu::test_controllers() {
         if (SDL_Gamepad* g = SDL_GetGamepadFromID(display_.player_controller_instance(p))) power = SDL_GetGamepadPowerInfo(g, &charge);
         ::ImGui::TextUnformatted((qilin::text::say(kPlaces[p]) + ": " + display_.player_controller_name(p)).c_str());
         if (charge >= 0 && power != SDL_POWERSTATE_NO_BATTERY) {
-            if (power == SDL_POWERSTATE_ON_BATTERY) ImGui::TextDisabled("battery %d%%", charge);
-            else ImGui::TextDisabled("battery %d%%, charging", charge);
+            if (power == SDL_POWERSTATE_CHARGING) ImGui::TextDisabled("battery %d%%, charging", charge);
+            else ImGui::TextDisabled("battery %d%%", charge);
         }
         std::string pressed;
         for (uint32_t bit = 1; bit; bit <<= 1)
@@ -1377,6 +1387,44 @@ void Menu::display_page() {
                         "files added, edited or removed while the game runs).");
 }
 
+// In the middle of a save (several calls, the game parked between them) the menu closes and the game runs on until
+// it is done: started again there, the save was left half made.
+void Menu::restore_and_restart(const std::filesystem::path& backup) {
+    if (!save_under_way(std::chrono::milliseconds(500))) return restore_now(backup);
+    restore_after_save_ = backup;
+    restart_by_ = SDL_GetTicks() + 5000;
+    close_asked_ = true;
+    qilin::rt::log("restore: the game finishes its save first");
+}
+void Menu::restart_when_saved() {
+    if (!restart_by_ || open_ || close_asked_) return;
+    const uint64_t now = SDL_GetTicks();
+    if (!restart_parking_) {
+        if (opening_) return;  // (opened by the player meanwhile: when it is closed again)
+        if (save_under_way(std::chrono::milliseconds(500)) && now < restart_by_) return;
+        opening_ = restart_parking_ = true;  // (parked again, as for the menu: the menu itself, should the restore be refused)
+        request_pause(true);
+    } else if (!opening_) {
+        restart_parking_ = false;  // (closed again before the game stood still: once more)
+    } else if (game_parked()) {
+        restart_by_ = 0, restart_parking_ = false;
+        restore_now(restore_after_save_);
+    }
+}
+void Menu::restore_now(const std::filesystem::path& backup) {
+    s_.fullscreen = display_.fullscreen();
+    // The settings are saved on the way if they can be; a run whose settings can't be
+    // saved (the .ini unreadable, a read-only folder) can still restore a save.
+    (void)qilin::rt::wait_for_files();  // (an earlier save still queued isn't written over this one)
+    const bool settings_saved = save_settings(folder_, s_);
+    (void)mii_save_pending();  // (the Miis page's edits too, into the save history: the restart dropped them)
+    if (request_save_restore(folder_, backup, restore_note_)) {
+        if (!settings_saved) qilin::rt::log("settings: not saved before the save restore's restart");
+        restore_pending_ = true;
+        restart_program();
+    }
+}
+
 void Menu::game_page() {
     ImGui::SeparatorText("Save recovery");
     ImGui::TextWrapped("The five latest previous copies of each save are kept, and the latest of each of the seven days before them. Restore restarts the game; the current save is backed up first.");
@@ -1388,17 +1436,7 @@ void Menu::game_page() {
             ImGui::PushID(int(i));
             ImGui::TextWrapped("%s", backups[i].label.c_str());
             if (ImGui::Button("Restore and restart")) {
-                s_.fullscreen = display_.fullscreen();
-                // The settings are saved on the way if they can be; a run whose settings can't be
-                // saved (the .ini unreadable, a read-only folder) can still restore a save.
-                (void)qilin::rt::wait_for_files();  // (an earlier save still queued isn't written over this one)
-                const bool settings_saved = save_settings(folder_, s_);
-                (void)mii_save_pending();  // (the Miis page's edits too, into the save history: the restart dropped them)
-                if (request_save_restore(folder_, backups[i].file, restore_note_)) {
-                    if (!settings_saved) qilin::rt::log("settings: not saved before the save restore's restart");
-                    restore_pending_ = true;
-                    restart_program();
-                }
+                restore_and_restart(backups[i].file);
             }
             ImGui::PopID();
         }
@@ -1462,7 +1500,10 @@ void Menu::game_page() {
 void Menu::open_data_folder() {
     std::string url = "file://";
     const std::u8string generic = folder_.generic_u8string();
-    const std::string path(generic.begin(), generic.end());
+    std::string path(generic.begin(), generic.end());
+    // (A long folder's form on Windows, \\?\C:\... or \\?\UNC\server\...: no address begins so.)
+    if (path.starts_with("//?/UNC/")) path.replace(0, 8, "//");
+    else if (path.starts_with("//?/")) path.erase(0, 4);
     if (!path.starts_with('/')) url += '/';
     for (unsigned char c : path) {
         if (std::isalnum(c) || c == '/' || c == ':' || c == '-' || c == '_' || c == '.' || c == '~') url += char(c);

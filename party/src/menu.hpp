@@ -74,6 +74,8 @@ public:
     // the game has parked, builds the menu's (or the hint's) drawing.
     void tick();
     bool quit_requested() const { return quit_; }
+    // "Restore and restart": at once, or when the game has finished the save it is in the middle of (five seconds at most).
+    void restore_and_restart(const std::filesystem::path& backup);
     // Whether the controls changed since the last call (the main loop's
     // table of them is rebuilt).
     bool take_controls_changed();
@@ -166,6 +168,13 @@ private:
     std::vector<std::string> sound_devices_;  // the playback devices, asked once when the page is first shown
     bool sound_devices_loaded_ = false;
     std::vector<SaveBackup> save_history_;
+    bool testing_pads_ = false, tested_pads_ = false;  // "Test the controllers" is open (in this drawing, in the last)
+    uint64_t test_b_since_ = 0;                        // B held there since (SDL_GetTicks; 0: not)
+    void restart_when_saved();
+    void restore_now(const std::filesystem::path& backup);
+    std::filesystem::path restore_after_save_;  // the copy to restore once the game's save is done
+    bool restart_parking_ = false;              // ... and the game is being parked for it
+    uint64_t restart_by_ = 0;                   // ... or this time has come (SDL_GetTicks; 0: none waits)
     unsigned running_scale_ = 1;
     // F9: the frames still to take, and those taken (PNG); where the capture
     // went is said as notify() says things.
