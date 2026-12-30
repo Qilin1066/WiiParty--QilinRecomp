@@ -565,17 +565,18 @@ void gpu_load() {
         g.reset();
         check(!g.off(), "a setting chosen starts afresh");
     }
-    {   // Unlimited: the card always at work, and no telling how many pictures it should make (0).
+    {   // Unlimited: the card always at work, and no telling how many pictures it should make.
         GpuLoad g;
-        const auto play = [&g](unsigned n, unsigned frames, double gpu_ms) {
+        const auto play = [&g](unsigned n, unsigned frames, double gpu_ms, unsigned pictures) {
             GpuLoad::Second s;
-            s.frames = frames, s.gpu_ms = gpu_ms, s.picture_hz = 120, s.between = !g.off(), s.picture_ms = 5, s.pictures = 0;
+            s.frames = frames, s.gpu_ms = gpu_ms, s.picture_hz = 120, s.between = !g.off(), s.picture_ms = 5, s.pictures = pictures, s.unlimited = true;
             for (unsigned i = 1; i <= n; ++i)
                 if (const Change c = g.second(s); c != Change::none) return c;
             return Change::none;
         };
-        check(play(600, 60, 16.5) == Change::none, "unlimited pictures on a card always at work are kept while the game is on time");
-        check(play(60, 40, 24.0) == Change::drop, "and given up when it is late");
+        check(play(600, 60, 16.5, 90) == Change::none, "unlimited pictures on a card always at work are kept while the game is on time");
+        check(play(600, 30, 33.0, 180) == Change::none, "nor given up in a scene that runs at 30, where a frame of 8 ms leaves room for them");
+        check(play(60, 40, 24.0, 60) == Change::drop, "and given up when it is late");
     }
     {   // Pictures between by their cost: a frame of 8 ms and pictures of 4 ms on a 240 Hz display (20 ms for a tick of 16.7).
         GpuLoad g;

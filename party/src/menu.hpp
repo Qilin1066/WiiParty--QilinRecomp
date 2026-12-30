@@ -83,6 +83,7 @@ public:
     bool take_reload_textures();
     // Said in the hint's place for a while, and in the menu (the settings file's mistakes at start).
     void notify(const std::string& text, uint64_t ms = 20000);
+    bool notice_up() const;  // one is on screen still
     // The internal resolution the game runs at (a change waits for the next start).
     void set_running_scale(unsigned scale) { running_scale_ = scale; }
     // Lines under the frame-time graph (where the time goes), from the main loop.

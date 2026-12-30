@@ -247,6 +247,7 @@ void Menu::notify(const std::string& text, uint64_t ms) {
     banner_ = text;
     banner_until_ = SDL_GetTicks() + ms;
 }
+bool Menu::notice_up() const { return SDL_GetTicks() < banner_until_; }
 
 bool Menu::take_controls_changed() {
     const bool was = controls_changed_;

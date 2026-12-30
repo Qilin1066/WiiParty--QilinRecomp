@@ -478,7 +478,7 @@ static void watch_gpu_load(const party::Settings& s, double display_hz, unsigned
     second.frames = frames, second.gpu_ms = gpu_ms, second.pictures = pictures, second.picture_ms = picture_ms;
     // (Unlimited is as many as the card can draw, always at work: there is no telling how many it would be, so only a
     // late game says that it is too much.)
-    if (s.frame_rate == party::FrameRate::unlimited) second.pictures = 0;
+    second.unlimited = s.frame_rate == party::FrameRate::unlimited;
     // (With vsync, a number of the player's own above the display's rate shows the display's.)
     const double own_hz = s.vsync && display_hz > 0 ? std::min(double(s.frame_rate_hz), display_hz) : double(s.frame_rate_hz);
     second.picture_hz = s.frame_rate == party::FrameRate::display ? std::max(display_hz, 60.0)
@@ -1656,8 +1656,9 @@ int main(int argc, char** argv) {
             menu->tick();
             // A save that couldn't be written (nand.cpp): on screen, with what to do about it.
             if (const std::string warning = party::take_save_warning(); !warning.empty()) menu->notify(warning, 30000);
-            if (static bool away = false; party::disc_folder_away() != away) {
-                away = !away;
+            // (Said again after a later notice took its place: nothing else tells why the game stands still.)
+            if (static bool away = false; party::disc_folder_away() != away || (away && !menu->notice_up())) {
+                away = party::disc_folder_away();
                 if (away) menu->notify("The game's files can't be reached (a drive or network that went away?). The game waits for them.", 24u * 3600 * 1000);
                 else menu->notify("The game's files are back.", 3000);
             }
