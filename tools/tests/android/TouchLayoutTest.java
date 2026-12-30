@@ -28,6 +28,14 @@ public final class TouchLayoutTest {
         restored.applyPlaces(savedPosition);
         check(Math.abs(restored.stick.x - 960) < .01f && Math.abs(restored.stick.y - 480) < .01f,
             "saved positions use the same layout as gameplay");
+        // The top right corner is the game's Settings button's (96 x 48 dp, 12 and 8 in): nothing can be put under it.
+        TouchLayout corner = new TouchLayout(2000, 1000, 2, 0, 0, 0, 0);
+        for (float x = 1700; x <= 2000; x += 20)
+            for (float y = 0; y <= 200; y += 20) {
+                corner.moveButton(corner.stick, x, y);
+                if (corner.stick.x + corner.stick.radius > 2000 - 216 + .01f && corner.stick.y - corner.stick.radius < 112 - .01f)
+                    throw new AssertionError("a control lies under the Settings button at " + x + ", " + y);
+            }
         restored.moveButton(restored.stick, -50, -50);
         check(restored.stick.x - restored.stick.radius >= 39.99f && restored.stick.y - restored.stick.radius >= -.01f,
             "moved controls stay inside display insets");
