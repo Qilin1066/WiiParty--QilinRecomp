@@ -1,5 +1,6 @@
 // The settings menu (menu.hpp). Runtime code: no std::format.
 #include "menu.hpp"
+#include "boot.hpp"
 
 #include <utility>
 #include <array>
