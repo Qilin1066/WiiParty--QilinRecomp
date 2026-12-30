@@ -786,7 +786,8 @@ void Menu::draw_menu() {
 // What each player's controller sends now: its buttons, sticks, triggers and battery.
 void Menu::test_controllers() {
     // While it is open the controllers don't work the menu (testing_pads_, in tick and handle): every button can be
-    // tried. The keyboard, the mouse and touch still do; on a controller B held for a second ends it,
+    // tried. The keyboard, the mouse and touch still do; on a controller the button marked B (by its
+    // label, pad.hpp's face_buttons) or Circle, held for a second, ends it,
     // once it is let go: still held, the menu would take it as its own B.
     if (display_.buttons_for_menu() & host::kPadB) {
         if (!test_b_since_) test_b_since_ = SDL_GetTicks();
@@ -796,7 +797,7 @@ void Menu::test_controllers() {
     }
     if (!ImGui::TreeNode("Test the controllers")) return;
     testing_pads_ = true;
-    ImGui::TextDisabled("Every button can be tried here. Hold B for a second to end the test.");
+    ImGui::TextDisabled("Every button can be tried here. Hold B (Circle) for a second to end the test.");
     static constexpr const char* kPlaces[] = {"Player one controller", "Player two controller", "Player three controller", "Player four controller"};
     bool any = false;
     for (int p = 0; p < 4; ++p) {

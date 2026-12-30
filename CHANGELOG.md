@@ -18,7 +18,7 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 - Closing the window over the settings menu in full screen keeps full screen for the next start.
 - With an unlimited frame rate, a graphics card at full work no longer loses its pictures between the game's frames while the game is on time, nor in a scene that runs at 30.
 - The notice that the game waits for its files comes back after another one took its place.
-- "Test the controllers": every button can be tried without the menu answering to it. Hold B for a second to end the test. A full battery on the cable no longer reads as charging.
+- "Test the controllers": every button can be tried without the menu answering to it. Hold B (Circle) for a second to end the test. A full battery on the cable no longer reads as charging.
 - Light, Balanced and Best leave vsync as you set it.
 - Android: a touch control can no longer be put under the Settings button, and that button is in your language.
 - Android: uninstalling the app offers to keep your saves.
