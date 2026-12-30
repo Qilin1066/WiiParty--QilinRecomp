@@ -1769,7 +1769,12 @@ struct Renderer::Impl {
         // As large as the file's: nothing is new (a driver never drops what it was given).
         const size_t whole = size;
         if (whole == cache_file_bytes) return {keys_written, true};
-        std::vector<char> data(size);
+        std::vector<char> data;
+        try {
+            data.resize(size);
+        } catch (const std::bad_alloc&) {
+            return {keys_written, false};  // (no memory for the copy just now: it ended the game; tried again at the next save)
+        }
         const VkResult result = vkGetPipelineCacheData(gpu.device, pipeline_cache, &size, data.data());
         if ((result != VK_SUCCESS && result != VK_INCOMPLETE) || size == 0 || size > data.size())
             return {keys_written, false};
