@@ -641,8 +641,10 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
         if (place[0] == -1) {
             const bool on = rumble_wanted(0) && s.rumble;
             display->rumble(on);
-            phone::rumble(on && focused && display->controllers().empty(), s.rumble_strength);  // (a phone's own motor, without a controller)
+            // (The phone's own motor, if chosen, while no controller is connected.)
+            phone::rumble(on && s.phone_rumble && focused && display->controllers().empty(), s.rumble_strength);
         } else {
+            phone::rumble(false, 0);  // (a controller has player one's remote now)
             for (size_t i = 0; i < kRemotes; ++i)
                 if (place[i] >= 0) display->rumble_pad(place[i], rumble_wanted(i) && s.rumble);
         }

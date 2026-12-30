@@ -19,7 +19,6 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 - With an unlimited frame rate, a graphics card at full work no longer loses its pictures between the game's frames while the game is on time.
 - "Test the controllers": every button can be tried without the menu answering to it. Hold B for a second to end the test. A full battery on the cable no longer reads as charging.
 - Light, Balanced and Best leave vsync as you set it.
-- Android: the phone no longer goes on buzzing while another app has the focus.
 - Android: a touch control can no longer be put under the Settings button, and that button is in your language.
 - Android: uninstalling the app offers to keep your saves.
 
@@ -37,7 +36,7 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 - "Test the controllers" on the Controls page shows what each controller sends, and its battery.
 - F3 says whether the graphics card or the processor holds the frame rate back.
 - Pictures between the game's frames come evenly on displays of 90, 144 or 165 Hz. A graphics card that can't manage all of them draws fewer, evenly spaced, before it gives them up.
-- Phones and tablets that get hot or save their battery leave out the pictures between the game's frames. Without a controller, an Android phone's own motor gives the rumble.
+- Phones and tablets that get hot or save their battery leave out the pictures between the game's frames. Android: the phone itself can rumble while you play by touch (off unless you choose it).
 - If the drive or network folder with the game's files goes away, the game waits, says so, and goes on when it is back.
 - A screenshot with little graphics memory left is left out; it could end the game.
 - Settings cut short by a power cut or a full disk come back as they were at the last good start.

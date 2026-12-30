@@ -65,11 +65,9 @@ void set_saving(bool on) { g_saving.store(on, std::memory_order_relaxed); }
 #endif
 
 #if defined(QILIN_ANDROID)
-void rumble(bool on, unsigned strength) {
+static SDL_Haptic* the_motor() {
     static SDL_Haptic* motor = nullptr;  // (for as long as the program runs)
-    static bool asked = false, playing = false;
-    static uint64_t again = 0;
-    if (!on && !playing) return;
+    static bool asked = false;
     if (!asked) {
         asked = true;
         int count = 0;
@@ -80,6 +78,14 @@ void rumble(bool on, unsigned strength) {
         }
         SDL_free(ids);
     }
+    return motor;
+}
+bool has_motor() { return the_motor() != nullptr; }
+void rumble(bool on, unsigned strength) {
+    static bool playing = false;
+    static uint64_t again = 0;
+    if (!on && !playing) return;
+    SDL_Haptic* const motor = the_motor();
     if (!motor) return;
     const uint64_t now = SDL_GetTicks();
     if (!on || strength == 0) {

@@ -31,7 +31,7 @@ bool same(const party::Settings& a, const party::Settings& b) {
         a.scaling != b.scaling || a.smooth != b.smooth || a.smaa != b.smaa || a.fsr != b.fsr || a.sharpness != b.sharpness || a.look != b.look || a.scanlines != b.scanlines || a.mask != b.mask ||
         a.anisotropy != b.anisotropy || a.msaa != b.msaa || a.fsr3 != b.fsr3 || a.fsr3_frame_generation != b.fsr3_frame_generation || a.draw_distance != b.draw_distance || a.lod_bias != b.lod_bias || a.true_color != b.true_color || a.vsync != b.vsync || a.low_latency != b.low_latency || a.gpu != b.gpu || a.rumble != b.rumble || a.second_player != b.second_player || a.speaker != b.speaker || a.speaker_spread != b.speaker_spread ||
         a.controller1 != b.controller1 || a.controller2 != b.controller2 || a.stick_threshold != b.stick_threshold ||
-        a.trigger_threshold != b.trigger_threshold || a.pointer_deadzone != b.pointer_deadzone || a.rumble_strength != b.rumble_strength ||
+        a.trigger_threshold != b.trigger_threshold || a.pointer_deadzone != b.pointer_deadzone || a.rumble_strength != b.rumble_strength || a.phone_rumble != b.phone_rumble ||
         a.brightness != b.brightness || a.contrast != b.contrast || a.gamma != b.gamma || a.saturation != b.saturation ||
         a.colour_aid != b.colour_aid || a.colour_aid_strength != b.colour_aid_strength || a.muted != b.muted || a.mono != b.mono || a.balance != b.balance || a.night_mode != b.night_mode ||
         a.volume != b.volume || a.mute_unfocused != b.mute_unfocused || a.language != b.language || a.widescreen != b.widescreen || a.sound != b.sound ||
@@ -284,7 +284,7 @@ int main() {
         s.smooth = false, s.look = qilin::host::Look::crt, s.scanlines = 80, s.mask = 0, s.scale = 5, s.anisotropy = 8, s.msaa = 8, s.fsr3 = party::Fsr3::balanced, s.fsr3_frame_generation = true;
         s.vsync = false, s.gpu = "AMD Radeon RX 6600", s.rumble = false, s.second_player = 2, s.speaker = false, s.speaker_spread = false, s.language = 3, s.widescreen = false, s.sound = 0;
         s.controller1 = "guid:n:70616431:0", s.controller2 = "guid:n:70616432:0";
-        s.stick_threshold = 20, s.trigger_threshold = 30, s.pointer_deadzone = 10, s.rumble_strength = 45;
+        s.stick_threshold = 20, s.trigger_threshold = 30, s.pointer_deadzone = 10, s.rumble_strength = 45, s.phone_rumble = true;
         s.volume = 65, s.mute_unfocused = true, s.muted = true, s.mono = true, s.balance = -35, s.night_mode = true;
         s.brightness = 110, s.contrast = 90, s.gamma = 120, s.saturation = 80, s.colour_aid = 2, s.colour_aid_strength = 60;
         s.window_width = 1920, s.window_height = 1080, s.window_x = -1820, s.window_y = 40, s.window_maximized = true;
@@ -398,6 +398,17 @@ int main() {
     check(error_of("[display]\nlook = vhs\n").find("look is plain or crt") != std::string::npos, "an unknown look");
     check(error_of("[display]\nscanlines = 101\n").find("from 0 to 100") != std::string::npos, "scanlines out of range");
     check(error_of("[console]\nlanguage = 0\n").find("language is 1 (English)") != std::string::npos, "a language not on the disc");
+    {
+        // The phone's own motor: off unless chosen, so in a file from before it too; the controllers' rumble isn't touched.
+        party::Settings t;
+        std::string e;
+        check(!d.phone_rumble && party::parse_settings("[controls]\nrumble = true\n", t, e) && !t.phone_rumble && t.rumble,
+              "the phone doesn't rumble by itself, nor with a file that doesn't name it");
+        check(party::parse_settings("[controls]\nphone_rumble = true\n", t, e) && t.phone_rumble && t.rumble == d.rumble, "it does when chosen");
+        party::reset_picture(t);
+        check(t.phone_rumble, "and the picture's defaults leave that");
+        check(error_of("[controls]\nphone_rumble = maybe\n").find("phone_rumble is true or false") != std::string::npos, "true or false only");
+    }
     check(error_of("[controls]\nrumble = maybe\n").find("rumble is true or false") != std::string::npos, "a boolean that isn't");
     check(error_of("[controls]\nsecond_player = third controller\n").find("second_player is off") != std::string::npos, "a second player that isn't");
     {

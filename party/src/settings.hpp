@@ -167,6 +167,7 @@ struct Settings {
     std::string sound_device;  // a playback device by name (Billy Hatcher's); empty: the system's default. From the next start.
     unsigned sound_latency_ms = qilin::host::AudioOut::kDefaultLatencyMs;  // queued ahead of the device, 10-200 (raised to what it can be kept fed with). From the next start.
     bool rumble = true;  // the Wii Remote's rumble on the controller
+    bool phone_rumble = false;  // Android: ... on the phone itself while playing by touch
     // The other players' Wii Remotes: 0 none, every controller plays the first remote; 1 (the
     // default: Wii Party is a game for four) each controller a remote of its own in the order they
     // join, the first with the keyboard and mouse; 2 the first controller the second remote, player

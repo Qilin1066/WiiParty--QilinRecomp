@@ -748,6 +748,7 @@ bool parse_lines(const std::string& text, Settings& out, std::vector<std::string
             if (!number(s.sound_latency_ms, qilin::host::AudioOut::kLeastLatencyMs, qilin::host::AudioOut::kMostLatencyMs)) return false;
             return true;
         }
+        if (name == "phone_rumble") return boolean(s.phone_rumble);
         if (name == "rumble") {
             if (!boolean(s.rumble)) return false;
             return true;
@@ -999,6 +1000,8 @@ std::string settings_text(const Settings& s) {
         "sound_latency = " + std::to_string(s.sound_latency_ms) + "\n"
         "# The Wii Remote's rumble, on the controller.\n"
         "rumble = " + b(s.rumble) + "\n"
+        "# phone_rumble (Android): the phone itself rumbles while you play by touch.\n"
+        "phone_rumble = " + b(s.phone_rumble) + "\n"
         "# The sounds the game plays on the Wii Remote's own speaker, from the PC's speakers.\n"
         "speaker = " + b(s.speaker) + "\n"
         "# Each remote's speaker heard from its own place, left to right by player (remote 1 at the left), so\n"

@@ -29,6 +29,7 @@ inline bool saving() { return false; }
 #if defined(QILIN_ANDROID)
 // The phone's own motor, for touch play without a controller (main thread, each pass; `strength` 0-100).
 void rumble(bool on, unsigned strength);
+bool has_motor();  // (a tablet or a television may have none; the same thread)
 #else
 inline void rumble(bool, unsigned) {}
 #endif

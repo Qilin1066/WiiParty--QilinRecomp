@@ -26,6 +26,7 @@
 #include "menu_language.hpp"
 #include "menu_widgets.hpp"
 #include "pad_words.hpp"
+#include "phone.hpp"
 #include "qilin/host/pacing.hpp"
 #include "mii_editor.hpp"
 #include "os.hpp"
@@ -939,6 +940,9 @@ void Menu::controls_page() {
     ImGui::Checkbox("Each remote from its side", &s_.speaker_spread);
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Each Wii Remote's speaker heard from its own place, left to right by player, to tell which remote made a sound.");
+#if defined(QILIN_ANDROID)  // (a row of its own: beside the others it could pass a phone's edge)
+    if (phone::has_motor()) ImGui::Checkbox("The phone rumbles too (playing by touch)", &s_.phone_rumble);
+#endif
     // More players: each controller a Wii Remote of its own, with the same pad buttons.
     static const char* const kSecond[] = {"None: every controller is player one's", "The second controller to press a button",
                                           "The first controller (player one on the keyboard)"};
