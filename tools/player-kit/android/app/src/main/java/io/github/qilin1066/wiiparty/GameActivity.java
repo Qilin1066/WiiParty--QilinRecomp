@@ -82,7 +82,7 @@ public final class GameActivity extends SDLActivity {
             int state=nativeUiState();
             boolean open = (state & 1) != 0;
             controls.setState(open,(state & 2) != 0);
-            String caption=open ? "Close" : "Settings";
+            String caption=Say.it(GameActivity.this,open ? "Close" : "Settings");
             if (!caption.contentEquals(settings.getText())) settings.setText(caption);
             handler.postDelayed(this,33);
             // The phone's battery saver, looked at each second: the game leaves out pictures it can do without.
