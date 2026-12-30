@@ -122,6 +122,10 @@ int main(int argc, char** argv) {
     fs::path want = fs::temp_directory_path() / u8"qilin-paths-データ-Ærøskøbing-";
     want += std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + "-" + std::to_string(std::random_device{}());
     const bool launcher = argc > 1 && std::string(argv[1]) == "launcher";
+    // "long": a folder so deep that a save's copy in it passes Windows' 260 characters, though the save itself doesn't.
+    const bool far_down = argc > 1 && std::string(argv[1]) == "long";
+    const fs::path top = want;
+    if (far_down) want /= std::string(190 > want.native().size() ? 190 - want.native().size() : 1, 'd');
     fs::path other = want;
     other += "-not-this-one";
 #if defined(_WIN32)
@@ -137,11 +141,19 @@ int main(int argc, char** argv) {
         if (!ok) ++failures;
     };
     const fs::path got = qilin::host::user_folder();
-    check(got == want, launcher ? "the data folder is the one QILIN_SAVE_DIR names, PARTY_SAVE_DIR unset"
+    check(got == qilin::long_folder(want), launcher ? "the data folder is the one QILIN_SAVE_DIR names, PARTY_SAVE_DIR unset"
                                 : "the data folder is the one PARTY_SAVE_DIR names, over QILIN_SAVE_DIR");
     std::error_code ec;
     check(!fs::exists(other, ec), "the other folder isn't made");
     check(fs::is_directory(want, ec), "and it is created");
+    if (far_down) {
+        const fs::path deep = got / "save-backups" / std::string(120, 'b') / "save";
+        fs::create_directories(deep.parent_path(), ec);
+        FILE* f = qilin::rt::open_file(deep, "wb");
+        check(!ec && f, "a file 130 characters further down is made in it");
+        if (f) std::fclose(f);
+        check(fs::exists(deep, ec) && deep.lexically_relative(got) == fs::path("save-backups") / std::string(120, 'b') / "save", "and found there");
+    }
     const fs::path file = got / u8"セーブ.bin";
     if (FILE* f = qilin::rt::open_file(file, "wb")) {
 #if !defined(_WIN32)
@@ -156,6 +168,7 @@ int main(int argc, char** argv) {
     check(std::string(std::istreambuf_iterator<char>(in), {}) == "saved", "and read back");
     in.close();
     std::printf("data folder: %s\n", qilin::utf8_path(got).c_str());
-    fs::remove_all(want, ec);
+    fs::remove_all(far_down ? qilin::long_folder(got.parent_path()) : want, ec);
+    if (far_down) fs::remove(top, ec);
     return failures ? 1 : 0;
 }

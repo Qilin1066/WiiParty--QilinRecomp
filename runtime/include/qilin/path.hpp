@@ -22,6 +22,21 @@ inline std::filesystem::path normal_path(const std::filesystem::path& path) {
 #endif
     return path.lexically_normal();
 }
+// A whole path to a folder whose files' names may pass Windows' limit of 260 characters: once the folder's own is long,
+// in the form without the limit (as above). The save history's names add well over a hundred, so in a long data folder
+// the first save was written, no copy of it could be kept, and each later save was refused for want of one. Shorter
+// paths, and other systems', stay as they are. (After The Simpsons: Road Rage QilinRecomp's.)
+inline std::filesystem::path long_folder(const std::filesystem::path& folder) {
+#if defined(_WIN32)
+    if (!folder.is_absolute() || folder.native().starts_with(L"\\\\?\\") || folder.native().starts_with(L"\\\\.\\")) return folder;
+    const std::wstring text = folder.lexically_normal().make_preferred().native();
+    if (text.size() < 100) return folder;
+    if (text.starts_with(L"\\\\")) return std::filesystem::path(L"\\\\?\\UNC" + text.substr(1));
+    return std::filesystem::path(L"\\\\?\\" + text);
+#else
+    return folder;
+#endif
+}
 // Never throws: a Windows name can hold a lone UTF-16 surrogate (NTFS allows it), which
 // u8string() refuses with an exception (MSVC: "No mapping for the Unicode character"); such a
 // unit is written as U+FFFD. (A file named so in a folder the game reads ended it unexplained.)

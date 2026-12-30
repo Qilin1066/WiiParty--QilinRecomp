@@ -431,6 +431,8 @@ if(QILIN_HOST)
     add_test(NAME qilin_paths_test COMMAND qilin_paths_test)
     # QILIN_SAVE_DIR, as the player kit's launcher passes the data folder (the game's own variable unset).
     add_test(NAME qilin_paths_launcher_test COMMAND qilin_paths_test launcher)
+    # One so deep that a save's copy in it is past Windows' 260 characters.
+    add_test(NAME qilin_paths_long_test COMMAND qilin_paths_test long)
     # v0.17.0's folder moved to the new place, or played from while the move fails.
     add_test(NAME qilin_paths_move_test COMMAND qilin_paths_test move)
 
