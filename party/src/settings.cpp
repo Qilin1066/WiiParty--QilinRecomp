@@ -304,7 +304,9 @@ static bool read_legacy_preset(Settings& s, const std::string& name) {
 }
 
 void apply_preset(Settings& s, const std::string& name) {
+    const bool vsync = s.vsync;  // (the player's own choice, or "Least delay"'s: no preset undoes it)
     if (!read_legacy_preset(s, name)) return;
+    s.vsync = vsync;
     const bool desktop = name == "desktop";
     s.fsr3 = Fsr3::off;
     s.fsr3_frame_generation = false;
