@@ -47,7 +47,6 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 - Android and iPad: memory only kept for later is given back when the system runs short of memory.
 - When the graphics driver stops, the log says the reason the driver gives, where it gives one.
 - Something the game asks to draw without saying where is left out, and the log says so. It ended the game.
-- A texture the game puts where it had copied the picture is shown, also when it is the same one as before the copy. The copied picture stayed there.
 - Another version of the disc: where the recompiler can't read a `switch` in the game's code, the game is built with every place it may go to, and build.log names it. Such a place could end the game.
 - Sound: when the system changes to another playback device (a Bluetooth headset connecting), the game no longer stands still until that one is open.
 - Steam Deck: in game mode F11 leaves the game over the whole screen, and the screen's refresh rate is left to game mode.
