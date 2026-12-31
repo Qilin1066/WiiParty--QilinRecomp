@@ -879,6 +879,8 @@ if(QILIN_HOST)
         target_link_libraries(party_gpu_test PRIVATE party_runtime qilin_warnings)
         add_test(NAME party_gpu_test COMMAND party_gpu_test)
         add_test(NAME party_gpu_test_call_past_memory COMMAND party_gpu_test --call-past-memory)
+        add_test(NAME party_gpu_test_no_position COMMAND party_gpu_test --no-position)
+        set_tests_properties(party_gpu_test_no_position PROPERTIES TIMEOUT 60)
         set_tests_properties(party_gpu_test_call_past_memory PROPERTIES TIMEOUT 60
             PASS_REGULAR_EXPRESSION "ok   the call was skipped")
         add_executable(party_wpad_test party/tests/wpad_test.cpp party/games/select.cpp)

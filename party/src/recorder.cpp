@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bit>
 #include <chrono>
 #include <cmath>
@@ -135,8 +136,8 @@ const uint8_t* array_data(const Registers& r, unsigned array, uint32_t index, ui
     static const uint8_t zeros[256] = {};
     if (bytes > sizeof zeros)
         rt::fatal(nullptr, "vertex array %u: element %u (%u bytes at %08X) is outside MEM1 and MEM2", array, index, bytes, base + index * stride);
-    static bool said = false;
-    if (!said) said = true, rt::log("gx: vertex array %u's element %u (at %08X) is outside memory: read as zeros", array, index, base + index * stride);
+    static std::atomic<bool> said{false};
+    if (!said.exchange(true, std::memory_order_relaxed)) rt::log("gx: vertex array %u's element %u (at %08X) is outside memory: read as zeros", array, index, base + index * stride);
     return zeros;
 }
 
@@ -407,6 +408,13 @@ struct VertexDecoder {
 };
 
 VertexDecoder g_decoders[8];
+// Whether vertices of the format have a position. (Without one there is nothing to draw: said once.)
+bool has_position(const Registers& r) {
+    if ((r.cp[0x50] >> 9) & 3) [[likely]] return true;
+    if (static bool said = false; !said) said = true, rt::log("gx: vertices without a position (VCD %08X): not drawn (said once)", r.cp[0x50]);
+    return false;
+}
+
 // The decoder the command decoder's last primitive took (record_primitive with cp_unchanged), or null.
 const VertexDecoder* g_last_decoder = nullptr;
 const VertexDecoder& vertex_decoder(const Registers& r, unsigned vat) {
@@ -1688,7 +1696,7 @@ constexpr unsigned kRunDraw = 8;  // new_draw's `type` for a kept run: `first` a
 // frame of 20,000 primitives.)
 QILIN_RECORDER_INLINE static void record_primitive_timed(const Registers& r, uint8_t opcode, const uint8_t* data, uint32_t count,
                                                          const VertexDecoder* known) {
-    if (count == 0) return;
+    if (count == 0 || !has_position(r)) return;
     Frame& f = *g_frame;
     const VertexDecoder& decoder = known ? *known : vertex_decoder(r, opcode & 7);
     const Format& fmt = decoder.format;
@@ -1760,7 +1768,7 @@ void record_primitive(const Registers& r, uint8_t opcode, const uint8_t* data, u
     g_primitive_serial = serial;
     const VertexDecoder* known = cp_unchanged && g_last_decoder == &g_decoders[opcode & 7] ? g_last_decoder : nullptr;
     record_primitive_timed(r, opcode, data, count, known);
-    g_last_decoder = count ? &g_decoders[opcode & 7] : nullptr;  // (none is looked up for no vertices)
+    g_last_decoder = count && has_position(r) ? &g_decoders[opcode & 7] : nullptr;  // (none is looked up for no vertices)
 }
 
 // ---- runs of primitives kept decoded
@@ -1972,7 +1980,7 @@ QILIN_RECORDER_OUT_OF_LINE void check_run(const Registers& r, const KeptRun& k, 
 }  // namespace
 
 bool record_kept_run(const Registers& r, const uint8_t* p, size_t left, uint32_t address, uint32_t serial, bool cp_unchanged, RunDrawn& drawn) {
-    if (!g_keep_runs || g_dff_use || ((p[0] >> 3) & 7) > 4) return false;
+    if (!g_keep_runs || g_dff_use || ((p[0] >> 3) & 7) > 4 || !has_position(r)) return false;
     const unsigned vat = p[0] & 7;
     const VertexDecoder& decoder = cp_unchanged && g_last_decoder == &g_decoders[vat] ? *g_last_decoder : vertex_decoder(r, vat);
     const Plan& plan = decoder.plan;

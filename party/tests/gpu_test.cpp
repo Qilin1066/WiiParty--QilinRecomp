@@ -628,6 +628,18 @@ int main(int argc, char** argv) {
         return 0;
     }
 
+    // party_gpu_test --no-position: vertices of a normal index alone aren't drawn, and the game goes on.
+    if (argc >= 2 && std::strcmp(argv[1], "--no-position") == 0) {
+        cp(c, 0x50, 0x1000), cp(c, 0x60, 0), cp(c, 0x70, 0x1009), cp(c, 0x80, 0), cp(c, 0x90, 0);
+        cp(c, 0xA1, kNormals & 0x1FFFFFFFu), cp(c, 0xB1, 12);
+        for (int i = 0; i < 2; ++i) byte(c, 0x90), byte(c, 0), byte(c, 3), byte(c, 0), byte(c, 1), byte(c, 2);
+        flush(c);
+        party::catch_up_gpu();
+        std::printf("ok   vertices without a position: the game goes on\n");
+        std::fflush(nullptr);
+        std::_Exit(0);  // (the GPU thread is waiting)
+    }
+
     // Vertices: a position and a normal index (CP 50), floats (VAT 0); their arrays.
     cp(c, 0x50, 0x1400), cp(c, 0x60, 0), cp(c, 0x70, 0x1009), cp(c, 0x80, 0), cp(c, 0x90, 0);
     cp(c, 0xA0, kPositions & 0x1FFFFFFFu), cp(c, 0xB0, 12), cp(c, 0xA1, kNormals & 0x1FFFFFFFu), cp(c, 0xB1, 12);
