@@ -175,7 +175,7 @@ All of the game's modules lift to about 1.2 GB of C++, which takes a long time t
 
 ```sh
 sudo apt install git cmake make g++-14 libx11-dev libxext-dev libwayland-dev libxkbcommon-dev libegl-dev \
-                 libasound2-dev libpulse-dev libudev-dev libdbus-1-dev
+                 libasound2-dev libpulse-dev libudev-dev libdbus-1-dev libusb-1.0-0-dev
 git clone https://github.com/Qilin1066/WiiParty--QilinRecomp && cd WiiParty--QilinRecomp
 ```
 
