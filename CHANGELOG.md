@@ -63,6 +63,7 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 - The launcher starts faster from FAT and exFAT drives (many USB sticks and cards): the game's files are no longer read whole each time.
 - Files that Finder or Explorer leave in the download's folder no longer have the game built again.
 - The first press of Enter, or of a controller's A, does what the menu's highlighted button says, in its questions too, and a key held since the game answers nothing. It did nothing where a mouse or the program itself had opened the question. The same goes for the launcher.
+- Deleting a Mii on the Miis page: "Keep it" comes first and is the highlighted answer, so a second press by mistake keeps the Mii.
 - Steam Deck: in game mode the full screen box in the menu shows and keeps your setting for the desktop, and no longer touches the picture.
 
 ## [0.4.0] - 2026-12-27
