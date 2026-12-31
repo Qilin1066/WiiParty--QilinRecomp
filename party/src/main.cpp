@@ -18,6 +18,9 @@
 // of game time (the game's frames over 60, so a slow GPU doesn't shift them);
 // PARTY_POINTER="x,y" holds the pointer there (-1 to 1, y up);
 // "x,y;x,y@40;x,y@52" moves it there at those many seconds.
+#if defined(__ANDROID__)
+#include <malloc.h>
+#endif
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -1351,6 +1354,7 @@ int main(int argc, char** argv) {
     std::optional<steady::time_point> power_off_since;
     int host_quits_taken = 0;
     bool menu_quit_taken = false;
+    [[maybe_unused]] bool picture_shown = false;  // the game has shown one
     [[maybe_unused]] bool focus_paused = false;  // pause_unfocused: the game parked while the window hasn't the focus
 #if !defined(QILIN_IOS) && !defined(QILIN_ANDROID)
     qilin::host::SleepWatch sleep_watch;         // pause_asleep
@@ -1575,6 +1579,13 @@ int main(int argc, char** argv) {
             steady::now() - *power_off_since >= (ends_soon ? std::chrono::seconds(4) : std::chrono::seconds(10)))
             close_now("the game hasn't finished powering off: closing");
 #if defined(QILIN_IOS) || defined(QILIN_ANDROID)
+        // (Android asks at each way into the background too, where the apps that keep the most are ended first.)
+        if (display && display->take_low_memory()) {
+            if (renderer) renderer->give_back_memory();
+#if defined(QILIN_ANDROID)
+            (void)mallopt(M_PURGE, 0);  // (what the game's own allocations left free)
+#endif
+        }
         // The app in the background (the display saw it at its poll): its sound pauses, the controls let go and
         // nothing is drawn (the system allows no GPU work there). A save under way is let finish first, three
         // seconds at the most (background.hpp); then the game parks at its next retrace with its time stopped
@@ -1685,11 +1696,17 @@ int main(int argc, char** argv) {
         // its sound paused) as for the menu, the last picture kept on screen; back when it has the
         // focus again (the controls held then are let go first).
         if (display && display->sdl_window()) {
-            const bool away = settings.pause_unfocused && !display->focused() && !power_off_since && !party::replay();
+            // (Not before the first picture: it would stand on a black screen, with nothing to say why.)
+            const bool away = settings.pause_unfocused && !display->focused() && !power_off_since && !party::replay() && (focus_paused || picture_shown);
             if (away != focus_paused) {
                 focus_paused = away;
                 party::request_focus_pause(away);
                 if (audio) audio->set_paused(away);
+#if defined(QILIN_ANDROID)
+                if (menu) menu->notify(away ? "Paused: another app is in front. Touch the picture to go on." : "", away ? uint64_t{1} << 40 : 0);
+#else
+                if (menu) menu->notify(away ? "Paused: another window is in front." : "", away ? uint64_t{1} << 40 : 0);
+#endif
                 rt::log(away ? "the window lost the focus: the game is paused (pause_unfocused)" : "the window has the focus: the game goes on");
             }
             if (focus_paused) {
@@ -1972,6 +1989,7 @@ int main(int argc, char** argv) {
                 }
             }
         }
+        if (presented) picture_shown = true;
         if (presented && !starting_file.empty()) {  // (this start got as far as a picture)
             std::error_code starting_error;
             std::filesystem::remove(starting_file, starting_error);

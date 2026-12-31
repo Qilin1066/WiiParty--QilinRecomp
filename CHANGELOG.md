@@ -41,6 +41,12 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 - A little less work for the graphics card where the game copies its picture; the picture is the same.
 - Texture packs: PNG files are read by a faster way. Screenshots and dumped textures no longer hold up the game.
 - A troubleshooting page (docs/troubleshooting.md): what the launcher's and the game's messages mean and what helps.
+- Android: with another app's window or a floating panel in front, a touch or a button press on the game makes it go on. It stood still or took no control for as long as the other window was there. A game paused like that now says so on the picture, and it no longer pauses before its first picture.
+- Android: the phone's status and navigation bars no longer lie over the game.
+- Android: coming back to the game from another app shows the picture again on phones whose graphics driver reports the old window in an unusual way. The game could end there.
+- Android and iPad: memory only kept for later is given back when the system runs short of memory.
+- When the graphics driver stops, the log says the reason the driver gives, where it gives one.
+- Something the game asks to draw without saying where is left out, and the log says so. It ended the game.
 
 ## [0.4.0] - 2026-12-27
 

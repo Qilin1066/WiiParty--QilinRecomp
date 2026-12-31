@@ -154,6 +154,13 @@ bool accepts_event(const SDL_Event& event, SDL_WindowID window) {
 constexpr VkFormat kFrameFormat = VK_FORMAT_R8G8B8A8_UNORM;
 
 #if !defined(QILIN_IOS)
+#if defined(QILIN_ANDROID)
+// Android takes the window's native surface away while the app isn't in front, and gives another when it is again (SDL
+// keeps this property on its UI thread): without one there is nothing to make a Vulkan surface for yet.
+bool native_surface(SDL_Window* window) {
+    return SDL_GetPointerProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_ANDROID_WINDOW_POINTER, nullptr);
+}
+#endif
 VkSurfaceKHR make_sdl_surface(VkInstance instance, void* window) {
     VkSurfaceKHR s = VK_NULL_HANDLE;
     if (!SDL_Vulkan_CreateSurface(static_cast<SDL_Window*>(window), instance, nullptr, &s))
@@ -355,11 +362,13 @@ struct Display::Impl {
     // iPadOS: the app isn't in front (in the background, or the system's view
     // over it). Nothing is drawn or submitted then (in_background).
     bool background = false;
+    bool surface_stale = false;  // back in front on Android, where the window has another surface behind it
     // The system's word on the app itself (app_event_watch), and what is done as it goes (set_background_step).
     std::thread::id loop_thread;  // the one that made the window: SDL's events come on it, inside poll
     bool app_watched = false;
     std::function<void()> on_background;
     static bool SDLCALL app_event_watch(void* user, SDL_Event* event);
+    std::atomic<bool> low_memory{false};  // (take_low_memory)
     void finish_submitted();
     // Rebuilds for a suboptimal swapchain since the window last changed size:
     // a few, then it is used as it is (a surface that stays suboptimal would
@@ -911,6 +920,12 @@ struct Display::Impl {
 #if defined(QILIN_IOS)
         surface = make_metal_surface(gpu.instance, window);
 #else
+#if defined(QILIN_ANDROID)
+        if (!native_surface(window)) {  // (on its way back: not a loss, and not counted as one)
+            losing_since.reset();
+            return;
+        }
+#endif
         // (None to be had while a driver restarts: asked again at the next picture, build_swapchain, within
         // the half minute above. It ended the game.)
         if (!SDL_Vulkan_CreateSurface(window, gpu.instance, nullptr, &surface)) {
@@ -938,8 +953,17 @@ struct Display::Impl {
         std::this_thread::sleep_until(hidden_next);
     }
 
+    // Whether an answer means that the window's surface is gone. On Android a phone maker's loader may refuse one
+    // that is no longer the window's with either of two others.
+    static bool surface_gone(VkResult r) {
+#if defined(QILIN_ANDROID)
+        if (r == VK_ERROR_NATIVE_WINDOW_IN_USE_KHR || r == VK_ERROR_INITIALIZATION_FAILED) return true;
+#endif
+        return r == VK_ERROR_SURFACE_LOST_KHR;
+    }
+
     bool surface_ready(VkResult result, const char* operation) {
-        if (result == VK_ERROR_SURFACE_LOST_KHR) {
+        if (surface_gone(result)) {
             recreate_surface();
             return false;
         }
@@ -953,7 +977,9 @@ struct Display::Impl {
 
     bool build_swapchain() {
         need_rebuild = true;
-        if (!surface) {  // (none could be made when the last was lost)
+        // (None could be made when the last was lost. Or the app is back in front on Android, whose own loader says that the
+        // old surface is lost; a phone maker's may refuse it in other ways, or show nothing.)
+        if (std::exchange(surface_stale, false) || !surface) {
             recreate_surface();
             if (!surface) return false;
         }
@@ -1045,8 +1071,8 @@ struct Display::Impl {
         // Some drivers refuse one while the screen changes mode, another program holds it full screen or
         // the graphics memory is full: this picture isn't shown, and the next asks again. For ten
         // seconds of asking: it ended the game at the first.
-        if (made == VK_ERROR_INITIALIZATION_FAILED || made == VK_ERROR_NATIVE_WINDOW_IN_USE_KHR ||
-            made == VK_ERROR_OUT_OF_DEVICE_MEMORY || made == VK_ERROR_OUT_OF_HOST_MEMORY) {
+        if (!surface_gone(made) && (made == VK_ERROR_INITIALIZATION_FAILED || made == VK_ERROR_NATIVE_WINDOW_IN_USE_KHR ||
+                                    made == VK_ERROR_OUT_OF_DEVICE_MEMORY || made == VK_ERROR_OUT_OF_HOST_MEMORY)) {
             not_shown = "the graphics driver refuses the window's images";
             if (swapchain_refused.failed(std::chrono::steady_clock::now()) > std::chrono::seconds(10)) check(made, "vkCreateSwapchainKHR");
             return false;
@@ -1378,7 +1404,7 @@ bool mouse_report(bool focused, bool moved, bool& kept) {
 
 // Steam's game mode (gamescope) shows every window over the whole screen: a smaller one was drawn
 // small and enlarged, blurred. The game starts full screen there.
-static bool steam_game_mode() {
+[[maybe_unused]] static bool steam_game_mode() {
 #if defined(__linux__) && !defined(__ANDROID__)
     const char* const desktop = SDL_getenv("XDG_CURRENT_DESKTOP");
     const char* const gamescope = SDL_getenv("GAMESCOPE_WAYLAND_DISPLAY");
@@ -1389,7 +1415,13 @@ static bool steam_game_mode() {
 }
 
 Display::Display(const Options& options) : impl_(std::make_unique<Impl>()) {
+#if defined(QILIN_ANDROID)
+    // The whole screen, always. Without SDL's full screen the phone's status and navigation bars lay over the game (a
+    // player of Ridge Racer 7), and the menu has no switch for it there.
+    const bool full_screen = true;
+#else
     [[maybe_unused]] const bool full_screen = options.fullscreen || steam_game_mode();
+#endif
     Impl& d = *impl_;
     d.options = options;
     d.picture = options.picture;
@@ -2039,6 +2071,7 @@ bool Display::focused() const { return impl_->window && !impl_->background; }
 bool Display::focused() const { return impl_->window && !impl_->background && (SDL_GetWindowFlags(impl_->window) & SDL_WINDOW_INPUT_FOCUS); }
 #endif
 bool Display::in_background() const { return impl_->background; }
+bool Display::take_low_memory() { return impl_->low_memory.exchange(false, std::memory_order_relaxed); }
 void Display::rest(unsigned ms) {
     Impl& d = *impl_;
     // With a controller open SDL's own wait looks at it (and at every window message) a thousand times a second.
@@ -2292,7 +2325,7 @@ bool Display::Impl::show_now(VkImage src, VkImageView view, uint32_t sw, uint32_
                 d.need_rebuild = true;
                 return false;
             }
-            if (w == VK_ERROR_SURFACE_LOST_KHR) {
+            if (d.surface_gone(w)) {
                 d.recreate_surface();
                 return false;
             }
@@ -2312,7 +2345,7 @@ bool Display::Impl::show_now(VkImage src, VkImageView view, uint32_t sw, uint32_
             d.need_rebuild = true;
             return false;
         }
-        if (r == VK_ERROR_SURFACE_LOST_KHR) {
+        if (d.surface_gone(r)) {
             d.recreate_surface();
             return false;
         }
@@ -2400,7 +2433,7 @@ bool Display::Impl::show_now(VkImage src, VkImageView view, uint32_t sw, uint32_
                 d.need_rebuild = true;
             }
         }
-        else if (r == VK_ERROR_SURFACE_LOST_KHR) d.recreate_surface();
+        else if (d.surface_gone(r)) d.recreate_surface();
         else check(r, "vkQueuePresentKHR");  // (the rebuild count holds until the window changes: a surface
                                              // suboptimal only now and then rebuilt, waiting idle, every time)
         if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) {
@@ -2709,11 +2742,14 @@ bool Display::Impl::app_event_watch(void* user, SDL_Event* event) {
         // The window's images are made again (they may have changed size, or be out of date).
         if (std::exchange(d.background, false)) {
             d.need_rebuild = true, d.suboptimal_rebuilds = 0;
+#if defined(QILIN_ANDROID)
+            d.surface_stale = true, d.losing_since.reset();
+#endif
             say("the app is in front again: the game goes on");
         }
         break;
-    case SDL_EVENT_WILL_ENTER_FOREGROUND:
-    case SDL_EVENT_LOW_MEMORY: break;
+    case SDL_EVENT_LOW_MEMORY: d.low_memory.store(true, std::memory_order_relaxed); break;  // (on the system's own thread)
+    case SDL_EVENT_WILL_ENTER_FOREGROUND: break;
     default: return true;
     }
     // Into the queue, for poll and the menu, in its place among the others. (Not SDL_PushEvent, which would come back here.)

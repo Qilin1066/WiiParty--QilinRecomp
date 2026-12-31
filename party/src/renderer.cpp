@@ -1181,7 +1181,7 @@ struct Renderer::Impl {
     std::atomic<LoseAt> lose_at{LoseAt::never};  // (Renderer::lose_device)
     void submit(const Slot& s) {
         host::queue_submit(gpu, s.submission, s.fence, [this] { give_back_spares(); });
-        if (lose_at.load(std::memory_order_relaxed) == LoseAt::submit) [[unlikely]] lose_at = LoseAt::never, check(VK_ERROR_DEVICE_LOST, "vkQueueSubmit2");
+        if (lose_at.load(std::memory_order_relaxed) == LoseAt::submit) [[unlikely]] lose_at = LoseAt::never, host::lost_for_test("vkQueueSubmit2");
     }
 
     VkPipeline make_pipeline(VkShaderModule vs, VkShaderModule fs, VkPipelineLayout layout, bool vertices, VkPrimitiveTopology topology,
@@ -1365,7 +1365,7 @@ struct Renderer::Impl {
 
     // A GX pipeline: the ubershader's, or specialised to `shape`, drawing `n` samples a pixel (thread-safe).
     VkPipeline build_gx(const gx::PipelineKey& k, const gx::ShapeWords* shape, uint32_t n) {
-        if (lose_at.load(std::memory_order_relaxed) == LoseAt::pipeline) [[unlikely]] check(VK_ERROR_DEVICE_LOST, "vkCreateGraphicsPipelines");
+        if (lose_at.load(std::memory_order_relaxed) == LoseAt::pipeline) [[unlikely]] host::lost_for_test("vkCreateGraphicsPipelines");
         int logic;
         VkPipelineColorBlendAttachmentState b = blend_for(k, logic);
         if (gpu.dynamic_blend && gpu.dynamic_logic) logic = 0;  // logic op enable and op are dynamic: any value
@@ -2742,6 +2742,9 @@ struct Renderer::Impl {
     void give_back_between() {
         if (keep_replay || held) between_off_frames = 0;
         if (!efb_between.image || ++between_off_frames <= 600) return;
+        release_between();
+    }
+    void release_between() {
         vkDeviceWaitIdle(gpu.device);
         efb_between.destroy(gpu), efb_depth_between.destroy(gpu);
         efb_between = efb_depth_between = {};
@@ -2749,6 +2752,24 @@ struct Renderer::Impl {
         for (Image& x : between_xfb)
             if (x.image && x.image != shown) x.destroy(gpu), x = {};
         rt::log("render: no pictures between frames for a while: their GPU memory is given back");
+    }
+    // The system is short of memory (Renderer::give_back_memory).
+    void give_back_memory() {
+        size_t had, left;
+        {
+            std::lock_guard lock(image_lock);
+            had = spares.size();
+        }
+        give_back_spares();
+        {
+            std::lock_guard lock(image_lock);
+            left = spares.size();
+        }
+        rt::log("render: the system is short of memory: %zu spare images given back", had - std::min(had, left));
+        if (efb_between.image && !keep_replay && !held) release_between();
+        // (Not a made picture that is still shown.)
+        const bool made_shown = shown && std::ranges::any_of(fg_made, [this](const Image& x) { return x.image == shown; });
+        if (fsr3_div <= 0.0f && fsr3_ready == 1 && !fsr3_released && fsr3_off_frames && !made_shown) release_fsr3();
     }
 
     void render(gx::Frame& f) {
@@ -2928,7 +2949,7 @@ struct Renderer::Impl {
         for (size_t pi = 0; pi < f.packets.size(); ++pi) {
             const gx::Packet& pk = f.packets[pi];
             if (pi == f.packets.size() / 2 && lose_at.load(std::memory_order_relaxed) == LoseAt::middle) [[unlikely]]
-                lose_at = LoseAt::never, check(VK_ERROR_DEVICE_LOST, "a frame's draws");
+                lose_at = LoseAt::never, host::lost_for_test("a frame's draws");
             if (probing && probe_i > 0) probe(probe_i);
             if (probing) ++probe_i;
             if (scene.on && pi == scene.begin) start_scene(cmd, s);
@@ -4011,6 +4032,7 @@ bool Renderer::early_cover() {
 unsigned Renderer::msaa() const { return impl_->wanted_samples; }
 unsigned Renderer::max_msaa() const { return impl_->max_samples; }
 void Renderer::save_soon() { impl_->save_soon(); }
+void Renderer::give_back_memory() { impl_->give_back_memory(); }
 VkPipelineCache Renderer::pipeline_cache() const { return impl_->pipeline_cache; }
 void Renderer::save_now() {
     if (impl_->saves_off.load(std::memory_order_relaxed)) return;

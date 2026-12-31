@@ -33,6 +33,7 @@ struct DeviceLost {
     const char* call;  // the call that said so (a literal)
 };
 bool throw_lost(bool on);
+void lost_for_test(const char* what);  // tests: check() as if the device were lost
 // Where die's message goes instead of only stderr: the program's own fatal
 // path (its log), which doesn't return. Unset, die writes to stderr and exits.
 void set_fatal_handler(void (*handler)(const char* message));
@@ -92,6 +93,8 @@ struct Gpu {
     // VK_EXT_swapchain_maintenance1: a fence for each present, signalled once the presentation
     // engine is done with what it waits on (the display destroys those only then).
     bool present_fences = false;
+    // VK_EXT_device_fault: what the driver says of a lost device, for the log (check() asks). QILIN_NO_DEVICE_FAULT=1: off.
+    bool device_fault = false;
     // VK_EXT_extended_dynamic_state3's blend enable, equation and write mask:
     // one pipeline serves every blend state, set per draw instead of compiled
     // in (no pipeline to build when the game uses a new one). dynamic_logic:

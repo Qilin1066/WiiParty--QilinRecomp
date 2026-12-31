@@ -88,8 +88,38 @@ bool throw_lost(bool on) {
     return was;
 }
 
+// The device whose driver can say why it was lost (Gpu::device_fault), until it has been asked.
+static std::atomic<VkDevice> g_fault_device{VK_NULL_HANDLE};
+// What it says: an address the GPU couldn't read, a shader that hung. ("Lost" at the next call was all a report had.
+// From Grabbed by the Ghoulies QilinRecomp.)
+static void say_device_fault(const char* what) {
+    const VkDevice device = g_fault_device.exchange(VK_NULL_HANDLE);
+    if (!device) return;
+    VkDeviceFaultCountsEXT counts{VK_STRUCTURE_TYPE_DEVICE_FAULT_COUNTS_EXT};
+    if (vkGetDeviceFaultInfoEXT(device, &counts, nullptr) != VK_SUCCESS) return;
+    counts.addressInfoCount = std::min(counts.addressInfoCount, 4u), counts.vendorInfoCount = std::min(counts.vendorInfoCount, 4u);
+    counts.vendorBinarySize = 0;
+    VkDeviceFaultAddressInfoEXT addresses[4]{};
+    VkDeviceFaultVendorInfoEXT vendor[4]{};
+    VkDeviceFaultInfoEXT info{VK_STRUCTURE_TYPE_DEVICE_FAULT_INFO_EXT};
+    info.pAddressInfos = addresses, info.pVendorInfos = vendor;
+    const VkResult got = vkGetDeviceFaultInfoEXT(device, &counts, &info);
+    if (got != VK_SUCCESS && got != VK_INCOMPLETE) return;
+    say_line("Vulkan: the device was lost at %s; the driver's own report: %s", what, info.description[0] ? info.description : "(no words)");
+    for (uint32_t i = 0; i < counts.addressInfoCount; ++i)
+        say_line("Vulkan:   address %#llx, kind %d", static_cast<unsigned long long>(addresses[i].reportedAddress), static_cast<int>(addresses[i].addressType));
+    for (uint32_t i = 0; i < counts.vendorInfoCount; ++i)
+        say_line("Vulkan:   %s (code %#llx, data %#llx)", vendor[i].description, static_cast<unsigned long long>(vendor[i].vendorFaultCode),
+            static_cast<unsigned long long>(vendor[i].vendorFaultData));
+}
+void lost_for_test(const char* what) {
+    g_fault_device = VK_NULL_HANDLE;  // (only a device that is lost may be asked)
+    check(VK_ERROR_DEVICE_LOST, what);
+}
+
 void check(VkResult r, const char* what) {
     if (r == VK_SUCCESS) return;
+    if (r == VK_ERROR_DEVICE_LOST) say_device_fault(what);
     if (r == VK_ERROR_DEVICE_LOST && tl_throw_lost) throw DeviceLost{what};
     // What a player can do about the commonest: a driver that stopped is the driver's (or the
     // GPU's) failure, not something a restart of this program alone prevents next time.
@@ -569,6 +599,20 @@ VkResult Gpu::open_device(Gpu& g, std::span<const VkPhysicalDevice> refused, con
             f13.pNext = &fsm1;
         }
     }
+    // Optional: why a device was lost (see Gpu::device_fault).
+    VkPhysicalDeviceFaultFeaturesEXT ffault{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT};
+    if (const char* off = std::getenv("QILIN_NO_DEVICE_FAULT");
+        !(off && *off && *off != '0') && has_extension(selected_extensions, VK_EXT_DEVICE_FAULT_EXTENSION_NAME)) {
+        VkPhysicalDeviceFeatures2 q{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &ffault};
+        vkGetPhysicalDeviceFeatures2(g.physical, &q);
+        if (ffault.deviceFault) {
+            g.device_fault = true;
+            dext.push_back(VK_EXT_DEVICE_FAULT_EXTENSION_NAME);
+            ffault.deviceFaultVendorBinary = VK_FALSE;
+            ffault.pNext = f13.pNext;
+            f13.pNext = &ffault;
+        }
+    }
 #if defined(__APPLE__)
     // (Its structure type's name is only there with every beta extension on, which changes volk's tables.)
     VkPhysicalDevicePortabilitySubsetFeaturesKHR fsubset{static_cast<VkStructureType>(1000163000)};
@@ -594,6 +638,7 @@ VkResult Gpu::open_device(Gpu& g, std::span<const VkPhysicalDevice> refused, con
         r != VK_SUCCESS)
         return r;
     volkLoadDevice(g.device);
+    if (g.device_fault) g_fault_device = g.device;
     vkGetDeviceQueue(g.device, g.family, 0, &g.queue);
     return VK_SUCCESS;
 }
@@ -751,6 +796,8 @@ bool Gpu::offered([[maybe_unused]] bool software) {
 }
 
 void Gpu::destroy() {
+    VkDevice asked = device;
+    if (device) (void)g_fault_device.compare_exchange_strong(asked, VK_NULL_HANDLE);  // (gone: nobody asks it)
     if (device) {
         std::unique_ptr<ImagePool> pool;
         {

@@ -99,6 +99,8 @@ public:
     void save_now();
     // The same behind the game's back, when there is something new: as the settings menu opens.
     void save_soon();
+    // The system is short of memory: the images nothing uses just now go, rather than being kept for the next use.
+    void give_back_memory();
     // The pipelines' cache, for the window's own (host::Display::set_pipeline_cache).
     VkPipelineCache pipeline_cache() const;
     // Tests: where the driver's answer is taken for VK_ERROR_DEVICE_LOST: the next work given to the GPU,
