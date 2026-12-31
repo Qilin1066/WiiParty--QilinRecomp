@@ -32,6 +32,7 @@
 #include "os.hpp"
 #include "save_history.hpp"
 #include "qilin/host/audio.hpp"
+#include "qilin/host/game_mode.hpp"
 #include "qilin/host/capture.hpp"
 #include "qilin/host/image.hpp"
 #include "qilin/path.hpp"
@@ -267,7 +268,7 @@ bool Menu::take_reload_textures() {
 // left: the sync that makes the file durable held up the thread that presents (F3 in play, closing the
 // menu). A failure comes back through the mailbox to be said (tick).
 void Menu::save() {
-    s_.fullscreen = display_.fullscreen();
+    if (!qilin::host::steam_game_mode()) s_.fullscreen = display_.fullscreen();
     if (!s_.save_allowed) return;  // (saving is off for this run: each F3 logged it couldn't be saved)
     qilin::rt::file_worker().post([folder = folder_, saved = s_, mailbox = mailbox_] {
         if (save_settings(folder, saved)) return;
@@ -386,7 +387,10 @@ bool Menu::handle(const void* event) {
     }
     // ImGui's SDL side opens the controllers it reads at a controller's coming or going only: one
     // plugged in (or in again) while the menu was closed couldn't work it.
-    if (!sync_backend && (open_ || e.type == SDL_EVENT_GAMEPAD_ADDED || e.type == SDL_EVENT_GAMEPAD_REMOVED))
+    // (A key held since before the menu or a question came up only repeats: ImGui would take that for a new press, and
+    // answer. It makes its own repeats of the keys it has seen pressed.)
+    const bool repeated = e.type == SDL_EVENT_KEY_DOWN && e.key.repeat;
+    if (!repeated && !sync_backend && (open_ || e.type == SDL_EVENT_GAMEPAD_ADDED || e.type == SDL_EVENT_GAMEPAD_REMOVED))
         ImGui_ImplSDL3_ProcessEvent(&e);
     if (!shown) return false;
     switch (e.type) {  // the game doesn't see input while the menu is up
@@ -733,7 +737,10 @@ void Menu::draw_menu() {
     // close() clears ImGui's focus, and ImGui focuses a window by itself only when it is new or missed a frame:
     // with no frames between visits the window would open unfocused, and a controller or the keyboard can't move in it
     // (ToyCommander issue 11). So it is focused at the first frame of every visit.
-    if (std::exchange(focus_next_, false)) ImGui::SetNextWindowFocus();
+    if (std::exchange(focus_next_, false)) {
+        ImGui::SetNextWindowFocus();
+        ImGui::SetNavCursorVisible(true);  // (the first press of a controller's A or Enter counts: a hidden highlight takes none)
+    }
     ImGui::Begin("Settings", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
     ImGui::Text("%s - settings (the game is paused)", game().title);
     // Close and Quit, top right on every page (Quit was at the bottom of the Game page, easy to miss).
@@ -1078,9 +1085,9 @@ void Menu::display_page() {
     }
 #if !defined(QILIN_MENU_HANDHELD)  // iPadOS and Android: the whole screen, always
     ImGui::SeparatorText("Window");
-    bool full = display_.fullscreen();
+    bool full = qilin::host::steam_game_mode() ? s_.fullscreen : display_.fullscreen();
     if (ImGui::Checkbox("Full screen (F11 or Alt+Enter)", &full)) {
-        display_.set_fullscreen(full);
+        if (!qilin::host::steam_game_mode()) display_.set_fullscreen(full);  // (there for the desktop only: a window would be blurred)
         s_.fullscreen = full;
     }
     {
@@ -1424,7 +1431,7 @@ void Menu::restart_when_saved() {
     }
 }
 void Menu::restore_now(const std::filesystem::path& backup) {
-    s_.fullscreen = display_.fullscreen();
+    if (!qilin::host::steam_game_mode()) s_.fullscreen = display_.fullscreen();
     // The settings are saved on the way if they can be; a run whose settings can't be
     // saved (the .ini unreadable, a read-only folder) can still restore a save.
     (void)qilin::rt::wait_for_files();  // (an earlier save still queued isn't written over this one)
