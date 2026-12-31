@@ -37,3 +37,4 @@ ENOTCONN (
 \"message\": \"
 Cannot start the foreground service
 Android refused the notification
+The game isn't told of a new surface: it was built by an older app
