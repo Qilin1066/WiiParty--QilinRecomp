@@ -37,6 +37,7 @@
 #include <vector>
 
 #include "qilin/host/audio_band_limit.hpp"
+#include "qilin/host/playing_device.hpp"
 #include "qilin/host/audio_health.hpp"
 
 #if defined(__x86_64__) || defined(_M_X64)
@@ -579,6 +580,7 @@ private:
     // goes on taking the sound and dropping it (SDL's zombie device), so its callback never stops:
     // SDL says so only by an event (audio.cpp's removal_watch).
     std::atomic<uint32_t> stream_device_{0};
+    PlayingDevice playing_on_;  // its format, as its callbacks last had it (feed)
     // push's look for a device gone quiet: the callbacks seen, when they last moved, the last push.
     std::atomic<uint64_t> feeds_{0};
     uint64_t feeds_seen_ = 0;
