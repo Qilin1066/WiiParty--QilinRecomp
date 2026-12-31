@@ -972,37 +972,6 @@ uint64_t ram_hash(uint32_t address, uint32_t w, uint32_t h, uint32_t bits) {
     return hash_texture(address, guest(address, n), n) | 1;
 }
 
-// The mark a copy leaves in guest memory, which never gets its texels: zeros, but for the last byte of each
-// 32 (there it is all but black in every format). The console's copy writes there, so whatever the game puts
-// there next is the texture, also the very bytes that were there before (a texture cleared again, or loaded
-// again from the disc): those left the hash as it was, and the copy was drawn for the game's texture. The
-// same at every address, so copies that overlap don't change each other's.
-void put_mark(uint8_t* to, uint32_t bytes) {
-    std::memset(to, 0, bytes);
-    for (uint32_t b = 31; b < bytes; b += 32) to[b] = 1;
-}
-uint64_t mark_hash(uint32_t bytes) {  // hash_bytes of a mark
-    static std::unordered_map<uint32_t, uint64_t> known;
-    if (const auto it = known.find(bytes); it != known.end()) return it->second;
-    std::vector<uint8_t> mark(bytes);
-    put_mark(mark.data(), bytes);
-    return known[bytes] = hash_bytes(mark.data(), bytes);
-}
-// Marks `bytes` of memory (whole tiles) unless the mark of a copy before is still there: a copy made every
-// frame writes nothing and, watched, hashes nothing.
-void leave_mark(uint32_t address, uint32_t bytes) {
-    uint8_t* const at = rt::guest_ptr(0x80000000u | (address & 0x1FFFFFFFu));
-    // (Not watching, a hash may be of what was there before a write of this frame.)
-    if (!watching()) g_hashed.erase(uint64_t(address) << 32 | bytes);
-    if (hash_texture(address, at, bytes) == mark_hash(bytes)) return;
-    put_mark(at, bytes);
-    if (watching()) return;  // (its pages were written: every hash of them is made again)
-    std::erase_if(g_hashed, [&](const auto& e) {
-        const uint32_t from = uint32_t(e.first >> 32) & 0x1FFFFFFFu, to = from + uint32_t(e.first), a = address & 0x1FFFFFFFu;
-        return from < a + bytes && a < to;
-    });
-}
-
 }  // namespace
 
 // ---- texture packs (texture.hpp)
@@ -1954,7 +1923,7 @@ static void bound_copies(Frame& frame, uint32_t keep) {
     }
 }
 
-int32_t texture_from_copy(uint32_t address, uint32_t w, uint32_t h, uint32_t format, Frame& frame, uint32_t stride) {
+int32_t texture_from_copy(uint32_t address, uint32_t w, uint32_t h, uint32_t format, Frame& frame) {
     forget_memo();
     auto& e = g_copies[address & 0x1FFFFFFFu];
     if (e.id) frame.released.push_back(e.id);
@@ -1963,17 +1932,11 @@ int32_t texture_from_copy(uint32_t address, uint32_t w, uint32_t h, uint32_t for
     // stopped the game.)
     const uint32_t bits = copy_bits(format);
     const uint32_t bytes = copy_bytes(w, h, bits);
-    uint64_t ram = 0;
-    if (!outside_memory("an EFB copy", address, bytes)) {
-        // (Only where its rows lie back to back, a texture of its own: between those of a copy into part of a wider
-        // texture are the game's own texels, and that texture is drawn from memory here, which a mark would show in.)
-        if (stride == copy_bytes(w, 1, bits)) leave_mark(address, bytes);
-        ram = ram_hash(address, w, h, bits);
-    }
+    const uint64_t ram = outside_memory("an EFB copy", address, bytes) ? 0 : ram_hash(address, w, h, bits);
     e = {g_next_id++, w, h, bits, ram, g_frame};
-    // Older copies wholly under this one's bytes are gone on the console (written over), but the
-    // memory under them, their own mark or never written, hashes the same: a texture at one of them
-    // showed the old picture. (A partial overlap would need the two composed: kept.)
+    // Older copies wholly under this one's bytes are gone on the console (written over), but their
+    // memory, never written here, still hashed the same: a texture at one of them showed the old
+    // picture. (A partial overlap would need the two composed: kept.)
     const uint32_t from = address & 0x1FFFFFFFu;
     const uint64_t to = uint64_t{from} + bytes;
     for (auto it = g_copies.lower_bound(from); it != g_copies.end() && it->first < to;) {

@@ -3389,87 +3389,10 @@ void lost_device(host::Gpu& gpu) {
     }
 }
 
-// party_render_test --copy-marks-test: the mark an EFB copy leaves in memory (texture.cpp, leave_mark), without a GPU:
-// which texture is found, copy or memory's. Run with the page watch, and with every texture hashed.
-int copy_marks() {
-    constexpr uint32_t kAt = 0x00B00000u, kRow = 64 / 4 * 32, kBytes = 16 * kRow;  // 64x64 RGB565
-    gx::Frame frame;
-    uint32_t bp[256] = {};
-    const auto look = [&](uint32_t address, uint32_t w, uint32_t h) {
-        bp[0x88] = (w - 1) | (h - 1) << 10 | 4u << 20, bp[0x94] = address >> 5;
-        return gx::texture_for(bp, 0, frame, w, h);
-    };
-    const auto copy = [&](uint32_t address, uint32_t w, uint32_t h, uint32_t stride) { return gx::texture_from_copy(address, w, h, 4, frame, stride); };
-    uint8_t* const m = rt::guest_ptr(0x80000000u | kAt);
-    const auto& hashed = gx::recorder_stats().hashed_bytes;
-    // The very bytes put there again.
-    std::memset(m, 0, kBytes);
-    int32_t id = copy(kAt, 64, 64, kRow);
-    check(look(kAt, 64, 64) == id, "a copy is found where it was made");
-    std::memset(m, 0, kBytes);
-    gx::textures_invalidated();
-    check(look(kAt, 64, 64) != id, "a texture cleared over a copy, as its memory was before it, is the game's");
-    // A texture drawn there earlier in the frame, whose hash is known.
-    std::memset(m, 0x35, kBytes);
-    gx::textures_invalidated();
-    look(kAt, 64, 64), look(kAt, 64, 32), look(kAt + kBytes / 2, 64, 32);
-    id = copy(kAt, 64, 64, kRow);
-    const bool at_once = look(kAt, 64, 64) == id;
-    gx::textures_invalidated();
-    const bool later = look(kAt, 64, 64) == id;
-    gx::textures_end_frame(frame);
-    check(at_once && later && look(kAt, 64, 64) == id, "a copy made where a texture was drawn before in the frame stays found");
-    // Made every frame: nothing is written, and where memory is watched nothing hashed.
-    const uint64_t faults = gx::texture_watch_faults(), bytes = hashed.load();
-    bool found = true;
-    for (int i = 0; i < 10; ++i) {
-        id = copy(kAt, 64, 64, kRow), found = found && look(kAt, 64, 64) == id;
-        gx::textures_invalidated(), gx::textures_end_frame(frame);
-    }
-    check(found && gx::texture_watch_faults() == faults && (!gx::texture_watch_on() || hashed.load() == bytes), "a copy made every frame leaves its mark once");
-    // One over another's lower half.
-    const int32_t half = copy(kAt + kBytes / 2, 64, 32, kRow);
-    gx::textures_invalidated();
-    check(look(kAt + kBytes / 2, 64, 32) == half && look(kAt, 64, 64) == id, "copies that overlap leave each other's mark");
-    // Into a part of a 128x64 texture, 32x32 at (64, 16): nothing beside its rows is touched.
-    constexpr uint32_t kWide = 0x00B10000u, kStride = 128 / 4 * 32, kPart = 4 * kStride + 16 * 32;
-    uint8_t* const wide = rt::guest_ptr(0x80000000u | kWide);
-    std::memset(wide, 0xA5, 16 * kStride);
-    copy(kWide + kPart, 32, 32, kStride);
-    bool beside = true, under = true;
-    for (uint32_t i = 0; i < 16 * kStride; ++i) {
-        const uint32_t row = i / kStride, x = i % kStride;
-        const bool in = row >= 4 && row < 12 && x >= 512 && x < 512 + 256;
-        (in ? under : beside) = (in ? under : beside) && wide[i] == 0xA5;
-    }
-    check(beside && under, "a copy into a part of a wider texture, which is drawn from memory, leaves no mark");
-    // A destination the console has no memory at, and one that runs past its end.
-    copy(0x01FFFF00u, 64, 64, kRow), copy(0x017FFFE0u, 64, 64, kRow);
-    check(rt::guest_ptr(0x817FFFE0u)[31] == 0, "a copy that runs past memory's end leaves no mark");
-    // What it costs: a 640x456 RGBA8 copy where memory holds something else, and the same again.
-    constexpr uint32_t kBig = 0x00C00000u, kBigRow = 640 / 4 * 64;
-    std::memset(rt::guest_ptr(0x80000000u | kBig), 0x77, 456 / 4 * kBigRow);
-    uint64_t took[2] = {};
-    for (int i = 0; i < 101; ++i) {
-        const uint64_t from = gx::now_ns();
-        gx::texture_from_copy(kBig, 640, 456, 6, frame, kBigRow);
-        took[i > 0] += gx::now_ns() - from;
-        gx::textures_end_frame(frame);
-    }
-    std::printf("copy marks: a 640x456 RGBA8 copy takes %.0f us the first time, then %.1f us (watch %s)\n", double(took[0]) / 1e3, double(took[1]) / 1e5,
-                gx::texture_watch_on() ? "on" : "off");
-    std::printf("%s\n", g_failures ? "FAILED" : "all passed");
-    return g_failures ? 1 : 0;
-}
-
 int main(int argc, char** argv) {
     if (argc >= 2 && std::strcmp(argv[1], "--pack-test") == 0) {  // (no GPU needed)
         rt::init({kNoFunctions, {}});  // guest memory, for textures
         return pack_test();
-    }
-    if (argc >= 2 && std::strcmp(argv[1], "--copy-marks-test") == 0) {  // (nor here)
-        rt::init({kNoFunctions, {}});
-        return copy_marks();
     }
     if (!vulkan_13_device()) {
         std::puts("render_test: no Vulkan 1.3 device here: skipped");

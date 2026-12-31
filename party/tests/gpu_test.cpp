@@ -646,6 +646,13 @@ int main(int argc, char** argv) {
     bp(c, 0x49, 0), bp(c, 0x4A, (15u << 10) | 15u);  // a 16x16 copy source
     // Three frames: the renderer takes none for now, so the GPU thread waits at the third.
     for (int i = 0; i < 3; ++i) bp(c, 0x52, 1u << 14);
+    // Behind them a copy of the picture into a texture (16x16 RGB565, its rows back to back). The game's thread runs on: the
+    // command processor reads as idle, and the game puts the memory to another use before the GPU thread comes to the copy.
+    constexpr uint32_t kCopied = 0x80330000u, kCopiedBytes = 16 * 16 * 2;
+    bp(c, 0x4B, (kCopied & 0x1FFFFFFFu) >> 5), bp(c, 0x4D, 4), bp(c, 0x52, 4u << 4);
+    flush(c);
+    const bool read_idle = (rt::read16(c, 0xCC000000u) & 0xC) == 0xC;
+    std::memset(rt::guest_ptr(kCopied), 0x5A, kCopiedBytes);
     std::atomic<bool> renderer_on{false}, stop{false};
     std::thread renderer([&] {
         while (!renderer_on.load()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -696,6 +703,9 @@ int main(int argc, char** argv) {
     rt::write16(c, kCpControl, 0x10);  // GXEndDisplayList
     party::catch_up_gpu();
     const party::Stats after = party::gpu_stats();
+    const uint8_t* const copied = rt::guest_ptr(kCopied);
+    check(read_idle && after.texture_copies == 1 && std::all_of(copied, copied + kCopiedBytes, [](uint8_t v) { return v == 0x5A; }),
+          "a copy of the picture decoded late leaves what the game has put in its memory since");
     check(after.display_lists - before.display_lists == 2, "the display lists called are decoded once each");
     check(after.display_lists_copied - before.display_lists_copied == 2, "both from the copies made as the calls were sent");
     check(after.vertices - before.vertices == 3 + 2 + 3,
