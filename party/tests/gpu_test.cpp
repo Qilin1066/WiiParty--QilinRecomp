@@ -657,7 +657,9 @@ int main(int argc, char** argv) {
     std::thread renderer([&] {
         while (!renderer_on.load()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
         while (!stop.load())
-            if (auto f = party::gx::next_frame(5)) {
+            if (!renderer_on.load()) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            } else if (auto f = party::gx::next_frame(5)) {
                 const auto note = [](const uint32_t (&m)[3], const float (&at)[3]) {
                     const uint32_t pos = m[0] & 0xFF, tex3 = m[1] & 0xFF;
                     if (pos == 3 && tex3 == 0) g_indices_seen.fetch_or(1);
@@ -666,6 +668,7 @@ int main(int argc, char** argv) {
                     if (at[0] == 123.0f && pos == 6) g_indices_seen.fetch_or(4);
                     if (at[0] == 456.0f && pos == 6) g_indices_seen.fetch_or(8);
                     if (at[0] == 456.0f && pos == 9) g_indices_seen.fetch_or(16);
+                    if (at[0] == 123.0f && pos == 12) g_indices_seen.fetch_or(32);  // (memory reused after a copy)
                 };
                 for (const auto& v : f->vertices) note(v.matrices, v.pos);
                 for (const auto& v : f->small) note(v.matrices, v.pos);
@@ -846,6 +849,54 @@ int main(int argc, char** argv) {
     check(shown() == kFbA, "a frame buffer set without VIFlush isn't shown");
     vi("VIFlush")(c);
     check(shown() == kFbB, "until it is flushed");
+
+    // Memory the GPU reads used again right after a copy to a texture, with no wait for the GPU (a Mii's eyes
+    // and mouth, freed once its face is copied), while the GPU thread is held by a renderer that takes no
+    // frame: the draw has what was there when it was sent.
+    {
+        party::catch_up_gpu();
+        renderer_on.store(false);
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));  // (next_frame's wait over)
+        for (int i = 0; i < 4; ++i) bp(c, 0x52, 1u << 14);
+        cp(c, 0x50, 2u << 9), cp(c, 0x70, 0x1009), cp(c, 0xA0, kArrayA & 0x1FFFFFFFu), cp(c, 0xB0, 12);
+        cp(c, 0x30, 12u);
+        indexed();
+        // DCInvalidateRange's callers: RFL's goes on to GXCopyTex, the sound library's to another function.
+        constexpr uint32_t kCode = 0x80009000u, kCopyTex = kCode + 0x100, kOther = kCode + 0x200;
+        const uint32_t copy_tex[] = {0x2C040000u, 0x41820030u, 0x80E29648u, 0x3CA0CC01u, 0x38000061u};  // (its first instructions)
+        for (uint32_t i = 0; i < 5; ++i) rt::poke32(kCopyTex + 4 * i, copy_tex[i]), rt::poke32(kOther + 4 * i, 0x4E800020u);
+        for (uint32_t i = 0; i < 2; ++i) {
+            const uint32_t at = kCode + 0x20 * i, to = i == 0 ? kCopyTex : kOther;
+            rt::poke32(at, 0x7F43D378u), rt::poke32(at + 4, 0x38800001u);                 // mr r3, r26; li r4, 1
+            rt::poke32(at + 8, 0x48000001u | ((to - (at + 8)) & 0x03FFFFFCu)), rt::poke32(at + 12, 0x4E800020u);  // bl
+        }
+        // (Both called just before by the same function, DCInvalidateRange.)
+        for (const uint32_t at : {kCode - 4, kCode + 0x1C}) rt::poke32(at, 0x48000001u | ((kCode + 0x300 - at) & 0x03FFFFFCu));
+        check(party::face_copies_found(kCode + 0x20), "a program's copies of a Mii's face are found in its code");
+        rt::poke32(kCopyTex, 0x4E800020u);
+        check(!party::face_copies_found(kCode + 0x20), "a program with another GXCopyTex: known, and said in the log");
+        rt::poke32(kCopyTex, copy_tex[0]);
+        const uint64_t waited = party::fifo_wait_ns();
+        c.r[3] = 0x80430000u, c.r[4] = 30720, c.lr = kCode + 0x20, native("DCInvalidateRange")(c);
+        for (int i = 0; i < 8; ++i) bp(c, 0x45, 0);  // (a burst and more; a register that does nothing)
+        check(party::fifo_wait_ns() == waited, "memory given up with no copy after it (the sound library's, every 3 ms): the game doesn't wait");
+        std::thread taker([&] {
+            std::this_thread::sleep_for(std::chrono::milliseconds(300));
+            renderer_on.store(true);
+        });
+        c.r[3] = 0x80430000u, c.r[4] = 2048, c.lr = kCode, native("DCInvalidateRange")(c);  // and GXCopyTex with its clear
+        bp(c, 0x4F, 0), bp(c, 0x50, 0), bp(c, 0x51, 0xFFFFFF), bp(c, 0x49, 0), bp(c, 0x4A, (31u << 10) | 31u), bp(c, 0x4D, 8);
+        bp(c, 0x4B, 0x00430000u >> 5), bp(c, 0x52, (5u << 4) | (1u << 11)), bp(c, 0x43, 0);
+        std::memset(rt::guest_ptr(kArrayA), 0, 12);
+        taker.join();
+        bp(c, 0x52, 1u << 14);
+        flush(c);
+        party::catch_up_gpu();
+        for (const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+             !(g_indices_seen.load() & 32) && std::chrono::steady_clock::now() < until;)
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        check((g_indices_seen.load() & 32) != 0, "memory used again after a copy to a texture: the draw before it has what it was sent with");
+    }
 
     stop.store(true);
     later.join();
