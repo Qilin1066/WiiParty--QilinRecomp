@@ -93,6 +93,12 @@ public:
     // iPadOS and Android: whether the system has asked its apps to give memory back since the last call (Android also as
     // the app leaves the front). One that keeps much of it may be ended.
     bool take_low_memory();
+#if defined(QILIN_ANDROID)
+    // Android gave the window another surface to draw on (GameActivity's surfaceCreated, after SDL's own): any thread; taken
+    // up at the next picture. SDL's "did enter foreground" doesn't say it for sure: a pause and its end queued between two
+    // polls cancel each other out.
+    static void surface_replaced();
+#endif
     // Run as the app leaves the front, or the system ends it, before the system may stop it (which it does without another
     // word): what is only in memory is written there. Inside poll().
     void set_background_step(std::function<void()> step);

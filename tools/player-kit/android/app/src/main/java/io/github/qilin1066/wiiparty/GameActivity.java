@@ -38,6 +38,7 @@ public final class GameActivity extends SDLActivity {
     static native void nativeResumed(boolean resumed);
     static native int nativeUiState();
     static native void nativeSettings();
+    static native void nativeSurface();
     static native void nativeSaving(boolean saving);
     private TouchControls controls;
     private Button settings;
@@ -114,7 +115,9 @@ public final class GameActivity extends SDLActivity {
             getIntent().getIntExtra(TOUCH_SIZE, 100), getIntent().getIntExtra(TOUCH_OPACITY, 100));
         controls.setPlaces(getIntent().getStringExtra(ArrangeActivity.PLACES));
         if (mSurface!=null) mSurface.getHolder().addCallback(new SurfaceHolder.Callback() {
-            @Override public void surfaceCreated(SurfaceHolder holder) { askPictureRate(); }  // (a new one after each time away)
+            // A new one after each time away, and SDL's window is on it already (its callback was there first). SDL's own events
+            // don't say it for sure: a pause and its end between two of the game's looks cancel each other out.
+            @Override public void surfaceCreated(SurfaceHolder holder) { askPictureRate(); nativeSurface(); }
             @Override public void surfaceChanged(SurfaceHolder holder,int format,int width,int height) {}
             @Override public void surfaceDestroyed(SurfaceHolder holder) {}
         });

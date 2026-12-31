@@ -6,6 +6,7 @@
 #if defined(QILIN_ANDROID)
 #include <jni.h>
 
+#include "qilin/host/display.hpp"
 #include "phone.hpp"
 #endif
 
@@ -73,6 +74,9 @@ JNIEXPORT void JNICALL Java_io_github_qilin1066_wiiparty_GameActivity_nativeResu
 }
 JNIEXPORT jint JNICALL Java_io_github_qilin1066_wiiparty_GameActivity_nativeUiState(JNIEnv*, jclass) {
     return party::android_touch::ui_state();
+}
+JNIEXPORT void JNICALL Java_io_github_qilin1066_wiiparty_GameActivity_nativeSurface(JNIEnv*, jclass) {
+    qilin::host::Display::surface_replaced();
 }
 JNIEXPORT void JNICALL Java_io_github_qilin1066_wiiparty_GameActivity_nativeSettings(JNIEnv*, jclass) {
     party::android_touch::request_menu();

@@ -160,9 +160,13 @@ constexpr VkFormat kFrameFormat = VK_FORMAT_R8G8B8A8_UNORM;
 bool native_surface(SDL_Window* window) {
     return SDL_GetPointerProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_ANDROID_WINDOW_POINTER, nullptr);
 }
+std::atomic<bool> g_surface_replaced{false};  // (Display::surface_replaced)
 #endif
 VkSurfaceKHR make_sdl_surface(VkInstance instance, void* window) {
     VkSurfaceKHR s = VK_NULL_HANDLE;
+#if defined(QILIN_ANDROID)
+    g_surface_replaced.store(false);  // (what is made next is made on the newest)
+#endif
     if (!SDL_Vulkan_CreateSurface(static_cast<SDL_Window*>(window), instance, nullptr, &s))
         die("cannot create a Vulkan surface for the window: %s", SDL_GetError());
     return s;
@@ -925,6 +929,7 @@ struct Display::Impl {
             losing_since.reset();
             return;
         }
+        g_surface_replaced.store(false);  // (what is made next is made on the newest)
 #endif
         // (None to be had while a driver restarts: asked again at the next picture, build_swapchain, within
         // the half minute above. It ended the game.)
@@ -2071,6 +2076,9 @@ bool Display::focused() const { return impl_->window && !impl_->background; }
 bool Display::focused() const { return impl_->window && !impl_->background && (SDL_GetWindowFlags(impl_->window) & SDL_WINDOW_INPUT_FOCUS); }
 #endif
 bool Display::in_background() const { return impl_->background; }
+#if defined(QILIN_ANDROID)
+void Display::surface_replaced() { g_surface_replaced.store(true); }
+#endif
 bool Display::take_low_memory() { return impl_->low_memory.exchange(false, std::memory_order_relaxed); }
 void Display::rest(unsigned ms) {
     Impl& d = *impl_;
@@ -2304,6 +2312,9 @@ bool Display::Impl::show_now(VkImage src, VkImageView view, uint32_t sw, uint32_
             if (!d.background) d.wait_hidden();
             return false;
         }
+#if defined(QILIN_ANDROID)
+        if (g_surface_replaced.exchange(false)) d.need_rebuild = d.surface_stale = true, d.suboptimal_rebuilds = 0, d.losing_since.reset();
+#endif
         if ((d.need_rebuild || d.vsync_built != d.picture.vsync || (!d.picture.vsync && d.vrr_built != d.picture.variable_refresh) || !d.swapchain) &&
             !d.build_swapchain()) {
             int ww = 0, wh = 0;
