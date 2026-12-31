@@ -321,6 +321,8 @@ int cmd_cfg(const Args& a) {
     cfg.set_shared_tails(true);  // (Wii Party's compiler shares epilogues: docs/modules.md)
     cfg.run();
     std::print("{}", cfg.summary());
+    for (const Suspect& s : cfg.unread_switches()) std::println("function {:08X}: {}", s.start, s.why);
+    for (const uint32_t at : cfg.table_calls()) std::println("the bctr at {:08X} calls through a table of functions", at);
     if (a.json) {
         write_text_file(native_path(*a.json), cfg.to_json());
     }
@@ -854,6 +856,9 @@ int cmd_lift(const Args& given) {
     Cfg cfg(dol);
     cfg.set_shared_tails(true);  // (Wii Party's compiler shares epilogues: docs/modules.md)
     cfg.run();
+    // In the player's build.log: what a report of a game that stops needs.
+    for (const Suspect& s : cfg.unread_switches()) std::println(stderr, "qilin: function {:08X}: {}", s.start, s.why);
+    for (const uint32_t at : cfg.table_calls()) std::println(stderr, "qilin: the bctr at {:08X} calls through a table of functions", at);
     const std::vector<PlanRange> plan = a.plan ? load_plan(*a.plan) : std::vector<PlanRange>{};
     auto plan_of = [&](uint32_t start) -> const PlanRange* {
         if (!a.plan) return nullptr;
@@ -1153,6 +1158,11 @@ int cmd_lift_rel(const Args& given) {
             if (e) cfg.add_entry(e);
         cfg.set_shared_tails(true);
         cfg.run();
+        // (As qilin lift says them, in one piece: modules are lifted side by side. Not the calls through tables of
+        // functions, which are no fault: nearly every module has one.)
+        std::string unread;
+        for (const Suspect& s : cfg.unread_switches()) unread += std::format("qilin: {}: function {:08X}: {}\n", name, s.start, s.why);
+        if (!unread.empty()) std::print(stderr, "{}", unread);
 
         std::map<uint32_t, CallSummary> summaries = main_summaries;
         if (!a.full_sync)

@@ -47,6 +47,7 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 - Android and iPad: memory only kept for later is given back when the system runs short of memory.
 - When the graphics driver stops, the log says the reason the driver gives, where it gives one.
 - Something the game asks to draw without saying where is left out, and the log says so. It ended the game.
+- Another version of the disc: where the recompiler can't read a `switch` in the game's code, the game is built with every place it may go to, and build.log names it. The first use of one ended the game.
 
 ## [0.4.0] - 2026-12-27
 

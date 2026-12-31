@@ -278,6 +278,7 @@ SingleInfo analyse_single(const LiftInput& f) {
     SingleInfo info;
     const size_t n = f.insns.size();
     if (n == 0 || f.insns[0].first != f.start) return info;
+    if (std::ranges::any_of(f.jtabs, &JumpTable::guessed)) return info;  // (rare: doubles do)
     std::map<uint32_t, size_t> index;
     for (size_t k = 0; k < n; ++k) index[f.insns[k].first] = k;
     std::map<uint32_t, const JumpTable*> tables;
@@ -588,7 +589,8 @@ uint32_t preserved_gprs(const LiftInput& f) {
     std::map<uint32_t, size_t> index;
     for (size_t k = 0; k < n; ++k) index[f.insns[k].first] = k;
     std::set<uint32_t> tables;
-    for (const JumpTable& t : f.jtabs) tables.insert(t.at);
+    for (const JumpTable& t : f.jtabs)
+        if (!t.guessed) tables.insert(t.at);  // (a guessed one may also leave the function)
     const auto succ = successors(f);
     // r1 against its value on entry, before each instruction (kUnknown: not one value).
     constexpr int64_t kUnset = INT64_MIN, kUnknown = INT64_MAX;
@@ -2085,6 +2087,10 @@ private:
             if (auto it = tables_.find(pc); it != tables_.end()) {
                 std::string s = std::format("switch ({}) {{", CTR());
                 for (uint32_t t : it->second->targets) s += std::format(" case {}: goto L_{:08X};", hex(t), t);
+                if (it->second->guessed) {  // (Cfg::catch_unread_switches: any other address is called, as below)
+                    line(s + std::format(" default: break; }} {{ {} c.hooks->call(c, {} & ~3u); return; }}", sync_out(), CTR()));
+                    return true;
+                }
                 s += std::format(" default: {} }}", trap(pc, "switch to an address outside its table"));
                 line(s);
                 return true;
