@@ -1548,11 +1548,12 @@ bool face_copies_found(uint32_t return_address) {
 // (in Wii Party those are the two copies of a Mii's face alone). The sound library gives its voices' memory
 // up every 3 ms: with a wait at those, the game and its sound kept step with the graphics card.
 void memory_given_to_gpu(uint32_t return_address) {
+    if (!g_gpu_threaded) return;  // (decoded as it is sent: nothing can be behind)
     // (Once, a few milliseconds, at the first call the program's own code makes.)
     static bool looked = false;
     if (!looked && code(return_address - 4) && called_at(return_address - 4) != 0 && (looked = true) && !face_copies_found(return_address))
         rt::log("no copy of a Mii's face was found in this program's code: the Miis' eyes and mouths may be wrong now and then");
-    if (g_gpu_threaded && copy_to_texture_next(return_address)) g_catch_up_after_burst = true;
+    if (copy_to_texture_next(return_address)) g_catch_up_after_burst = true;
 }
 
 void load_position_matrix(Cpu& c, uint32_t matrix, uint32_t xf_address, uint32_t tag, const float view[12], uint32_t id) {
