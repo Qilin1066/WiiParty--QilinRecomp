@@ -688,7 +688,7 @@ set_tests_properties(party_threads_test_cancel_main PROPERTIES TIMEOUT 300 ENVIR
                      PASS_REGULAR_EXPRESSION "the game chose to power off: closing")
 add_test(NAME party_threads_test_restart COMMAND party_threads_test)
 set_tests_properties(party_threads_test_restart PROPERTIES TIMEOUT 300 ENVIRONMENT THREADS_TEST_LEAVE=restart
-                     PASS_REGULAR_EXPRESSION "OSRestart started the program again(.|\n)*all passed")
+                     PASS_REGULAR_EXPRESSION "all passed after OSRestart started the program again" FAIL_REGULAR_EXPRESSION "FAIL")
 
 # The guest's clock: pauses and host stops (sleep, a debugger) left out of the time base.
 add_executable(party_guest_clock_test party/tests/guest_clock_test.cpp)
