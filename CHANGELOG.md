@@ -56,7 +56,7 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 - Linux: started by a program that is an AppImage, the launcher no longer takes that program's libraries for a missing graphics driver.
 - Linux: the game is compiled for one C library version (2.35) instead of your system's own. It keeps starting after Bazzite, Silverblue or SteamOS go back to an earlier image, and inside a Flatpak's or Steam's container.
 - Linux on ARM64: the game is compiled for every ARM64 processor, not for the one yours is known as. Where the system doesn't offer all that processor's instructions (some Snapdragons), such a game ends with "illegal instruction".
-- Linux and Steam Deck: the downloads read Nintendo's Switch 2 controllers by USB cable, with their motion (they need the system's libusb).
+- Linux and Steam Deck: the downloads read Nintendo's Switch 2 controllers by USB cable, with their motion (they need the system's libusb, and leave to open the controller, which the `steam-devices` rules give).
 - The launcher says where the unpacked disc and the compiled files go as you choose your disc, and lets you pick another folder there.
 - Reports leave out your account name in Windows' short form (`ALICES~1`), where the home folder is reached by a link, and where the name has accents, too.
 - When the game froze and Windows closed it, the launcher says so.
