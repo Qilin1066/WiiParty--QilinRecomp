@@ -1177,7 +1177,7 @@ add_test(NAME party_ax_test COMMAND party_ax_test)
 
 # The Wii Remote's emulated sensors against KPAD's and KMPLS's math (motion.hpp).
 add_executable(party_motion_test party/tests/motion_test.cpp party/src/motion.cpp)
-target_include_directories(party_motion_test PRIVATE party/src)
+target_include_directories(party_motion_test PRIVATE party/src host/include)
 target_link_libraries(party_motion_test PRIVATE qilin_warnings)
 qilin_tool(party_motion_test)
 add_test(NAME party_motion_test COMMAND party_motion_test)

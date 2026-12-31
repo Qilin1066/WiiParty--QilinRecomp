@@ -7,6 +7,9 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <iterator>
+
+#include "qilin/host/wii_ir.h"
 
 using namespace party::motion;
 
@@ -384,6 +387,75 @@ void test_queued_strokes() {
     check(steps <= int(one) + 2, "a swing struck during a shake doesn't wait for it");
 }
 
+// ---- a real remote: from the bytes its camera sends to the game's pointer
+// The infrared part of the remote's report 0x37 for two lights (the camera's columns and rows; 1023 for
+// none). It counts its rows from the bottom of its picture up: the game's own WPAD, which this runtime
+// stands in for, takes each from 767 (Wii Party 80186B6C).
+std::array<Dot, 4> received(const unsigned (&l)[2][2], bool second_half) {
+    unsigned char bytes[10];
+    std::fill(std::begin(bytes), std::end(bytes), static_cast<unsigned char>(0xFF));
+    unsigned char* p = bytes + (second_half ? 5 : 0);
+    p[0] = static_cast<unsigned char>(l[0][0]), p[1] = static_cast<unsigned char>(l[0][1]);
+    p[2] = static_cast<unsigned char>((l[0][1] >> 8) << 6 | (l[0][0] >> 8) << 4 | (l[1][1] >> 8) << 2 | (l[1][0] >> 8));
+    p[3] = static_cast<unsigned char>(l[1][0]), p[4] = static_cast<unsigned char>(l[1][1]);
+    // As the Wii driver (cmake/wii-remote.cmake) and Display::poll hand them on: a touchpad's fingers.
+    QilinWiiIrDot dots[4];
+    qilin_wii_ir_decode(bytes, dots);
+    std::array<Dot, 4> out{};
+    size_t n = 0;  // (KPAD takes any pair of the four: handed to its reading here as the first two)
+    for (const QilinWiiIrDot& d : dots) {
+        if (!d.visible) continue;
+        const float tx = static_cast<float>(d.x) / 1023.0f, ty = static_cast<float>(d.y) / 767.0f;
+        out[n++] = {static_cast<uint16_t>(std::lround(tx * 1023)), static_cast<uint16_t>(std::lround(ty * 767)), 1};
+    }
+    return out;
+}
+
+void test_real_pointer() {
+    // Reports worked out by hand, the remote level and the bar below the screen. Pointing up, the bar
+    // sinks in the camera's picture (its low rows); pointing right, it goes to the left.
+    const auto pointer = [](unsigned x, unsigned y, double& px, double& py) {
+        const unsigned lights[2][2] = {{x - 60, y}, {x + 60, y}};
+        double ox = 0, oy = 0;
+        return Kpad{}.read(received(lights, false), 1, 0, px, py, ox, oy);  // (y down the screen)
+    };
+    double mx = 0, my = 0, ux = 0, uy = 0, dx = 0, dy = 0, lx = 0, ly = 0, rx = 0, ry = 0;
+    const bool all = pointer(512, 281, mx, my) && pointer(512, 181, ux, uy) && pointer(512, 381, dx, dy) &&
+                     pointer(612, 281, lx, ly) && pointer(412, 281, rx, ry);
+    check(all && near(mx, 0, 0.01) && near(my, 0, 0.01), "a real remote's report: the bar a little below its camera's middle is the screen's middle");
+    check(all && uy < -0.3 && dy > 0.3, "a real remote pointed up moves the pointer up, and down down");
+    check(all && lx < -0.3 && rx > 0.3, "a real remote pointed left moves the pointer left, and right right");
+    // Every way of holding it, the bar below or above the screen, the lights in either order and in either
+    // half of the report. Which light is the left one, KPAD takes from the accelerometer.
+    double worst = 0;
+    int missed = 0, tried = 0;
+    for (const double height : {0.35, 0.2, -0.2, -0.15})
+        for (const double roll : {0.0, 0.5, -0.9, kPi / 2, -kPi / 2, 2.6, kPi})
+            for (const double x : {-0.4, 0.0, 0.3})
+                for (const double y : {-0.4, 0.0, 0.3})
+                    for (unsigned order = 0; order < 4; ++order) {
+                        const Pose p = aim(x, y, roll, height);
+                        const auto d = camera(p);
+                        const size_t first = order & 1;
+                        const unsigned lights[2][2] = {{d[first].x, 767u - d[first].y}, {d[1 - first].x, 767u - d[1 - first].y}};
+                        int16_t c[3];
+                        accelerometer(p, {}, kAccOneG, c);
+                        double hx = 0, hy = 0, gx = 0, gy = 0, ox = 0, oy = 0;
+                        Kpad k;
+                        k.sensor_height = height;
+                        ++tried;
+                        if (!d[0].size || !d[1].size || !Kpad::acc_horizon(Kpad::acc(c, kAccOneG), hx, hy) ||
+                            !k.read(received(lights, (order & 2) != 0), hx, hy, gx, gy, ox, oy)) {
+                            ++missed;
+                            continue;
+                        }
+                        worst = std::max({worst, std::fabs(gx - x), std::fabs(gy - y)});
+                    }
+    std::printf("  a real remote's reports: %d of %d not read, worst error %.4f\n", missed, tried, worst);
+    check(missed == 0 && worst < 0.012,
+          "a real remote's reports put the game's pointer where it points: level, rolled, upside down, the bar above or below, the lights in any order");
+}
+
 }  // namespace
 
 int main() {
@@ -395,6 +467,7 @@ int main() {
     test_queued_strokes();
     test_real();
     test_packing();
+    test_real_pointer();
     std::printf(failures ? "%d failed\n" : "all passed\n", failures);
     return failures ? 1 : 0;
 }
