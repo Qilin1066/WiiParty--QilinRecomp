@@ -30,8 +30,10 @@ int32_t texture_for(const uint32_t* bp, unsigned map, Frame& frame, uint32_t& wi
 // An EFB copy to a texture at `address` in copy format `format` (Copy::format, for the bytes it
 // covers): the id it becomes. Later reads of
 // a texture of that size at that address get the copy, until the game
-// writes that memory.
-int32_t texture_from_copy(uint32_t address, uint32_t width, uint32_t height, uint32_t format, Frame& frame);
+// writes that memory. `stride`: the bytes from one row of tiles to the next
+// (BP 0x4D); where that is the row's own length, the copy leaves a mark in
+// memory, so that a write of the bytes that were there before is seen too.
+int32_t texture_from_copy(uint32_t address, uint32_t width, uint32_t height, uint32_t format, Frame& frame, uint32_t stride = 0);
 
 // Once per frame: forget what hasn't been used for a while (ten seconds; an EFB copy only once its
 // memory has changed as well, as it can't be made again), and past kCacheEntries

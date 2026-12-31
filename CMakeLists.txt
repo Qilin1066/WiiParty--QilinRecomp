@@ -482,6 +482,10 @@ if(QILIN_HOST)
     add_test(NAME party_no_dual_source_test COMMAND party_render_test --no-dual-source-test)
     set_tests_properties(party_no_dual_source_test PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600 ENVIRONMENT "PARTY_MSAA=4")
     add_test(NAME party_pack_test COMMAND party_render_test --pack-test)  # (texture packs: names, PNG files, dumps, replacements; no GPU)
+    add_test(NAME party_copy_marks_test COMMAND party_render_test --copy-marks-test)  # (what an EFB copy leaves in memory; no GPU)
+    add_test(NAME party_copy_marks_unwatched_test COMMAND party_render_test --copy-marks-test)
+    set_tests_properties(party_copy_marks_test party_copy_marks_unwatched_test PROPERTIES TIMEOUT 60)
+    set_tests_properties(party_copy_marks_unwatched_test PROPERTIES ENVIRONMENT "PARTY_TEXTURE_WATCH=0")
     set_tests_properties(party_pack_test PROPERTIES TIMEOUT 60)
 
     # More environment for the tests that open a Vulkan device (VAR=value;...): CI's LeakSanitizer
