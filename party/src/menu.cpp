@@ -244,10 +244,12 @@ Menu::~Menu() {
 }
 
 void Menu::notify(const std::string& text, uint64_t ms) {
-    banner_ = text;
-    banner_until_ = SDL_GetTicks() + ms;
+    banner_.say(text, SDL_GetTicks(), ms);
 }
-bool Menu::notice_up() const { return SDL_GetTicks() < banner_until_; }
+void Menu::pause_note(const std::string& why, bool on) {
+    banner_.pause(on ? why : std::string());
+}
+bool Menu::notice_up() const { return *banner_.note(SDL_GetTicks()) != 0; }
 
 bool Menu::take_controls_changed() {
     const bool was = controls_changed_;
@@ -548,8 +550,7 @@ void Menu::tick() {
         return;
     }
     if (hint_ && SDL_GetTicks() >= hint_until_) hint_ = false;
-    if (banner_until_ && SDL_GetTicks() >= banner_until_) banner_until_ = 0;
-    const bool banner = banner_until_ != 0;
+    const bool banner = banner_.any(SDL_GetTicks());
 #if defined(QILIN_IOS)
     no_controls_ = display_.controllers().empty() && !SDL_HasKeyboard();
 #endif
@@ -711,8 +712,9 @@ void Menu::draw_hint() {
 #else
     const char* idle = kHint;
 #endif
-    if (SDL_GetTicks() < banner_until_) {
-        ImGui::TextUnformatted(banner_.c_str());
+    if (banner_.any(SDL_GetTicks())) {
+        if (const char* const note = banner_.note(SDL_GetTicks()); *note) ImGui::TextUnformatted(note);
+        if (*banner_.paused()) ImGui::TextUnformatted(banner_.paused());
         ImGui::TextDisabled("%s", idle);
     } else {
         ImGui::TextUnformatted(idle);
@@ -779,7 +781,7 @@ void Menu::draw_menu() {
         }
         ImGui::EndTabBar();
     }
-    if (!banner_.empty() && SDL_GetTicks() < banner_until_) ImGui::TextWrapped("%s", banner_.c_str());
+    if (const char* const note = banner_.note(SDL_GetTicks()); *note) ImGui::TextWrapped("%s", note);
     ImGui::End();
 }
 

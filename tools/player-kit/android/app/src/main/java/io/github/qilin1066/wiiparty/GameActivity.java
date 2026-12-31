@@ -117,7 +117,11 @@ public final class GameActivity extends SDLActivity {
         if (mSurface!=null) mSurface.getHolder().addCallback(new SurfaceHolder.Callback() {
             // A new one after each time away, and SDL's window is on it already (its callback was there first). SDL's own events
             // don't say it for sure: a pause and its end between two of the game's looks cancel each other out.
-            @Override public void surfaceCreated(SurfaceHolder holder) { askPictureRate(); nativeSurface(); }
+            @Override public void surfaceCreated(SurfaceHolder holder) {
+                askPictureRate();
+                try { nativeSurface(); }
+                catch (UnsatisfiedLinkError e) { android.util.Log.w("qilin","The game isn't told of a new surface: it was built by an older app"); }
+            }
             @Override public void surfaceChanged(SurfaceHolder holder,int format,int width,int height) {}
             @Override public void surfaceDestroyed(SurfaceHolder holder) {}
         });

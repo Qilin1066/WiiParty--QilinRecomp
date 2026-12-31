@@ -96,7 +96,7 @@ static void say_device_fault(const char* what) {
     const VkDevice device = g_fault_device.exchange(VK_NULL_HANDLE);
     if (!device) return;
     VkDeviceFaultCountsEXT counts{VK_STRUCTURE_TYPE_DEVICE_FAULT_COUNTS_EXT};
-    if (vkGetDeviceFaultInfoEXT(device, &counts, nullptr) != VK_SUCCESS) return;
+    if (!vkGetDeviceFaultInfoEXT || vkGetDeviceFaultInfoEXT(device, &counts, nullptr) != VK_SUCCESS) return;
     counts.addressInfoCount = std::min(counts.addressInfoCount, 4u), counts.vendorInfoCount = std::min(counts.vendorInfoCount, 4u);
     counts.vendorBinarySize = 0;
     VkDeviceFaultAddressInfoEXT addresses[4]{};

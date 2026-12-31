@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "background.hpp"
+#include "banner.hpp"
 #include "kept_geometry.hpp"
 
 namespace {
@@ -167,6 +168,15 @@ int main() {
         kept->release(Kept::kIndices, room, 3, number);
         for (int i = 0; i < 20; ++i) kept->done(begin().kept_number);
         check(room != Kept::kNone && kept->place(Kept::kIndices, 3) == room, "and so it is where the frames are dropped, none drawn");
+    }
+    {
+        party::Banner b;
+        check(!b.any(0), "nothing said, nothing shown");
+        b.say("the save wasn't written", 1000, 20'000), b.pause("paused");
+        check(std::string(b.note(5000)) == "the save wasn't written" && std::string(b.paused()) == "paused", "a pause beside another word, which stays");
+        b.pause("");
+        check(std::string(b.note(5000)) == "the save wasn't written" && !*b.paused() && b.any(5000), "the game goes on: the word is still there");
+        check(!b.any(21'000), "... for its time");
     }
     std::printf("%s\n", failures ? "FAILED" : "all passed");
     return failures ? 1 : 0;

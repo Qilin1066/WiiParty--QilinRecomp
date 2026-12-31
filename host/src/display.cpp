@@ -940,8 +940,13 @@ struct Display::Impl {
         }
 #endif
         VkBool32 can = VK_FALSE;
-        check(vkGetPhysicalDeviceSurfaceSupportKHR(gpu.physical, gpu.family, surface, &can),
-              "vkGetPhysicalDeviceSurfaceSupportKHR");
+        const VkResult asked = vkGetPhysicalDeviceSurfaceSupportKHR(gpu.physical, gpu.family, surface, &can);
+        if (surface_gone(asked)) {  // (gone again already: an app left as it comes back)
+            vkDestroySurfaceKHR(gpu.instance, surface, nullptr);
+            surface = VK_NULL_HANDLE;
+            return;
+        }
+        check(asked, "vkGetPhysicalDeviceSurfaceSupportKHR");
         if (!can) die("%s can't show the window any more (it is on a display another graphics adapter drives?)", gpu.name.c_str());
         suboptimal_rebuilds = 0;
         if (!again) say_line("the window's surface was lost: made again");

@@ -32,6 +32,7 @@
 #include <vector>
 
 #include "qilin/host/display.hpp"
+#include "banner.hpp"
 #include "settings.hpp"
 #include "save_history.hpp"
 #include "mii_editor.hpp"
@@ -83,6 +84,8 @@ public:
     bool take_reload_textures();
     // Said in the hint's place for a while, and in the menu (the settings file's mistakes at start).
     void notify(const std::string& text, uint64_t ms = 20000);
+    // Why the game stands still, on the picture beside that, from `on` until it isn't.
+    void pause_note(const std::string& why, bool on);
     bool notice_up() const;  // one is on screen still
     // The internal resolution the game runs at (a change waits for the next start).
     void set_running_scale(unsigned scale) { running_scale_ = scale; }
@@ -155,8 +158,7 @@ private:
     std::vector<std::string> frame_details_;
     uint64_t hint_until_ = 0;  // SDL ticks (ms)
     bool no_controls_ = false;   // iPadOS: neither a controller nor a keyboard is connected (said in the hint's place)
-    std::string banner_;         // said in the hint's place for a while (notify)
-    uint64_t banner_until_ = 0;
+    Banner banner_;              // said in the hint's place (notify, pause_note)
     // Setting a control by pressing it.
     int capture_ = -1;          // the Control being set, or -1
     uint64_t capture_until_ = 0;
