@@ -63,7 +63,7 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 - "This download is incomplete" is said only when a file is gone. A file that an antivirus holds for a moment is waited for.
 - The launcher starts faster from FAT and exFAT drives (many USB sticks and cards): the game's files are no longer read whole each time.
 - Files that Finder or Explorer leave in the download's folder no longer have the game built again.
-- The first press of Enter, or of a controller's A, does what the menu's highlighted button says, in its questions too, and a key held since the game answers nothing. The first press only did nothing where a mouse or the program itself had opened the question.
+- The first press of Enter, or of a controller's A, does what the menu's highlighted button says, in its questions too, and a key held since the game answers nothing. It did nothing where a mouse or the program itself had opened the question.
 - Steam Deck: in game mode the full screen box in the menu shows and keeps your setting for the desktop, and no longer touches the picture.
 
 ## [0.4.0] - 2026-12-27
