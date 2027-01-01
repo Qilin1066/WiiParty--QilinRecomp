@@ -344,6 +344,29 @@ bool whole_picture(const gx::Copy& c, float width, float height) {
     return float(c.src[2]) >= 0.85f * width && float(c.src[3]) >= 0.9f * height;
 }
 
+// On a screen the cursor points into, in pixels: a part of the view [left, right] spanning [x0, x1] goes about the
+// view's middle by `k`, but the view's edges stay where they are. In the outer kEdgeBand the one runs into the other,
+// so a panel slid in or out moves steadily all the way: with what begins at an edge held there and the rest moved in
+// whole, its outer end jumped as it cleared the edge. Both ends that show go by that, and what is between and past
+// them with them; a part wholly out of the view stays out. (Games keep what rests on a screen farther from its edges
+// than the band: televisions cut them off.) x goes to at + (x - at) k + dx.
+struct Held {
+    float at, k, dx;
+};
+constexpr float kEdgeBand = 0.03f;  // of the view's width
+Held held_at_edges(float left, float right, float x0, float x1, float k) {
+    const float middle = 0.5f * (left + right), band = kEdgeBand * (right - left);
+    const auto placed = [&](float x) {
+        const float in = std::min(x - left, right - x), whole = middle + (x - middle) * k;
+        if (in >= band) return whole;
+        const float edge = x < middle ? left : right, inner = x < middle ? left + band : right - band;
+        return edge + (middle + (inner - middle) * k - edge) * (in / band);
+    };
+    const float a = std::max(x0, left), b = std::min(x1, right);  // what shows of it
+    if (b - a > 0.01f) return {a, (placed(b) - placed(a)) / (b - a), placed(a) - a};
+    return {x1 <= left + 0.01f ? left : x0 >= right - 0.01f ? right : middle, k, 0.0f};
+}
+
 // A frame shown wide: each camera's view of the scene widened (a copy of its state with the
 // projection's first row times 1 / w).
 void widen(gx::Frame& f, float w) {
@@ -699,8 +722,8 @@ void squeeze(gx::Frame& f, float w, Place p, float ix, float iy) {
     // middle, as the 3D and the cursor do, so what it is over is what the game finds under it. Pulled to its edge, a
     // button at a side was drawn away from where the game has it. (Each by itself: a menu whose panels make one line
     // nearly across the view was taken for something that fills it, and left, and so was a panel nine tenths across.
-    // What reaches both edges does fill it. What begins at an edge, a header's tab, a band's piece, still does, its
-    // inner end about the middle as the rest: moved in whole, it left a gap there.)
+    // What reaches both edges does fill it. What begins at an edge or past it, a header's tab, a band's piece, still
+    // does, its inner end about the middle as the rest: moved in whole, it left a gap there. held_at_edges.)
     const bool pointed = w > 1.001f && p != Place::stretched && pointed_into(Pointed::placed);
     std::erase_if(flats, [&](const Flat& fl) { return fl.read_back || ((fl.broad || fl.in_whole) && !pointed); });
 
@@ -759,12 +782,10 @@ void squeeze(gx::Frame& f, float w, Place p, float ix, float iy) {
         const bool squeezed = w > 1.001f && (pointed || anchor_of(p, fl.left, fl.right, x0[r], x1[r], fl.follows, at));
         float k = squeezed ? 1.0f / w : 1.0f;
         if (pointed) {
-            const float middle = at = 0.5f * (fl.left + fl.right);
-            const bool from_left = std::fabs(fl.x0 - fl.left) <= 1;
-            if (!fl.follows && !fl.clip && fl.x1 - fl.x0 > 1 && (from_left || std::fabs(fl.x1 - fl.right) <= 1)) {
-                const float inner = from_left ? fl.x1 : fl.x0;
-                at = from_left ? fl.x0 : fl.x1;
-                k = (middle + (inner - middle) * k - at) / (inner - at);
+            at = 0.5f * (fl.left + fl.right);
+            if (!fl.follows && !fl.clip) {
+                const Held held = held_at_edges(fl.left, fl.right, fl.x0, fl.x1, k);
+                at = held.at, k = held.k, dx = held.dx;
             }
         }
         const bool moved = !fl.follows && !pointed && inset_of(fl.left, fl.right, fl.top, fl.bottom, x0[r], x1[r], y0[r], y1[r], ix, iy, dx, dy);

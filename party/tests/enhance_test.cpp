@@ -251,7 +251,7 @@ struct Expect {
     float anchor;
     const char* what;
     bool clipped = false;  // its scissor is a pane's clip: squeezed about the same anchor
-    bool begins = false;   // at an edge of the view (640 wide), which it keeps: only its inner end goes about the anchor
+    bool begins = false;   // at an edge of the view (640 wide) or past it, which it keeps: only its inner end goes about the anchor
 };
 template <class Scene>
 void scene(const char* name, hud::Place place, float w, Scene&& draw, std::initializer_list<Expect> expects, size_t draws) {
@@ -287,8 +287,9 @@ void scene(const char* name, hud::Place place, float w, Scene&& draw, std::initi
                   at + e.what + " is left as drawn (" + std::to_string(n.x0) + ".." + std::to_string(n.x1) + ")");
             continue;
         }
-        const float x0 = e.begins && o.x0 <= 1 ? o.x0 : e.anchor + (o.x0 - e.anchor) / w;
-        const float x1 = e.begins && o.x1 >= 639 ? o.x1 : e.anchor + (o.x1 - e.anchor) / w;
+        float x0 = e.anchor + (o.x0 - e.anchor) / w, x1 = e.anchor + (o.x1 - e.anchor) / w;
+        if (e.begins && o.x0 <= 1) x0 = o.x0 * x1 / o.x1;  // (what lies past the edge stays past it)
+        else if (e.begins) x1 = 640 + (o.x1 - 640) * (640 - x0) / (640 - o.x0);
         check(close(n.x0, x0) && close(n.x1, x1),
               at + e.what + ": " + std::to_string(o.x0) + ".." + std::to_string(o.x1) + " about " + std::to_string(e.anchor) + " should be " +
                   std::to_string(x0) + ".." + std::to_string(x1) + ", is " + std::to_string(n.x0) + ".." + std::to_string(n.x1));
@@ -563,6 +564,40 @@ void test_hud() {
                   hand(g, hand_x, hand_y);                                  // 4
               },
               {{0, 320, "a panel short of both edges"}, {1, 320, "a band's left piece", false, true}, {2, 320, "... and its right", false, true}, {3, 320, "a button in the band"}, {4, 320, "the hand"}}, 5);
+        // Wii Sports' bars begin past the edge, and Resort's band has pieces the game keeps out of the picture: those
+        // stay out.
+        scene("bars that begin past the edges", hud::Place::edges, w,
+              [&](Gx& g) {
+                  g.quad(-60, 30, 190, 56), g.quad(396, 400, 700, 430);
+                  g.quad(-220, 242, -70, 360), g.quad(-70, 242, 678, 360), g.quad(678, 242, 830, 360);
+                  hand(g, hand_x, hand_y);
+              },
+              {{0, 320, "a bar from the left", false, true}, {1, 320, "a bar from the right", false, true}, {2, 0, "a piece out at the left"},
+               {3, kLeave, "the band"}, {4, 640, "a piece out at the right"}, {5, 320, "the hand"}}, 6);
+        // A panel slid in from the left and out at the right, a pixel a frame: what shows of it never steps.
+        {
+            float worst = 0, before0 = 0, before1 = 0;
+            bool whole = true, rests = false;
+            g_test_widening = w;
+            for (int at = -230; at <= 680; ++at) {
+                Gx g;
+                g.setup(), g.quad(float(at), 60, float(at + 200), 120), hand(g, hand_x, hand_y), g.scene_3d();
+                auto f = g.end();
+                if (!f || f->draws.size() != 3) {
+                    whole = false;
+                    break;
+                }
+                const Span n = span_of(*f, 0);
+                const float x0 = std::clamp(n.x0, 0.0f, 640.0f), x1 = std::clamp(n.x1, 0.0f, 640.0f);
+                if (at > -230) worst = std::max({worst, std::fabs(x0 - before0), std::fabs(x1 - before1)});
+                before0 = x0, before1 = x1;
+                if (at == 40) rests = close(n.x0, 320 + (40 - 320) / w) && close(n.x1, 320 + (240 - 320) / w);
+                gx::recycle_frame(std::move(f));
+            }
+            g_test_widening = 1.0f;
+            check(whole && worst < 10, "a panel slid across a pixel at a time moves " + std::to_string(worst).substr(0, 4) + " at most");
+            check(rests, "... and off the edges is where the game finds it");
+        }
         scene("a page with the hand once more", hud::Place::edges, w, [&](Gx& g) { screen(g, 1, true); }, {{4, 320, "the hand"}}, 5);
         scene("the next page, its hand not there yet", hud::Place::edges, w, [&](Gx& g) { screen(g, 21, false); }, {{0, 320, "a button at the left"}}, 4);
         gone();
