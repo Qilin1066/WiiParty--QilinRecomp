@@ -68,6 +68,7 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 - A real Wii Remote's pointer moves up when you point up. It went down instead, with the sensor bar above or below the screen; the mouse and other controllers were right.
 - The Miis' eyes, mouths and eyebrows are always their own: now and then a Mii could have grey scribbles for eyes, another Mii each time, and more often on a slow graphics card.
 - In a picture wider than the game's own, the hand is where you point: the mouse, a touch, a controller or a real Wii Remote. It was drawn, and it chose, nearer the middle than that. The main menu's panels and buttons have their own shape there too: they were stretched.
+- Launcher 48: moving the files folder, or unpacked discs, to another place no longer loses the rest of a file the drive couldn't read to its end. Such a file stays where it is, and the launcher names it.
 
 ## [0.4.0] - 2026-12-27
 
