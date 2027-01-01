@@ -27,6 +27,7 @@
 
 #include "boot.hpp"
 #include "game.hpp"
+#include "hud.hpp"
 #include "input.hpp"
 #include "motion.hpp"
 #include "os.hpp"
@@ -71,6 +72,12 @@ double sensor_height(uint32_t ch) {
     }
     return console_settings().sensor_bar_top ? -0.2 : 0.2;
 }
+
+}  // namespace
+
+double kpad_sensor_height(unsigned remote) { return sensor_height(remote & 3); }
+
+namespace {
 
 // Reuse the target poses for repeated reports. Only the target is cached:
 // the accumulated rotation and both bodies still advance for every sample.
@@ -120,6 +127,7 @@ struct Channel {
     uint64_t next_sample = 0;
     uint64_t pending_samples = 0, sample_epoch = 0;
     m::Body remote, nunchuk_body;
+    m::LightPair lights;   // a real remote's, for widen_dots
     PoseTargets targets;
     m::Quat rotation;
     uint32_t recentre_seq = 0;
@@ -244,6 +252,7 @@ void disconnect(uint32_t ch) {
         p.last_real = kStillRemote;
         p.motion_instance = 0;
         p.rotation = {};
+        p.lights = {};
         {
             std::lock_guard lock(g_input_lock);
             g_real_samples[ch].clear();
@@ -317,6 +326,16 @@ void make_sample(Cpu& c, uint32_t ch) {
             p.rotation = m::Quat::exp(v).normalized();
         }
     }
+    // The pointer is where the player points on the picture as it is shown (the mouse, a touch, a
+    // motion controller's turns); the remote is aimed at that place in the game's own picture,
+    // which a widened frame shows w times narrower about the middle (hud.hpp's picture_to_guest).
+    // Aimed at the picture's place itself, a widened scene had the game's pointer (and what it
+    // picks or hits) w times nearer the middle than the mouse.
+    {
+        float gx = in.point_x, gy = in.point_y;
+        hud::picture_to_guest(in.point_x, in.point_y, gx, gy);
+        in.point_x = gx, in.point_y = gy;
+    }
     m::Pose target = p.targets.remote(in, sensor_height(ch));
     target.q = (target.q * p.rotation).normalized();
     m::Body::Real real;
@@ -324,7 +343,12 @@ void make_sample(Cpu& c, uint32_t ch) {
     const m::Pose& pose = p.remote.step(target, real);
     m::Sample& s = p.sample;
     m::accelerometer_body(p.remote.force_g(), m::kAccOneG, s.acc);
-    s.dots = in.native && !in.native_idle ? in.dots : in.pointer_on ? m::camera(pose) : std::array<m::Dot, 4>{};
+    // A real remote's camera sees the sensor bar by the physical screen: in a widened frame its
+    // dots are moved as if the game's own picture filled the screen (motion.hpp's widen_dots).
+    s.dots = in.native && !in.native_idle ? m::widen_dots(in.dots, hud::shown_widening(), &p.lights)
+             : in.pointer_on ? m::camera(pose)
+             : std::array<m::Dot, 4>{};
+    if (!in.native || in.native_idle) p.lights = {};  // (picked up again, it starts from what it sees then)
     m::gyroscope(p.remote.rate(), s.gyro, s.gyro_slow);
     // The Nunchuk: in the other hand, pointing ahead (level unless the player tilts or twists it).
     p.nunchuk_body.step(p.targets.nunchuk(in), {});

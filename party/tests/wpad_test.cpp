@@ -1,5 +1,7 @@
 // MotionPlus extension changes and sustained virtual gyro through WPAD's public entry points.
+#include <array>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <thread>
@@ -7,7 +9,9 @@
 
 #include "boot.hpp"
 #include "controls.hpp"
+#include "hud.hpp"
 #include "input.hpp"
+#include "motion.hpp"
 #include "os.hpp"
 
 namespace rt = qilin::rt;
@@ -99,6 +103,34 @@ int main() {
     check(rt::peek16(kStatus + 8) == 308 && rt::peek16(kStatus + 10) == 598 && rt::peek16(kStatus + 12) == 1,
           "a physical IR dot reaches the guest without virtual pointer movement");
     check(int16_t(rt::peek16(kStatus + 0x2A)) == -100, "the physical Nunchuk's acceleration reaches the guest");
+    // A picture shown half as wide again: the game's own pointer is where the player points on it, half as far
+    // out again from the middle, for a virtual remote (the mouse, a pad) and for a real one's own dots.
+    {
+        auto& in = party::g_remote_input[0];
+        const auto before = in;
+        in.dots = {}, in.point_x = 0.3f, in.point_y = 0.2f, in.turn = {}, ++in.recentre_seq;
+        const auto pointer = [&](double& x, double& y) {
+            for (int i = 0; i < 40; ++i) sample(c);
+            call(c, "WPADRead", kStatus);
+            std::array<party::motion::Dot, 4> dots{};
+            for (uint32_t i = 0; i < 4; ++i)
+                if (rt::peek16(kStatus + 8 + 8 * i + 4)) dots[i] = {rt::peek16(kStatus + 8 + 8 * i), rt::peek16(kStatus + 8 + 8 * i + 2), 1};
+            x = y = 9;
+            party::motion::dots_pointer(dots, party::kpad_sensor_height(0), x, y);
+            std::printf("  the game's pointer: %.3f %.3f\n", x, y);
+        };
+        const auto is = [](double x, double y, double want) { return std::fabs(x - want) < 0.02 && std::fabs(y + 0.2) < 0.02; };
+        double x = 0, y = 0;
+        in.native = false, pointer(x, y);
+        check(is(x, y, 0.3), "the game's pointer is where the player points");
+        party::hud::set_shown(1.5f), pointer(x, y);
+        check(is(x, y, 0.45), "... on a wider picture too");
+        in.native = true, in.dots = party::motion::camera(party::motion::aim(0.3, -0.2, 0, party::kpad_sensor_height(0))), pointer(x, y);
+        check(is(x, y, 0.45), "... and with a real remote");
+        party::hud::set_shown(1.0f), pointer(x, y);
+        check(is(x, y, 0.3), "a real remote at the console's own shape: as its camera sees it");
+        in = before;
+    }
     // WPADGetInfo's battery: a real remote's as it reports it, a remote that tells none full.
     constexpr uint32_t kInfo = kStatus + 0x200;
     party::g_remote_input[0].battery = 20;

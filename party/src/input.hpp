@@ -85,6 +85,10 @@ inline void publish_real_motion(const std::array<RemoteInput, kRemotes>& input,
 }
 
 
+// The aiming height KPAD has for a remote (wpad.cpp: what the game set with KPADSetSensorHeight, else
+// the console's sensor bar's), for a real remote's pointer worked out from its own camera's dots.
+double kpad_sensor_height(unsigned remote);
+
 // Whether the guest wants each remote to rumble.
 inline std::array<std::atomic<bool>, kRemotes> g_rumble{};
 // A knock begun since the main thread last looked: one the game ended again before that is felt all the same.

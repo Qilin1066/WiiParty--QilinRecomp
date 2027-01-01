@@ -67,6 +67,7 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 - Steam Deck: in game mode the full screen box in the menu shows and keeps your setting for the desktop, and no longer touches the picture.
 - A real Wii Remote's pointer moves up when you point up. It went down instead, with the sensor bar above or below the screen; the mouse and other controllers were right.
 - The Miis' eyes, mouths and eyebrows are always their own: now and then a Mii could have grey scribbles for eyes, another Mii each time, and more often on a slow graphics card.
+- In a picture wider than the game's own, the hand is where you point: the mouse, a touch, a controller or a real Wii Remote. It was drawn, and it chose, nearer the middle than that. The main menu's panels and buttons have their own shape there too: they were stretched.
 
 ## [0.4.0] - 2026-12-27
 

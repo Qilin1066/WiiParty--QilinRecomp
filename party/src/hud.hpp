@@ -33,9 +33,41 @@ void set_insets(float x, float y);
 void set_widening_source(float (*source)());
 
 // Whether a flat draw follows something in the 3D scene (a mark over a
-// player): such a part is squeezed about its own centre wherever it is. The
-// recorder's matrix tags could answer this; without a source, nothing does.
+// player): such a part is placed as the widened 3D is (squeezed about its
+// view's middle, so its centre lands over what it follows, w times nearer the
+// middle), wherever it is, and isn't moved by the insets. The recorder's matrix
+// tags could answer this; without a source, nothing does.
 void set_follows_world(bool (*source)(const gx::Frame&, const gx::Draw&));
+
+// Where each Wii Remote points, in the game's own picture (-1 to 1 each way, y
+// up: picture_to_guest's), or off. The pointer's cursor the game draws there is
+// a flat part that follows the aim, not the HUD: the last flat draws of a frame
+// (and those just before them) that hold an aim point, each small, are placed
+// as a mark that follows the world is, so the cursor stays under the aim in a
+// widened scene and isn't moved by the insets. Other players' hands drawn after
+// it, the same picture, are stepped over. Once it has moved with the aim it is a
+// cursor and not a score the pointer rests on, and while it is there every flat
+// part that doesn't fill its view goes about the view's middle with it: what it
+// is over is what the game finds there. In a stretched HUD, or a layer a texture
+// copy reads back, it is left with what it points at, and the aim as well
+// (shown_widening). Main thread, after the controls are read; at most four remotes.
+void set_aim(unsigned remote, float x, float y, bool on);
+
+// ---- the picture shown now, for the pointer
+
+// The main loop, at each present: the widening of the frame now on screen (1:
+// shown at the console's own shape).
+void set_shown(float widening);
+// The widening of the frame on screen (gx::Frame::widening of the one last presented), for the pointer: 1 while
+// the game's cursor is in a layer that isn't placed, where the game's own picture is as wide as the one shown.
+float shown_widening();
+// A point over the picture as it is shown (-1 to 1 each way, y up: as
+// Display::mouse_moved gives it, the letterbox already taken off) to where it is
+// in the game's own picture (-1 to 1, y up), for the frame on screen: across, w
+// times as far from the middle (the 3D is drawn w times narrower, and so are the
+// cursor and the flat parts with it); up and down as it is. Beyond 1 is off the
+// game's own picture (the sides only a wider picture shows).
+void picture_to_guest(float x, float y, float& gx, float& gy);
 
 // A finished frame, before it goes to the renderer: shown wide or not, and
 // its draws placed for that. Returns the widening it is shown at (also left

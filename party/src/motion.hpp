@@ -145,6 +145,33 @@ size_t pack_status(const StatusInfo& info, const Sample& s, uint8_t* out);
 // -1 to 1 about the screen) with its sensor height (+0.2 with the bar below
 // the screen, -0.2 above). False if either light is out of view.
 bool dots_centre(const Pose& p, double& cx, double& cy);
+
+// A real remote's camera dots, for a frame shown `widening` times wider than the game drew it
+// (hud.hpp): the remote points at the physical screen, where the game's own picture now sits w
+// times narrower about the middle. Both lights are moved together (their spacing, so KPAD's
+// distance and twist, kept) so that the middle KPAD reads, turned back by the dots' own tilt,
+// is w times as far across: the pointer lands where the remote points on the picture shown. A
+// light moved out of the camera's picture is lost, as the camera would lose it. With fewer than
+// two lights seen (or no widening), as they are: but with `pair`, one light left of two is moved as
+// the two were, so the pointer, which KPAD goes on with from the one, doesn't jump.
+struct LightPair;
+std::array<Dot, 4> widen_dots(const std::array<Dot, 4>& dots, double widening, LightPair* pair = nullptr);
+
+// KPAD's pointer (x right, y down, -1 to 1 about the screen) from a camera's dots, as KPAD works it
+// out: the first two dots seen, the bar's left light first, their middle turned back by their tilt,
+// from the aiming point, scaled. For a real remote, whose dots are the camera's own: where the game's
+// pointer is. Which light is the left one KPAD takes from the accelerometer: `up`, which way is up in
+// the remote's axes (r, f, u). By the camera's picture alone, a remote held upside down had them the
+// wrong way round. False with fewer than two dots; with `pair`, one light left of two is followed, as
+// KPAD does, until it is lost too.
+bool dots_pointer(const std::array<Dot, 4>& dots, double sensor_height, double& x, double& y, Vec3 up = {0, 0, 1}, LightPair* pair = nullptr);
+// The two lights as last seen, in pixels, to go on from with one of them.
+struct LightPair {
+    bool known = false;
+    double ax = 0, ay = 0, bx = 0, by = 0;
+    // From this report's dots; false (and forgotten) with none, or with one and no pair before it.
+    bool see(const std::array<Dot, 4>& dots);
+};
 double pointer_scale(double sensor_height);
 // The pose (at the rest position) whose dots put KPAD's pointer at (x, y),
 // turned `roll` radians about where it points (right side down for more).

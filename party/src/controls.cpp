@@ -545,10 +545,27 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
             ++pl.recentre_seq;
         }
         r.recentre_seq = pl.recentre_seq;
+        // A real remote points where its own camera sees the sensor bar: its pointer is KPAD's from those
+        // dots (the cursor the game draws there is placed by it: hud.hpp's set_aim, and a motion controller's
+        // turns go on from it where the bar is lost). It was the gyroscope's sum, which drifts and starts
+        // wherever the remote did, so a widened scene's cursor sat away from the game's own pointer.
+        bool real_aim = false;
+        if (wii.present && !wait_release_) {
+            double kx = 0, ky = 0;
+            const motion::Vec3 up = pl.real ? pl.real_force : motion::Vec3{0, 0, 1};  // (as KPAD, by the accelerometer)
+            if (motion::dots_pointer(r.dots, kpad_sensor_height(unsigned(i)), kx, ky, up, &pl.lights) && std::isfinite(kx) && std::isfinite(ky)) {
+                pl.point_x = std::clamp(static_cast<float>(kx), -1.5f, 1.5f);
+                pl.point_y = std::clamp(static_cast<float>(-ky), -1.5f, 1.5f);  // (KPAD's y is down)
+                real_aim = true;
+            }
+        } else {
+            pl.lights = {};
+        }
         r.point_x = pl.point_x, r.point_y = pl.point_y;
         // A remote held sideways points away from the sensor bar: no IR marks.
         r.pointer_on = !pl.sideways && focused &&
                        std::fabs(pl.point_x) <= 1.1f && std::fabs(pl.point_y) <= 1.1f;
+        if (wii.present) r.pointer_on = real_aim && focused;
 
         // The twist: a motion controller's own tilt, or the triggers (as far as pressed), the keys, the wheel.
         // (A wheel's notch is 5 degrees: Pose Mii turns the Mii four times the remote's twist, and wants it within 20.)

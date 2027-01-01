@@ -65,6 +65,7 @@ private:
     // One player's state between polls.
     struct Player {
         float point_x = 0, point_y = 0;
+        motion::LightPair lights;     // the sensor bar's, as a real remote's camera last saw them
         float wheel_twist = 0;
         bool sideways = false;
         uint32_t controller_instance = 0;

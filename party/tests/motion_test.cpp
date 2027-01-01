@@ -390,7 +390,7 @@ void test_queued_strokes() {
 // ---- a real remote: from the bytes its camera sends to the game's pointer
 // The infrared part of the remote's report 0x37 for two lights (the camera's columns and rows; 1023 for
 // none). It counts its rows from the bottom of its picture up: the game's own WPAD, which this runtime
-// stands in for, takes each from 767 (Wii Party 80186B6C).
+// stands in for, takes each from 767 (Wii Party 8018690C, 8018694C).
 std::array<Dot, 4> received(const unsigned (&l)[2][2], bool second_half) {
     unsigned char bytes[10];
     std::fill(std::begin(bytes), std::end(bytes), static_cast<unsigned char>(0xFF));
@@ -458,6 +458,82 @@ void test_real_pointer() {
 
 }  // namespace
 
+// A real remote's dots in a widened frame: KPAD's pointer w times as far across, the height, twist and
+// distance kept; a dot moved out of the camera's picture lost.
+void test_widened_dots() {
+    Kpad k;
+    double worst = 0;
+    bool read_all = true;
+    for (double roll : {0.0, 0.6, -1.0})
+        for (double x : {-0.5, -0.2, 0.0, 0.3, 0.55}) {
+            const double y = 0.25;
+            const Pose p = aim(x, y, roll, k.sensor_height);
+            int16_t c[3];
+            accelerometer(p, {}, kAccOneG, c);
+            double hx = 0, hy = 0, px = 0, py = 0, ox = 0, oy = 0;
+            Kpad::acc_horizon(Kpad::acc(c, kAccOneG), hx, hy);
+            if (!k.read(widen_dots(camera(p), 1.5), hx, hy, px, py, ox, oy)) {
+                read_all = false;
+                continue;
+            }
+            worst = std::max({worst, std::fabs(px - 1.5 * x), std::fabs(py - y), std::fabs(ox - hx) + std::fabs(oy - hy)});
+        }
+    std::printf("  widened 1.5: worst error %.4f\n", worst);
+    check(read_all && worst < 0.02, "a real remote's dots, widened, put KPAD's pointer 1.5 times as far across, its height and twist kept");
+    const std::array<Dot, 4> one{Dot{300, 300, 2}};
+    check(widen_dots(one, 1.5)[0].x == 300, "a single dot is left as it is");
+    const std::array<Dot, 4> edge{Dot{100, 384, 2}, Dot{700, 384, 2}};
+    const auto moved = widen_dots(edge, 2.0);
+    check(!moved[0].size && moved[1].size, "a dot moved out of the camera's picture is lost");
+}
+
+// A real remote's own dots to KPAD's pointer (the cursor placed where the game's pointer is).
+void test_dots_pointer() {
+    Kpad k;
+    double worst = 0;
+    bool read_all = true;
+    for (double roll : {0.0, 0.4, -0.7})
+        for (double x : {-0.6, 0.0, 0.45})
+            for (double y : {-0.5, 0.1, 0.6}) {
+                const Pose p = aim(x, y, roll, k.sensor_height);
+                double px = 0, py = 0;
+                if (!dots_pointer(camera(p), k.sensor_height, px, py)) {
+                    read_all = false;
+                    continue;
+                }
+                worst = std::max({worst, std::fabs(px - x), std::fabs(py - y)});
+            }
+    std::printf("  dots to the pointer: worst error %.4f\n", worst);
+    check(read_all && worst < 0.01, "a remote's dots give KPAD's pointer where it was aimed, twisted or not");
+    std::array<Dot, 4> swapped = camera(aim(0.3, -0.2, 0, k.sensor_height));
+    std::swap(swapped[0], swapped[1]);
+    double sx = 0, sy = 0;
+    check(dots_pointer(swapped, k.sensor_height, sx, sy) && near(sx, 0.3, 0.01) && near(sy, -0.2, 0.01),
+          "whichever order the camera lists the two lights in");
+    const std::array<Dot, 4> one{Dot{300, 300, 2}};
+    check(!dots_pointer(one, k.sensor_height, sx, sy), "one light alone gives no pointer");
+}
+
+// One light of the two lost for a moment: the pointer stays, and in a widened frame the one left is moved as the
+// two were. Upside down, the way up says which light is the left one.
+void test_one_light() {
+    for (const double roll : {0.0, 0.5, kPi}) {
+        const Pose p = aim(0.3, -0.2, roll, 0.2);
+        int16_t c[3];
+        accelerometer(p, {}, kAccOneG, c);
+        const Vec3 up{-double(c[0]) / kAccOneG, -double(c[1]) / kAccOneG, double(c[2]) / kAccOneG};
+        const auto dots = camera(p);
+        auto one = dots;
+        one[0] = {};
+        LightPair pair, wide;
+        double x = 0, y = 0, ox = 0, oy = 0;
+        check(dots_pointer(dots, 0.2, x, y, up, &pair) && near(x, 0.3, 0.012) && near(y, -0.2, 0.012), "a real remote's pointer, however it is rolled");
+        check(dots_pointer(one, 0.2, ox, oy, up, &pair) && near(ox, x, 0.012) && near(oy, y, 0.012), "... stays with one light lost");
+        const auto both = widen_dots(dots, 1.33, &wide), left = widen_dots(one, 1.33, &wide);
+        check(left[1].x == both[1].x && left[1].y == both[1].y && both[1].x != dots[1].x, "... in a widened frame too");
+    }
+}
+
 int main() {
     test_rest();
     test_pointer();
@@ -468,6 +544,9 @@ int main() {
     test_real();
     test_packing();
     test_real_pointer();
+    test_widened_dots();
+    test_dots_pointer();
+    test_one_light();
     std::printf(failures ? "%d failed\n" : "all passed\n", failures);
     return failures ? 1 : 0;
 }
