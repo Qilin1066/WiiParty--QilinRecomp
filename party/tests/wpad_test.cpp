@@ -127,8 +127,19 @@ int main() {
         check(is(x, y, 0.45), "... on a wider picture too");
         in.native = true, in.dots = party::motion::camera(party::motion::aim(0.3, -0.2, 0, party::kpad_sensor_height(0))), pointer(x, y);
         check(is(x, y, 0.45), "... and with a real remote");
+        float ax = 9, ay = 9;
+        const auto hand = [&] { return party::hud::aim_of(0, ax, ay) && std::fabs(ax - x) < 0.01 && std::fabs(ay + y) < 0.01; };
+        check(hand(), "the hand is looked for there");
         party::hud::set_shown(1.0f), pointer(x, y);
         check(is(x, y, 0.3), "a real remote at the console's own shape: as its camera sees it");
+        // A pad's stick turns the remote itself: the hand is looked for where that points.
+        in.native = false, in.point_x = in.point_y = 0, ++in.recentre_seq, pointer(x, y);
+        check(hand() && std::fabs(ax) < 0.02, "a pad's pointer in the middle");
+        in.turn = {0, 0, -0.5}, pointer(x, y), in.turn = {};
+        check(hand() && ax > 0.1f, "... and turned by its stick");
+        call(c, "WPADControlDpd", 0), sample(c);
+        check(!party::hud::aim_of(0, ax, ay), "a game that turned the camera off has no hand to look for");
+        call(c, "WPADControlDpd", 3), sample(c);
         in = before;
     }
     // WPADGetInfo's battery: a real remote's as it reports it, a remote that tells none full.

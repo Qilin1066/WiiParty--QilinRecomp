@@ -50,8 +50,15 @@ void set_follows_world(bool (*source)(const gx::Frame&, const gx::Draw&));
 // part that doesn't fill its view goes about the view's middle with it: what it
 // is over is what the game finds there. In a stretched HUD, or a layer a texture
 // copy reads back, it is left with what it points at, and the aim as well
-// (shown_widening). Main thread, after the controls are read; at most four remotes.
+// (shown_widening). All this stays while the same screen is drawn (its flat
+// parts' pictures), the cursor seen or not, so nothing jumps when it goes and
+// comes. Where the game's samples are made (wpad.cpp); at most four remotes.
 void set_aim(unsigned remote, float x, float y, bool on);
+bool aim_of(unsigned remote, float& x, float& y);  // ... as last set; false: off
+
+// What a texture holds, by its id (texture.hpp's texture_content; 0: not known):
+// a cursor loaded again for another scene is known from the one before.
+void set_picture_source(uint64_t (*source)(int32_t));
 
 // ---- the picture shown now, for the pointer
 

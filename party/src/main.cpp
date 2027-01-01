@@ -1756,18 +1756,6 @@ int main(int argc, char** argv) {
         // The players' Wii Remotes (without a display, --headless: the scripted presses and pointer alone).
         g_main_step.store("reading the controllers", std::memory_order_relaxed);
         if (!party::replay()) controls.update(settings, display.get(), party::frame_count() / 60.0);  // (game time: see the top)
-        {  // where the remotes point, for the cursor the game draws there (hud.hpp's set_aim)
-            std::array<party::RemoteInput, party::kRemotes> aims;
-            {
-                const std::lock_guard l(party::g_input_lock);
-                aims = party::g_remote_input;
-            }
-            for (unsigned i = 0; i < party::kRemotes; ++i) {
-                float gx = 0, gy = 0;
-                party::hud::picture_to_guest(aims[i].point_x, aims[i].point_y, gx, gy);
-                party::hud::set_aim(i, gx, gy, aims[i].present && aims[i].pointer_on);
-            }
-        }
         if (!renderer) {  // headless: nothing shows the frames, so they're only waited for, not converted
             if (replay_ended.load(std::memory_order_acquire)) {  // PARTY_REPLAY_RETRACES: nothing left to show, so out (it went on for ever)
                 party::before_exit();
